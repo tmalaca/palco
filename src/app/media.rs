@@ -424,11 +424,119 @@ impl PalcoApp {
         self.files_dir.clone().unwrap_or_else(|| std::env::temp_dir().join("palco-anexos"))
     }
 
+    /// Bring one file in as new songs: a SongbookPro / OpenSong / OnSong package, a
+    /// ChordPro file with one or more songs, an OpenSong set, a Palco package, or a PDF
+    /// whose chord charts become songs in order (a PDF without readable chords, and an
+    /// image, become a song showing the file). `own`: `src` is our own copy and may be
+    /// moved or removed. Returns the new songs and sets; problems go to `errs`.
+    pub(super) fn import_file(&mut self, src: &Path, own: bool, errs: &mut Vec<String>, info: &mut Vec<String>) -> (Vec<u64>, usize) {
+        let dir = self.files_dir();
+        // a file to attach must be ours to move
+        let attach_copy = |src: &Path| -> Option<PathBuf> {
+            if own {
+                return Some(src.to_path_buf());
+            }
+            let tmp = std::env::temp_dir().join(format!("palco-in-{}", src.file_name().and_then(|n| n.to_str()).unwrap_or("f")));
+            std::fs::copy(src, &tmp).ok().map(|_| tmp)
+        };
+        let as_sheet = |app: &mut Self, errs: &mut Vec<String>| -> (Vec<u64>, usize) {
+            match attach_copy(src).map(|p| app.lib.song_from_file(&p, &dir)) {
+                Some(Ok(id)) => (vec![id], 0),
+                Some(Err(e)) => {
+                    errs.push(e);
+                    (vec![], 0)
+                }
+                None => {
+                    errs.push(crate::tf!("Não consegui ler {}", src.display()));
+                    (vec![], 0)
+                }
+            }
+        };
+        if sheet::kind_of(src) == FileKind::Image {
+            return as_sheet(self, errs);
+        }
+        let Ok(bytes) = std::fs::read(src) else {
+            errs.push(crate::tf!("Não consegui ler {}", src.display()));
+            return (vec![], 0);
+        };
+        let done = |src: &Path| {
+            if own {
+                let _ = std::fs::remove_file(src);
+            }
+        };
+        let pdf = crate::importer::is_pdf(&bytes);
+        if !pdf && !crate::importer::is_zip(&bytes) {
+            let t = crate::importer::decode_text(&bytes);
+            if let Some(other) = crate::formats::read_bundle(&t) {
+                // a Palco set package: its songs (those missing) and the set
+                let n = super::connect::merge_libraries(&mut self.lib, &other, &dir);
+                info.push(crate::tf!("Pacote \"{}\": {n} novo(s)", other.sets[0].name));
+                if let Some(i) = self.lib.sets.iter().position(|s| s.name == other.sets[0].name) {
+                    self.songs_tab = if self.lib.sets[i].folder { 3 } else { 1 };
+                    self.set_view = Some(i);
+                }
+                done(src);
+                return (vec![], 1);
+            }
+            if t.trim().is_empty() || t.contains('\0') {
+                errs.push(tr("Ficheiro sem texto legível").into());
+                done(src);
+                return (vec![], 0);
+            }
+        }
+        let name = src.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let imp = crate::importer::from_bytes(name, &bytes);
+        if pdf {
+            if imp.songs.is_empty() {
+                // a scan or music notation: keep it as sheet music
+                return as_sheet(self, errs);
+            }
+            let n = imp.songs.len();
+            let (ids, sets) = self.lib.add_imported(imp);
+            if n == 1 {
+                // one song: keep the original PDF with it too
+                if let Some(p) = attach_copy(src) {
+                    let _ = self.lib.attach(ids[0], &p, &dir);
+                }
+            } else {
+                done(src);
+            }
+            info.push(crate::tf!("{n} música(s) encontrada(s) no PDF"));
+            return (ids, sets);
+        }
+        done(src);
+        if imp.is_empty() {
+            errs.push(tr("Nenhuma música encontrada no ficheiro").into());
+            return (vec![], 0);
+        }
+        self.lib.add_imported(imp)
+    }
+
+    /// The set name offered for an import: the file's name ("Concerto_de_Natal.pdf" →
+    /// "Concerto de Natal"), or a general name when several files came in.
+    fn set_name_for(src: Option<&Path>) -> String {
+        let Some(src) = src else { return tr("Alinhamento importado").to_string() };
+        let stem = src.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+        let stem = stem.strip_prefix("palco-in-").unwrap_or(stem);
+        let stem = match stem.split_once('-') {
+            Some((d, rest)) if d.len() >= 12 && d.chars().all(|c| c.is_ascii_digit()) => rest,
+            _ => stem,
+        };
+        let name = stem.replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            tr("Alinhamento importado").to_string()
+        } else {
+            name
+        }
+    }
+
     /// Use picked files. `moved`: the files are our own copies (Android) and may be moved.
     pub(super) fn handle_picked(&mut self, purpose: PickFor, paths: &[PathBuf], moved: bool, now: f64) {
         let dir = self.files_dir();
         let mut msgs = Vec::new();
-        let mut last = None;
+        let mut info = Vec::new();
+        let mut new_songs: Vec<u64> = Vec::new();
+        let mut new_sets = 0;
         for p in paths {
             // on a computer keep the person's file where it is: copy it first
             let src = if moved {
@@ -455,43 +563,90 @@ impl PalcoApp {
                     }
                     Err(e) => msgs.push(e),
                 },
-                PickFor::NewSongs => match sheet::kind_of(&src) {
-                    FileKind::Pdf | FileKind::Image => match self.lib.song_from_file(&src, &dir) {
-                        Ok(id) => last = Some(id),
-                        Err(e) => msgs.push(e),
-                    },
-                    _ => match std::fs::read_to_string(&src) {
-                        Ok(t) => {
-                            if let Some(other) = crate::formats::read_bundle(&t) {
-                                // a set package: its songs (those missing) and the set
-                                let n = super::connect::merge_libraries(&mut self.lib, &other, &dir);
-                                msgs.push(crate::tf!("Pacote \"{}\": {n} novo(s)", other.sets[0].name));
-                                if let Some(i) = self.lib.sets.iter().position(|s| s.name == other.sets[0].name) {
-                                    self.set_view = Some(i);
-                                }
-                            } else {
-                                last = Some(self.lib.add_song(crate::formats::import_text(&t)));
-                            }
-                            // always our own copy (Android picker copy or the temp copy above)
-                            let _ = std::fs::remove_file(&src);
-                        }
-                        Err(_) => msgs.push(tr("Ficheiro sem texto legível").into()),
-                    },
-                },
+                PickFor::NewSongs => {
+                    let (ids, sets) = self.import_file(&src, true, &mut msgs, &mut info);
+                    new_songs.extend(ids);
+                    new_sets += sets;
+                }
             }
         }
         self.dirty = true;
-        if let Some(id) = last {
-            self.pause_set();
-            self.open_song(id, now);
-            msgs.push(crate::tf!("{} música(s) nova(s)", paths.len()));
-        }
-        if let Some(m) = msgs.first() {
-            self.toast(m.clone(), now);
-        }
+        let one = (paths.len() == 1).then(|| paths[0].as_path());
+        self.after_import(&new_songs, new_sets, one, msgs, info, now);
         if self.panel == Some(Panel::FilePick) {
             self.panel = None;
         }
+    }
+
+    /// Open the first imported song, say what came in, and when several songs came in
+    /// (from any format, or several files at once) ask whether to make a set of them in
+    /// that order, named after the file (`one`: the only file imported).
+    pub(super) fn after_import(&mut self, songs: &[u64], sets: usize, one: Option<&Path>, errs: Vec<String>, info: Vec<String>, now: f64) {
+        self.pdf_set = (songs.len() > 1).then(|| (songs.to_vec(), Self::set_name_for(one)));
+        if let Some(&id) = songs.first() {
+            self.pause_set();
+            self.open_song(id, now);
+            // show the first imported song
+            if matches!(self.panel, Some(Panel::Import) | Some(Panel::FilePick)) {
+                self.panel = None;
+                self.songs_open = false;
+            }
+        }
+        // several songs: ask whether to make a set of them
+        if self.pdf_set.as_ref().map(|(ids, _)| ids.len() > 1).unwrap_or(false) {
+            self.panel = Some(Panel::PdfSet);
+            self.songs_open = false;
+        }
+        let mut summary = if songs.is_empty() { String::new() } else { crate::tf!("{} música(s) nova(s)", songs.len()) };
+        if sets > 0 && !songs.is_empty() {
+            summary += &crate::tf!(" · {n} alinhamento(s) ou pasta(s)", n = sets);
+        }
+        // a problem first, else what was found ("3 song(s) found in the PDF"), else the count
+        let msg = errs.into_iter().next().or_else(|| info.into_iter().next()).or_else(|| (!summary.is_empty()).then_some(summary));
+        if let Some(m) = msg {
+            self.toast(m, now);
+        }
+    }
+
+    /// "Create a set with these songs, in this order?" and its name.
+    pub(super) fn pdf_set_panel(&mut self, ui: &mut Ui, now: f64) {
+        let Some((ids, mut name)) = self.pdf_set.clone() else {
+            self.panel = None;
+            return;
+        };
+        ui.label(RichText::new(crate::tf!("Foram importadas {n} músicas. Criar um alinhamento com elas, por esta ordem?", n = ids.len())).size(17.0));
+        ui.add_space(6.0);
+        for (k, id) in ids.iter().enumerate().take(12) {
+            let t = self.lib.song(*id).map(crate::library::song_title).unwrap_or_default();
+            ui.label(RichText::new(format!("{}. {t}", k + 1)).color(DARK_LABEL));
+        }
+        if ids.len() > 12 {
+            ui.label(RichText::new("…").color(DARK_LABEL));
+        }
+        ui.add_space(8.0);
+        ui.label(tr("Nome do alinhamento:"));
+        let edit = ui.add(egui::TextEdit::singleline(&mut name).hint_text(tr("Alinhamento importado")).desired_width(f32::INFINITY));
+        if edit.changed() {
+            self.pdf_set = Some((ids.clone(), name.clone()));
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if primary_button(ui, tr("Criar alinhamento"), APP_COLOR) {
+                let i = self.lib.push_set(&name, false, ids.clone());
+                let made = self.lib.sets[i].name.clone();
+                self.dirty = true;
+                self.pdf_set = None;
+                self.panel = None;
+                self.songs_open = true;
+                self.songs_tab = 1;
+                self.set_view = Some(i);
+                self.toast(crate::tf!("Alinhamento \"{made}\" criado"), now);
+            }
+            if ui.button(tr("Não, obrigado")).clicked() {
+                self.pdf_set = None;
+                self.panel = None;
+            }
+        });
     }
 
     /// Computer: choose a file from the import folder or type its path.

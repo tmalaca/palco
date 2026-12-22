@@ -18,7 +18,7 @@ pub(crate) const PEN_COLORS: [(&str, [u8; 4]); 5] = [
 pub(crate) const PEN_WIDTHS: [f32; 3] = [2.0, 4.0, 9.0];
 const INSTRUMENTS: [&str; 5] = ["Guitarra", "Ukulele", "Piano", "Cavaquinho", "Bandolim"];
 // "" and "xml": OpenSong songs (no extension); "palco": set packages
-const IMPORT_EXT: [&str; 9] = ["onsong", "chordpro", "cho", "pro", "crd", "txt", "xml", "palco", ""];
+const IMPORT_EXT: [&str; 16] = ["onsong", "chordpro", "cho", "chopro", "pro", "crd", "txt", "xml", "palco", "sbp", "sbpbackup", "zip", "osb", "backup", "pdf", ""];
 
 pub(crate) fn pen_color(c: [u8; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
@@ -556,46 +556,44 @@ impl PalcoApp {
         let folder = self.export_dir.as_ref().map(|d| d.join("Importar"));
         if let Some(f) = &folder {
             ui.label(
-                RichText::new(crate::tf!("Ponha ficheiros .onsong, .chordpro, .cho, .pro, .txt, músicas do OpenSong ou pacotes .palco na pasta {} e carregue em Importar.", f.display()))
+                RichText::new(crate::tf!("Ponha ficheiros .onsong, .chordpro, .cho, .pro, .txt, .pdf, músicas e alinhamentos do OpenSong, cópias do SongbookPro (.sbp) ou pacotes .palco na pasta {} e carregue em Importar.", f.display()))
                     .size(12.0)
                     .color(DARK_LABEL),
             );
             if ui.button(tr("Importar ficheiros da pasta")).clicked() {
                 let _ = std::fs::create_dir_all(f);
-                let mut n = 0;
-                let mut last = None;
+                let (mut songs, mut sets, mut errs, mut info) = (Vec::new(), 0, Vec::new(), Vec::new());
+                let mut found = 0;
                 if let Ok(rd) = std::fs::read_dir(f) {
                     let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
                     files.sort();
                     for p in files {
                         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-                        if !IMPORT_EXT.contains(&ext.as_str()) {
+                        if !IMPORT_EXT.contains(&ext.as_str()) || !p.is_file() {
                             continue;
                         }
-                        if !p.is_file() {
-                            continue;
-                        }
-                        if let Ok(t) = std::fs::read_to_string(&p) {
-                            if let Some(other) = crate::formats::read_bundle(&t) {
-                                let dir = self.files_dir.clone().unwrap_or_else(std::env::temp_dir);
-                                n += super::connect::merge_libraries(&mut self.lib, &other, &dir);
-                                self.dirty = true;
+                        // files without an extension: OpenSong songs and sets only
+                        if ext.is_empty() {
+                            let t = std::fs::read(&p).map(|b| crate::importer::decode_text(&b)).unwrap_or_default();
+                            if !crate::formats::is_opensong(&t) && crate::importer::opensong_set(&t).is_none() {
                                 continue;
                             }
-                            if ext.is_empty() && !crate::formats::is_opensong(&t) {
-                                continue;
-                            }
-                            last = Some(self.lib.add_song(crate::formats::import_text(&t)));
-                            n += 1;
                         }
+                        found += 1;
+                        let (ids, n) = self.import_file(&p, false, &mut errs, &mut info);
+                        songs.extend(ids);
+                        sets += n;
                     }
                 }
-                if let Some(id) = last {
+                if sets > 0 || !songs.is_empty() {
                     self.dirty = true;
                     self.active_set = None;
-                    self.open_song(id, now);
                 }
-                self.toast(if n == 0 { tr("Nenhum ficheiro encontrado na pasta").to_string() } else { crate::tf!("{n} música(s) importada(s)") }, now);
+                if found == 0 {
+                    self.toast(tr("Nenhum ficheiro encontrado na pasta"), now);
+                } else {
+                    self.after_import(&songs, sets, None, errs, info, now);
+                }
             }
         }
     }

@@ -66,6 +66,7 @@ impl PalcoApp {
             Panel::Replace => tr("Procurar e substituir"),
             Panel::Usage => tr("Mais tocadas"),
             Panel::Profiles => tr("Perfis"),
+            Panel::PdfSet => tr("Criar alinhamento"),
         };
         let done = modal_frame(ctx, title, |ui| match panel {
             Panel::Share => self.share_panel(ui, now),
@@ -87,6 +88,7 @@ impl PalcoApp {
             Panel::Messages => self.messages_panel(ui, now),
             Panel::Editor => self.editor_panel(ui, now),
             Panel::Import => self.import_panel(ui, now),
+            Panel::PdfSet => self.pdf_set_panel(ui, now),
             Panel::ConfirmDelete(id) => self.confirm_delete(ui, id, now),
             Panel::Tuner => self.tuner_panel(ui),
             Panel::Diagrams => self.diagrams_panel(ui),
@@ -404,7 +406,7 @@ impl PalcoApp {
         if menu_row(ui, tr("Importar da internet"), "›").clicked() {
             self.panel = Some(Panel::WebImport);
         }
-        if menu_row(ui, tr("Importar ficheiros (PDF, imagens, textos)"), "›").clicked() {
+        if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
             self.start_pick(super::media::PickFor::NewSongs);
         }
         if menu_row(ui, tr("Ficheiros desta música (partitura, áudio)"), "›").clicked() {
@@ -1023,6 +1025,10 @@ impl PalcoApp {
         }
         if menu_row(ui, tr("Importar da internet"), "›").clicked() {
             self.panel = Some(Panel::WebImport);
+            return;
+        }
+        if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
+            self.start_pick(super::media::PickFor::NewSongs);
             return;
         }
         group_label(ui, tr("Colar texto"));

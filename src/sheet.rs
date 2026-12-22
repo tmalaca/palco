@@ -28,7 +28,7 @@ pub fn kind_of(path: &Path) -> FileKind {
 /// MIME types offered in the file picker for each use.
 pub const MIME_SHEETS: &str = "application/pdf,image/png,image/jpeg,image/webp";
 pub const MIME_AUDIO: &str = "audio/*,audio/mpeg,audio/wav,audio/x-wav,audio/ogg,audio/flac,audio/mp4,audio/aac";
-pub const MIME_SONGS: &str = "text/*,application/octet-stream,application/json,application/pdf";
+pub const MIME_SONGS: &str = "text/*,application/octet-stream,application/json,application/pdf,application/zip,application/x-zip-compressed,text/xml,application/xml";
 
 /// Number of pages (1 for an image, 0 if it can't be read).
 pub fn page_count(path: &Path) -> usize {

@@ -25,6 +25,8 @@ cpal = "0.16"
 ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
 # Sheet music: PDF pages drawn in pure Rust (works on Android and iPhone alike).
 hayro = "0.10"
+# Song packages from other apps (SongbookPro .sbp, OpenSong backups, ZIPs of song files).
+zip = { version = "2", default-features = false, features = ["deflate"] }
 # Local time for the clock in the top bar and dated files.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Backing tracks: MP3, WAV, OGG, FLAC, AAC/M4A decoded in pure Rust.

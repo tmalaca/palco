@@ -19,6 +19,16 @@ time, with the projector following along), find and replace, CCLI usage report a
 
 Download the Android app (APK) from the Releases page.
 
+## Importing
+
+Songs ▸ import (or Utilities ▸ import folder) takes files from other songbook apps and turns
+each song into a new song: ChordPro (`.cho`, `.chordpro`, `.chopro`, `.pro`, several songs per
+file), OnSong (`.onsong`), OpenSong songs, sets and `.osb` backups, SongbookPro backups
+(`.sbp`, `.sbpbackup`, with their sets and folders), ZIPs of song files and Palco packages.
+A PDF songbook is read song by song — title, artist, key, capo, tempo, sections, lyrics and the
+chords placed over the right syllables — and each song is added in order. Scanned PDFs and
+music notation stay as sheet music.
+
 ## Languages
 
 The app opens in English. Utilities (gear button) ▸ Language switches between English,

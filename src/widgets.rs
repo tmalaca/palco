@@ -19,6 +19,12 @@ pub enum Icon {
     Attach,
     Star,
     Message,
+    /// view modes: one long page that scrolls, pages side by side, one section at a time
+    ViewScroll,
+    ViewPages,
+    ViewStage,
+    /// sheet music (PDF or image) shown instead of the chart
+    ViewSheet,
 }
 
 #[derive(Clone)]
@@ -193,6 +199,39 @@ pub fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, col: Color32) {
         Icon::Message => {
             p.rect_stroke(Rect::from_center_size(pos2(c.x, c.y - 2.0), vec2(20.0, 14.0)), CornerRadius::same(5), st, egui::StrokeKind::Middle);
             p.add(Shape::convex_polygon(vec![pos2(c.x - 5.0, c.y + 4.0), pos2(c.x + 1.0, c.y + 4.0), pos2(c.x - 6.0, c.y + 10.0)], col, Stroke::NONE));
+        }
+        Icon::ViewScroll => {
+            // a tall page with lines, and an arrow down
+            p.rect_stroke(Rect::from_center_size(pos2(c.x - 3.0, c.y), vec2(14.0, 20.0)), CornerRadius::same(2), st, egui::StrokeKind::Middle);
+            for dy in [-5.0, -1.0, 3.0] {
+                p.line_segment([pos2(c.x - 7.0, c.y + dy), pos2(c.x + 1.0, c.y + dy)], Stroke::new(1.4_f32, col));
+            }
+            p.line_segment([pos2(c.x + 8.0, c.y - 8.0), pos2(c.x + 8.0, c.y + 6.0)], Stroke::new(1.8_f32, col));
+            p.add(Shape::convex_polygon(vec![pos2(c.x + 4.5, c.y + 4.0), pos2(c.x + 11.5, c.y + 4.0), pos2(c.x + 8.0, c.y + 9.5)], col, Stroke::NONE));
+        }
+        Icon::ViewPages => {
+            // two pages side by side
+            for dx in [-5.5, 5.5] {
+                p.rect_stroke(Rect::from_center_size(pos2(c.x + dx, c.y), vec2(10.0, 18.0)), CornerRadius::same(2), st, egui::StrokeKind::Middle);
+                for dy in [-4.0, 0.0, 4.0] {
+                    p.line_segment([pos2(c.x + dx - 2.5, c.y + dy), pos2(c.x + dx + 2.5, c.y + dy)], Stroke::new(1.3_f32, col));
+                }
+            }
+        }
+        Icon::ViewStage => {
+            // one big section in a box
+            p.rect_stroke(Rect::from_center_size(c, vec2(22.0, 16.0)), CornerRadius::same(3), st, egui::StrokeKind::Middle);
+            p.line_segment([pos2(c.x - 6.0, c.y - 2.5), pos2(c.x + 6.0, c.y - 2.5)], Stroke::new(3.0_f32, col));
+            p.line_segment([pos2(c.x - 6.0, c.y + 3.0), pos2(c.x + 3.0, c.y + 3.0)], Stroke::new(3.0_f32, col));
+        }
+        Icon::ViewSheet => {
+            // a page with a staff and a note
+            p.rect_stroke(Rect::from_center_size(c, vec2(16.0, 20.0)), CornerRadius::same(2), st, egui::StrokeKind::Middle);
+            for dy in [-4.0, -1.0, 2.0] {
+                p.line_segment([pos2(c.x - 5.0, c.y + dy), pos2(c.x + 5.0, c.y + dy)], Stroke::new(1.0_f32, col));
+            }
+            p.circle_filled(pos2(c.x - 1.0, c.y + 5.0), 2.2, col);
+            p.line_segment([pos2(c.x + 1.0, c.y + 5.0), pos2(c.x + 1.0, c.y - 6.0)], Stroke::new(1.4_f32, col));
         }
     }
 }

@@ -517,7 +517,9 @@ impl Library {
         if kind == crate::sheet::FileKind::Other {
             return Err(tr("tipo de ficheiro não suportado (PDF, imagem ou áudio)").into());
         }
-        let raw = src.file_name().and_then(|n| n.to_str()).unwrap_or("ficheiro").to_string();
+        let raw = src.file_name().and_then(|n| n.to_str()).unwrap_or("ficheiro");
+        // our temporary copy of a file picked on a computer
+        let raw = raw.strip_prefix("palco-in-").unwrap_or(raw).to_string();
         // files picked on Android arrive as "<millis>-<name>"
         let name = match raw.split_once('-') {
             Some((n, rest)) if n.len() >= 12 && n.chars().all(|c| c.is_ascii_digit()) => rest.to_string(),
@@ -550,9 +552,55 @@ impl Library {
         Ok(kind)
     }
 
+    /// A new set (or folder) with a name no other set has ("Name (2)"…); returns its index.
+    pub fn push_set(&mut self, name: &str, folder: bool, songs: Vec<u64>) -> usize {
+        let base = if name.trim().is_empty() { tr("Alinhamento importado").to_string() } else { name.trim().to_string() };
+        let mut name = base.clone();
+        let mut n = 1;
+        while self.sets.iter().any(|s| s.name == name) {
+            n += 1;
+            name = format!("{base} ({n})");
+        }
+        self.sets.push(SongSet { name, songs, folder, ..Default::default() });
+        self.sets.len() - 1
+    }
+
+    /// Songs, sets and folders read from another app's file: songs added in order, each
+    /// as a new song; sets get a free name. Returns the new song ids and the number of sets.
+    pub fn add_imported(&mut self, imp: crate::importer::Imported) -> (Vec<u64>, usize) {
+        let ids: Vec<u64> = imp.songs.into_iter().map(|t| self.add_song(t)).collect();
+        let mut sets = 0;
+        let mut add_set = |lib: &mut Library, name: String, folder: bool, songs: Vec<u64>| {
+            if songs.is_empty() && name.trim().is_empty() {
+                return;
+            }
+            lib.push_set(&name, folder, songs);
+            sets += 1;
+        };
+        for (name, folder, members) in imp.sets {
+            let songs = members.into_iter().filter_map(|i| ids.get(i).copied()).collect();
+            add_set(self, name, folder, songs);
+        }
+        for (name, titles) in imp.sets_by_title {
+            let norm = |t: &str| t.trim().to_lowercase();
+            let songs = titles
+                .iter()
+                .filter_map(|t| {
+                    let want = norm(t);
+                    // the songs just brought in first, then any song with that title
+                    let found = |id: &u64| self.song(*id).map(|s| norm(&song::parse(&s.text).meta.title) == want).unwrap_or(false);
+                    ids.iter().copied().find(|id| found(id)).or_else(|| self.songs.iter().map(|s| s.id).find(|id| found(id)))
+                })
+                .collect();
+            add_set(self, name, false, songs);
+        }
+        (ids, sets)
+    }
+
     /// New song named after a file, with the file attached (PDF/image shown as the song).
     pub fn song_from_file(&mut self, src: &Path, dir: &Path) -> Result<u64, String> {
         let stem = src.file_stem().and_then(|n| n.to_str()).unwrap_or(tr("Partitura"));
+        let stem = stem.strip_prefix("palco-in-").unwrap_or(stem);
         let stem = match stem.split_once('-') {
             Some((n, rest)) if n.len() >= 12 && n.chars().all(|c| c.is_ascii_digit()) => rest,
             _ => stem,

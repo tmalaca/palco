@@ -59,6 +59,8 @@ pub(crate) enum Panel {
     Usage,
     /// named copies of the settings
     Profiles,
+    /// after a file with several songs: make a set of them, in the file's order?
+    PdfSet,
 }
 
 pub(crate) struct Metronome {
@@ -206,8 +208,12 @@ pub struct PalcoApp {
     paused_set: Option<(usize, usize)>,
     pub(crate) sheet: media::SheetState,
     picks: std::collections::HashMap<i64, media::PickFor>,
+    /// the view-mode menu under its top-bar button: open, and where the button is
+    view_menu: Option<Rect>,
     next_token: i64,
     desktop_pick: Option<media::PickFor>,
+    /// songs just read from files with several songs, and the name offered for their set
+    pdf_set: Option<(Vec<u64>, String)>,
     pick_path: String,
     player: Option<crate::player::Player>,
     player_failed: bool,
@@ -327,8 +333,10 @@ impl PalcoApp {
             tag_input: String::new(),
             sheet: Default::default(),
             picks: Default::default(),
+            view_menu: None,
             next_token: 0,
             desktop_pick: None,
+            pdf_set: None,
             pick_path: String::new(),
             player: None,
             player_failed: false,
@@ -444,6 +452,12 @@ impl PalcoApp {
                     }
                 }
             }
+            // import check: a file brought in as new songs ("importlist:" then shows the song list)
+            Some(o) if shot && (o.starts_with("import:") || o.starts_with("importlist:")) => {
+                let (list, path) = o.split_once(':').map(|(a, p)| (a == "importlist", p)).unwrap_or((false, o));
+                app.handle_picked(media::PickFor::NewSongs, &[std::path::PathBuf::from(path)], false, 0.0);
+                app.songs_open = list;
+            }
             Some("files") => app.panel = Some(Panel::Attachments),
             Some("band") => app.panel = Some(Panel::Band),
             Some("replace") => {
@@ -510,6 +524,8 @@ impl PalcoApp {
                     app.open_song(id, 0.0);
                 }
             }
+            // the view-mode menu open (placed under its button on the first frame)
+            Some("viewmenu") => app.view_menu = Some(Rect::NOTHING),
             Some("stage") | Some("stage2") => {
                 app.lib.settings.stage_mode = true;
                 app.lib.settings.section_colors = true;
@@ -887,6 +903,24 @@ impl PalcoApp {
                     self.panel = None;
                 }
                 x += songs_w - 16.0;
+                // view mode (scroll / pages / stage / sheet): its icon shows the mode in use
+                {
+                    let r = Rect::from_min_size(pos2(x, full.top()), vec2(44.0, MENUBAR_H));
+                    let resp = ui.interact(r, Id::new("mb_view"), Sense::click()).on_hover_text(tr("Modo de visualização"));
+                    if self.view_menu == Some(Rect::NOTHING) {
+                        self.view_menu = Some(r);
+                    }
+                    let open = self.view_menu.is_some();
+                    if resp.hovered() || open {
+                        ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(if open { 26 } else { 14 }));
+                    }
+                    draw_icon(ui.painter(), self.view_icon(), r.center(), if open { APP_COLOR } else { MENUBAR_FG });
+                    if resp.clicked() {
+                        self.view_menu = if open { None } else { Some(r) };
+                        self.panel = None;
+                    }
+                    x += 44.0;
+                }
                 let mut leading = vec![(Icon::Share, Panel::Share), (Icon::Playback, Panel::Playback), (Icon::Pedals, Panel::Pedals)];
                 if wide {
                     leading.insert(1, (Icon::Video, Panel::Video));
@@ -946,6 +980,82 @@ impl PalcoApp {
             });
     }
 
+    /// Which view is in use: the sheet music of this song, one section at a time
+    /// (stage), pages, or one long page that scrolls.
+    fn view_icon(&self) -> Icon {
+        if self.current_song().map(|s| Self::has_sheet(&s)).unwrap_or(false) {
+            Icon::ViewSheet
+        } else if self.s().stage_mode {
+            Icon::ViewStage
+        } else if self.s().page_mode {
+            Icon::ViewPages
+        } else {
+            Icon::ViewScroll
+        }
+    }
+
+    /// The small menu under the view button: scroll, pages, stage and (for a song with a
+    /// PDF or image) sheet music.
+    fn view_menu_popup(&mut self, ctx: &egui::Context) {
+        let Some(btn) = self.view_menu else { return };
+        let song = self.current_song();
+        let has_sheet = song.as_ref().map(|s| s.files.iter().any(|f| matches!(f.kind, crate::sheet::FileKind::Pdf | crate::sheet::FileKind::Image))).unwrap_or(false);
+        let current = self.view_icon();
+        let mut choice = None;
+        let area = egui::Area::new(Id::new("view_menu")).order(egui::Order::Foreground).fixed_pos(pos2(btn.left().min(safe_rect(ctx).right() - 360.0).max(safe_rect(ctx).left() + 4.0), btn.bottom() + 2.0)).show(ctx, |ui| {
+            Frame::default().fill(Color32::from_rgb(0x24, 0x24, 0x24)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(6)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
+                ui.set_width(340.0);
+                ui.label(RichText::new(tr("Modo de visualização")).size(13.0).color(DARK_LABEL));
+                let mut rows = vec![
+                    (Icon::ViewScroll, tr("Rolar"), tr("A música numa página contínua")),
+                    (Icon::ViewPages, tr("Páginas"), tr("Secções inteiras em páginas; deslize para virar")),
+                    (Icon::ViewStage, tr("Palco"), tr("Uma secção de cada vez, em grande")),
+                ];
+                if has_sheet {
+                    rows.push((Icon::ViewSheet, tr("Partitura"), tr("O PDF ou imagem desta música")));
+                }
+                for (icon, name, hint) in rows {
+                    let (r, resp) = ui.allocate_exact_size(vec2(340.0, 52.0), Sense::click());
+                    let sel = icon == current;
+                    if sel || resp.hovered() {
+                        ui.painter().rect_filled(r, CornerRadius::same(6), if sel { Color32::from_rgba_unmultiplied(0x2D, 0xC6, 0xB4, 40) } else { Color32::from_white_alpha(12) });
+                    }
+                    let col = if sel { APP_COLOR } else { Color32::WHITE };
+                    draw_icon(ui.painter(), icon, pos2(r.left() + 24.0, r.center().y), col);
+                    ui.painter().text(pos2(r.left() + 50.0, r.center().y - 9.0), Align2::LEFT_CENTER, name, FontId::proportional(17.0), col);
+                    ui.painter().text(pos2(r.left() + 50.0, r.center().y + 11.0), Align2::LEFT_CENTER, hint, FontId::proportional(12.0), DARK_LABEL);
+                    if resp.clicked() {
+                        choice = Some(icon);
+                    }
+                }
+            });
+        });
+        if let Some(icon) = choice {
+            let id = self.current;
+            let sheet = |app: &mut Self, on: bool| {
+                if let Some(s) = id.and_then(|id| app.lib.song_mut(id)) {
+                    s.sheet = on;
+                }
+            };
+            match icon {
+                Icon::ViewSheet => sheet(self, true),
+                other => {
+                    sheet(self, false);
+                    let st = &mut self.lib.settings;
+                    st.stage_mode = other == Icon::ViewStage;
+                    if other != Icon::ViewStage {
+                        st.page_mode = other == Icon::ViewPages;
+                    }
+                }
+            }
+            self.page = 0;
+            self.dirty = true;
+            self.view_menu = None;
+        } else if area.response.clicked_elsewhere() && !ctx.input(|i| i.pointer.interact_pos().is_some_and(|p| btn.contains(p))) {
+            self.view_menu = None;
+        }
+    }
+
     fn menubar_button(&mut self, ui: &mut Ui, r: Rect, icon: Icon, panel: Panel) {
         let resp = ui.interact(r, Id::new(("mb", icon as u8)), Sense::click());
         let active = self.panel == Some(panel);
@@ -978,12 +1088,44 @@ impl PalcoApp {
                     self.step_song(-1, now);
                 }
                 x += 40.0;
-                let label = match self.active_set.and_then(|i| self.lib.sets.get(i)) {
-                    Some(set) => format!("{}/{}", (self.set_pos + 1).min(set.songs.len()), set.songs.len()),
-                    None => tr("Bibl.").to_string(),
-                };
-                ui.painter().text(pos2(x + 22.0, full.center().y), Align2::CENTER_CENTER, label, FontId::proportional(14.0), DARK_LABEL);
-                x += 44.0;
+                match self.active_set.and_then(|i| self.lib.sets.get(i).map(|s| (i, s))) {
+                    Some((si, set)) => {
+                        // the set in use, by name, and the place in it; tap to see the set
+                        let pos = format!("{}/{}", (self.set_pos + 1).min(set.songs.len()), set.songs.len());
+                        let name = set.name.clone();
+                        let pg = ui.painter().layout_no_wrap(pos, FontId::proportional(14.0), DARK_LABEL);
+                        let ng = ui.painter().layout_no_wrap(name.clone(), FontId::proportional(14.0), APP_COLOR);
+                        let max_w = (full.width() * 0.3).clamp(90.0, 260.0);
+                        let w = (ng.size().x + 8.0 + pg.size().x + 12.0).clamp(44.0, max_w);
+                        let r = Rect::from_min_size(pos2(x, full.top()), vec2(w, LIVEBAR_H));
+                        let resp = ui.interact(r, Id::new("lb_set"), Sense::click()).on_hover_text(crate::tf!("Alinhamento em uso: {name}"));
+                        if resp.hovered() {
+                            ui.painter().rect_filled(r.shrink2(vec2(0.0, 6.0)), CornerRadius::same(6), Color32::from_white_alpha(14));
+                        }
+                        let name_room = (w - pg.size().x - 14.0).max(0.0);
+                        let clip = ui.painter().with_clip_rect(Rect::from_min_size(pos2(x + 4.0, full.top()), vec2(name_room, LIVEBAR_H)));
+                        let cy = full.center().y;
+                        clip.galley(pos2(x + 4.0, cy - ng.size().y / 2.0), ng.clone(), APP_COLOR);
+                        if ng.size().x > name_room {
+                            // fade the cut end of a long name
+                            let fade = Rect::from_min_max(pos2(x + 4.0 + name_room - 14.0, full.top()), pos2(x + 4.0 + name_room, full.bottom()));
+                            ui.painter().rect_filled(fade, CornerRadius::ZERO, MENUBAR_BG.gamma_multiply(0.85));
+                        }
+                        let px = (x + 4.0 + ng.size().x.min(name_room) + 6.0).min(r.right() - pg.size().x - 4.0);
+                        ui.painter().galley(pos2(px, cy - pg.size().y / 2.0), pg, DARK_LABEL);
+                        if resp.clicked() {
+                            self.songs_open = true;
+                            self.songs_tab = 1;
+                            self.set_view = Some(si);
+                            self.panel = None;
+                        }
+                        x += w;
+                    }
+                    None => {
+                        ui.painter().text(pos2(x + 22.0, full.center().y), Align2::CENTER_CENTER, tr("Bibl."), FontId::proportional(14.0), DARK_LABEL);
+                        x += 44.0;
+                    }
+                }
                 let next = Rect::from_min_size(pos2(x, full.top()), vec2(40.0, LIVEBAR_H));
                 if icon_text_button(ui, next, "›", 28.0, Id::new("lb_next")).clicked() {
                     self.step_song(1, now);
@@ -2964,6 +3106,7 @@ impl eframe::App for PalcoApp {
         }
         if !self.full_screen {
             self.menubar(ctx, now);
+            self.view_menu_popup(ctx);
         }
         if self.live_bar_visible() {
             self.live_bar(ctx, now);
