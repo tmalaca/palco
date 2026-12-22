@@ -736,12 +736,14 @@ impl PalcoApp {
             .unwrap_or(song.transpose)
     }
 
-    /// Change the transposition of the current song (in the set only, when
-    /// the set has its own key for it).
+    /// Change the transposition of the current song. While a set that holds the song is
+    /// in use, the change is that set's own key for it: the song and the other sets keep
+    /// theirs. Outside a set it is the song's key (used by sets without a key of their own).
     pub(crate) fn set_current_transpose(&mut self, t: i32) {
         let t = if t > 11 || t < -11 { 0 } else { t };
         let Some(id) = self.current else { return };
-        if let Some(si) = self.set_key_override() {
+        let in_set = self.active_set.filter(|si| self.lib.sets.get(*si).map(|s| s.songs.contains(&id)).unwrap_or(false));
+        if let Some(si) = in_set {
             self.lib.sets[si].keys.insert(id, t);
         } else if let Some(s) = self.lib.song_mut(id) {
             s.transpose = t;

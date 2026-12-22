@@ -691,9 +691,8 @@ impl PalcoApp {
                     self.set_current_transpose(0);
                 }
                 if ui.button(tr("Gravar na música")).on_hover_text(tr("Reescreve os acordes e o tom no texto")).clicked() && song.transpose != 0 {
-                    if let Some(s) = self.current.and_then(|c| self.lib.song_mut(c)) {
-                        s.text = song::transpose_text(&s.text, s.transpose, pref);
-                        s.transpose = 0;
+                    if let Some(id) = self.current {
+                        self.lib.write_transpose(id, pref);
                     }
                     self.dirty = true;
                 }
