@@ -1,0 +1,295 @@
+//! Song files from other apps and the "set package" (a set with its songs in
+//! one file). OpenSong keeps each song as a small XML file (title, author,
+//! key, lyrics with "." chord lines, " " lyric lines, "[V1]" sections and ";"
+//! comments); OpenSong also shares sets "with their songs" (set bundles).
+
+use crate::library::{Library, SongSet};
+use crate::song::{self, Song};
+use serde::{Deserialize, Serialize};
+
+/// Does this text look like an OpenSong song file?
+pub fn is_opensong(t: &str) -> bool {
+    let head: String = t.chars().take(400).collect();
+    head.contains("<song") && t.contains("<lyrics")
+}
+
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest.find(';').filter(|e| *e <= 10) else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let ent = &rest[1..end];
+        let ch = match ent {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ if ent.starts_with("#x") => u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32),
+            _ if ent.starts_with('#') => ent[1..].parse().ok().and_then(char::from_u32),
+            _ => None,
+        };
+        match ch {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Text inside `<tag ...>...</tag>` (first one), unescaped.
+fn tag(xml: &str, name: &str) -> Option<String> {
+    let open = format!("<{name}");
+    let mut from = 0;
+    while let Some(i) = xml[from..].find(&open) {
+        let start = from + i;
+        let after = &xml[start + open.len()..];
+        // must be the whole tag name
+        if !after.starts_with(['>', ' ', '/', '\t', '\n', '\r']) {
+            from = start + open.len();
+            continue;
+        }
+        let gt = after.find('>')?;
+        if after[..gt].ends_with('/') {
+            return Some(String::new());
+        }
+        let body = &after[gt + 1..];
+        let close = format!("</{name}>");
+        let end = body.find(&close)?;
+        let raw = body[..end].trim_matches(['\n', '\r']);
+        let raw = raw.strip_prefix("<![CDATA[").and_then(|r| r.strip_suffix("]]>")).unwrap_or(raw);
+        return Some(unescape(raw));
+    }
+    None
+}
+
+/// OpenSong section code -> section name ("V1" -> "Verse 1", "C" -> "Chorus").
+fn section_name(code: &str) -> String {
+    let code = code.trim();
+    let (letters, num): (String, String) = (code.chars().filter(|c| !c.is_ascii_digit()).collect(), code.chars().filter(|c| c.is_ascii_digit()).collect());
+    let base = match letters.to_uppercase().as_str() {
+        "V" => "Verse",
+        "C" => "Chorus",
+        "B" => "Bridge",
+        "P" | "PC" => "Pre-Chorus",
+        "T" => "Tag",
+        "I" => "Intro",
+        "O" | "E" => "Outro",
+        _ => return code.to_string(),
+    };
+    if num.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base} {num}")
+    }
+}
+
+/// An OpenSong song file as this app's text (title, artist, metadata lines, sections,
+/// chords placed inside the lyrics).
+pub fn opensong_to_text(xml: &str) -> Option<String> {
+    let lyrics = tag(xml, "lyrics")?;
+    let title = tag(xml, "title").unwrap_or_default();
+    let mut out = format!("{}\n{}\n", title.trim(), tag(xml, "author").unwrap_or_default().trim());
+    for (t, label) in [("key", "Key"), ("tempo", "Tempo"), ("time_sig", "Time"), ("capo", "Capo"), ("ccli", "CCLI"), ("copyright", "Copyright"), ("hymn_number", "Number")] {
+        if let Some(v) = tag(xml, t).map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && v != "0") {
+            out += &format!("{label}: {v}\n");
+        }
+    }
+    let theme = tag(xml, "theme").unwrap_or_default();
+    let tags: Vec<&str> = theme.split([';', ',']).map(str::trim).filter(|s| !s.is_empty()).collect();
+    if !tags.is_empty() {
+        out += &format!("Keywords: {}\n", tags.join(", "));
+    }
+    if let Some(p) = tag(xml, "presentation").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+        // "P" is the pre-chorus in OpenSong; "PC" keeps it apart from the bridge
+        let flow: Vec<String> = p.split_whitespace().map(|c| if c.eq_ignore_ascii_case("p") { "PC".to_string() } else { c.to_string() }).collect();
+        out += &format!("Flow: {}\n", flow.join(" "));
+    }
+    out.push('\n');
+    let mut body = String::new();
+    for line in lyrics.lines() {
+        let l = line.trim_end();
+        if let Some(code) = l.trim_start().strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            if !body.is_empty() && !body.ends_with("\n\n") {
+                body.push('\n');
+            }
+            body += &format!("{}:\n", section_name(code));
+        } else if let Some(c) = l.strip_prefix(';') {
+            body += &format!("({})\n", c.trim());
+        } else if let Some(ch) = l.strip_prefix('.') {
+            body += ch;
+            body.push('\n');
+        } else if l.trim().is_empty() {
+            body.push('\n');
+        } else {
+            // " lyric" (or a line without the space); "_" and "|" are OpenSong marks
+            let t = l.strip_prefix(' ').unwrap_or(l).replace(['_', '|'], "");
+            body += t.trim_end();
+            body.push('\n');
+        }
+    }
+    out += &song::convert_chords_over_lyrics(&body);
+    Some(out.trim_end().to_string() + "\n")
+}
+
+/// Text from any song file: OpenSong XML, ChordPro/OnSong (kept), or chords
+/// written above the lyrics (turned into inline chords).
+pub fn import_text(t: &str) -> String {
+    if is_opensong(t) {
+        if let Some(s) = opensong_to_text(t) {
+            return s;
+        }
+    }
+    let t = if t.contains('[') || t.contains('{') { t.to_string() } else { song::convert_chords_over_lyrics(t) };
+    t.trim().to_string() + "\n"
+}
+
+// ------------------------------------------------------------ set package
+
+#[derive(Serialize, Deserialize)]
+pub struct Bundle {
+    /// format marker and version
+    pub palco_pacote: u32,
+    pub set: SongSet,
+    pub songs: Vec<Song>,
+}
+
+pub const BUNDLE_EXT: &str = "palco";
+
+/// A set and its songs as one file to send to another device (attachments not included).
+pub fn make_bundle(lib: &Library, si: usize) -> Option<String> {
+    let set = lib.sets.get(si)?.clone();
+    let songs: Vec<Song> = set
+        .songs
+        .iter()
+        .filter_map(|id| lib.song(*id))
+        .map(|s| {
+            let mut c = s.clone();
+            c.files.clear();
+            c.sheet = false;
+            c
+        })
+        .collect();
+    serde_json::to_string_pretty(&Bundle { palco_pacote: 1, set, songs }).ok()
+}
+
+/// Read a set package into a small library (to merge into the person's own).
+pub fn read_bundle(t: &str) -> Option<Library> {
+    if !t.contains("\"palco_pacote\"") {
+        return None;
+    }
+    let b: Bundle = serde_json::from_str(t).ok()?;
+    Some(Library { songs: b.songs, sets: vec![b.set], ..Default::default() })
+}
+
+// ------------------------------------------------------------ find and replace
+
+/// Replace `find` by `with` in `text`; `case` = letters must match exactly.
+/// Returns the new text and how many were replaced.
+pub fn replace_text(text: &str, find: &str, with: &str, case: bool) -> (String, usize) {
+    if find.is_empty() {
+        return (text.to_string(), 0);
+    }
+    if case {
+        let n = text.matches(find).count();
+        return (text.replace(find, with), n);
+    }
+    let want = find.to_lowercase();
+    let n_chars = find.chars().count();
+    let mut out = String::with_capacity(text.len());
+    let mut n = 0;
+    let mut i = 0;
+    let idx: Vec<usize> = text.char_indices().map(|(i, _)| i).chain(std::iter::once(text.len())).collect();
+    while i < idx.len() - 1 {
+        let end = idx[(i + n_chars).min(idx.len() - 1)];
+        if i + n_chars < idx.len() && text[idx[i]..end].to_lowercase() == want {
+            out.push_str(with);
+            n += 1;
+            i += n_chars;
+        } else {
+            out.push_str(&text[idx[i]..idx[i + 1]]);
+            i += 1;
+        }
+    }
+    (out, n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<song>
+  <title>Graça &amp; Paz</title>
+  <author>Banda</author>
+  <key>G</key>
+  <tempo>72</tempo>
+  <time_sig>3/4</time_sig>
+  <capo print="false">0</capo>
+  <presentation>V1 C V2 P</presentation>
+  <theme>Louvor; Natal</theme>
+  <lyrics>[V1]
+.G        C       G
+ Amazing grace how sweet
+;Só voz
+[C]
+.D
+ Lá lá lá
+</lyrics>
+</song>"#;
+
+    #[test]
+    fn opensong_song_becomes_our_text() {
+        assert!(is_opensong(OS));
+        let t = import_text(OS);
+        let p = song::parse(&t);
+        assert_eq!(p.meta.title, "Graça & Paz");
+        assert_eq!(p.meta.artist, "Banda");
+        assert_eq!(p.meta.key.as_deref(), Some("G"));
+        assert_eq!(p.meta.tempo, Some(72.0));
+        assert_eq!(p.meta.time, Some((3, 4)));
+        assert_eq!(p.meta.capo, None, "capo 0 left out");
+        assert!(t.contains("Flow: V1 C V2 PC"), "{t}");
+        assert!(t.contains("Verse 1:") && t.contains("Chorus:"), "{t}");
+        assert!(t.contains("[G]Amazing"), "{t}");
+        assert!(t.contains("(Só voz)"));
+        assert!(p.meta.tags.contains(&"Natal".to_string()), "{:?}", p.meta.tags);
+    }
+
+    #[test]
+    fn bundle_round_trip() {
+        let mut lib = Library::default();
+        let a = lib.add_song("Um\n[G]Olá\n".into());
+        let b = lib.add_song("Dois\n".into());
+        let mut set = SongSet::new("Domingo");
+        set.songs = vec![b, a];
+        lib.sets.push(set);
+        let t = make_bundle(&lib, 0).unwrap();
+        let other = read_bundle(&t).unwrap();
+        assert_eq!(other.sets[0].name, "Domingo");
+        assert_eq!(other.songs.len(), 2);
+        assert_eq!(other.songs[0].text, "Dois\n");
+        assert!(read_bundle("{\"x\":1}").is_none());
+    }
+
+    #[test]
+    fn replace_with_and_without_case() {
+        assert_eq!(replace_text("Senhor, SENHOR", "senhor", "Deus", false), ("Deus, Deus".to_string(), 2));
+        assert_eq!(replace_text("Senhor, SENHOR", "Senhor", "Deus", true), ("Deus, SENHOR".to_string(), 1));
+        assert_eq!(replace_text("ação Ação", "AÇÃO", "x", false), ("x x".to_string(), 2));
+        assert_eq!(replace_text("abc", "", "x", false).1, 0);
+    }
+}

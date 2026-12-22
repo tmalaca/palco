@@ -1,0 +1,109 @@
+//! Palco — a songbook for musicians (chord charts, sets, transpose, capo,
+//! metronome, autoscroll). The same code runs on desktop and Android
+//! (see README.md for phone builds).
+
+pub mod app;
+pub mod audio;
+pub mod chords;
+pub mod ime;
+pub mod library;
+pub mod pages;
+pub mod drums;
+pub mod formats;
+pub mod i18n;
+pub mod pdfout;
+pub mod player;
+pub mod sheet;
+pub mod song;
+pub mod theme;
+pub mod webimport;
+pub mod widgets;
+
+use std::path::PathBuf;
+
+pub struct Launch {
+    pub data_dir: Option<PathBuf>,
+    pub screenshot: Option<PathBuf>,
+    /// Open a screen at start (songs, sets, style, playback, ...) — for checks.
+    pub open: Option<String>,
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_app() -> Option<&'static winit::platform::android::activity::AndroidApp> {
+    ANDROID_APP.get()
+}
+
+/// Space (in pixels: left, top, right, bottom) taken by the system bars — status bar,
+/// navigation bar or a tablet's taskbar — so the app's own bars are not hidden under them.
+/// Always zero on desktop.
+pub fn system_insets_px() -> [f32; 4] {
+    #[cfg(target_os = "android")]
+    if let Some(app) = ANDROID_APP.get() {
+        if let Some(w) = app.native_window() {
+            let (ww, wh) = (w.width(), w.height());
+            let r = app.content_rect();
+            if r.right > r.left && r.bottom > r.top {
+                return [
+                    r.left.max(0) as f32,
+                    r.top.max(0) as f32,
+                    (ww - r.right).max(0) as f32,
+                    (wh - r.bottom).max(0) as f32,
+                ];
+            }
+        }
+    }
+    [0.0; 4]
+}
+
+pub fn run(options: eframe::NativeOptions, launch: Launch) -> eframe::Result<()> {
+    eframe::run_native(
+        "Palco",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::PalcoApp::new(cc, launch)))),
+    )
+}
+
+/// Write one line to the Android system log (visible with `adb logcat -s Palco`).
+#[cfg(target_os = "android")]
+fn android_log(msg: &str) {
+    use std::ffi::CString;
+    extern "C" {
+        fn __android_log_write(prio: i32, tag: *const std::os::raw::c_char, text: *const std::os::raw::c_char) -> i32;
+    }
+    let tag = CString::new("Palco").unwrap();
+    let text = CString::new(msg.replace('\0', " ")).unwrap_or_default();
+    // 6 = ANDROID_LOG_ERROR
+    unsafe {
+        __android_log_write(6, tag.as_ptr(), text.as_ptr());
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_main(android: winit::platform::android::activity::AndroidApp) {
+    let data_dir = android.internal_data_path().or_else(|| android.external_data_path());
+    // Any crash is written to the system log and to last-error.txt in the app's folder.
+    let crash_file = data_dir.as_ref().map(|d| d.join("last-error.txt"));
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = format!("Palco crashed: {info}");
+        android_log(&msg);
+        if let Some(f) = &crash_file {
+            let _ = std::fs::write(f, &msg);
+        }
+    }));
+    android_log("Palco starting");
+    let _ = ANDROID_APP.set(android.clone());
+    // eframe 0.31 needs the Android app handle in `android_app`; without it it refuses to
+    // start ("NativeOptions is missing required android_app") and the app closes at once.
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        android_app: Some(android),
+        ..Default::default()
+    };
+    if let Err(e) = run(options, Launch { data_dir, screenshot: None, open: None }) {
+        android_log(&format!("Palco could not start: {e}"));
+    }
+}

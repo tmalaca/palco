@@ -1,0 +1,196 @@
+//! Sheet music and other files attached to a song (MobileSheets' core,
+//! SongbookPro "PDF Songs"): PDF pages drawn with the pure-Rust `hayro`
+//! renderer, images with `image`; white margins can be cut off ("Auto crop")
+//! and colours turned around for dark stages ("Invert pdf colors").
+
+use crate::i18n::tr;
+use eframe::egui::ColorImage;
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum FileKind {
+    Pdf,
+    Image,
+    Audio,
+    Other,
+}
+
+pub fn kind_of(path: &Path) -> FileKind {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "pdf" => FileKind::Pdf,
+        "png" | "jpg" | "jpeg" | "webp" => FileKind::Image,
+        "mp3" | "wav" | "ogg" | "oga" | "flac" | "m4a" | "aac" | "mp4" => FileKind::Audio,
+        _ => FileKind::Other,
+    }
+}
+
+/// MIME types offered in the file picker for each use.
+pub const MIME_SHEETS: &str = "application/pdf,image/png,image/jpeg,image/webp";
+pub const MIME_AUDIO: &str = "audio/*,audio/mpeg,audio/wav,audio/x-wav,audio/ogg,audio/flac,audio/mp4,audio/aac";
+pub const MIME_SONGS: &str = "text/*,application/octet-stream,application/json,application/pdf";
+
+/// Number of pages (1 for an image, 0 if it can't be read).
+pub fn page_count(path: &Path) -> usize {
+    match kind_of(path) {
+        FileKind::Image => 1,
+        FileKind::Pdf => std::fs::read(path).ok().and_then(|b| hayro::hayro_syntax::Pdf::new(b).ok()).map(|p| p.pages().len()).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Size of a page in points (width, height), for laying out before it is drawn.
+pub fn page_size(path: &Path, page: usize) -> Option<(f32, f32)> {
+    match kind_of(path) {
+        FileKind::Image => image::image_dimensions(path).ok().map(|(w, h)| (w as f32, h as f32)),
+        FileKind::Pdf => {
+            let pdf = hayro::hayro_syntax::Pdf::new(std::fs::read(path).ok()?).ok()?;
+            let p = pdf.pages().get(page)?;
+            Some(p.render_dimensions())
+        }
+        _ => None,
+    }
+}
+
+/// Draw one page about `width` pixels wide.
+/// All pages of a PDF, one under the other, as one PNG file (OpenSong "Export image").
+pub fn pdf_to_png(pdf: &Path, png: &Path, width: u32) -> Result<(), String> {
+    let n = page_count(pdf);
+    if n == 0 {
+        return Err(tr("PDF sem páginas").into());
+    }
+    let pages: Vec<ColorImage> = (0..n).map(|i| render(pdf, i, width, false, false)).collect::<Result<_, _>>()?;
+    let w = pages.iter().map(|p| p.size[0]).max().unwrap_or(width as usize);
+    let h: usize = pages.iter().map(|p| p.size[1]).sum();
+    let mut out = image::RgbaImage::from_pixel(w as u32, h as u32, image::Rgba([255, 255, 255, 255]));
+    let mut y0 = 0;
+    for p in &pages {
+        for y in 0..p.size[1] {
+            for x in 0..p.size[0] {
+                let c = p.pixels[y * p.size[0] + x];
+                out.put_pixel(x as u32, (y0 + y) as u32, image::Rgba([c.r(), c.g(), c.b(), 255]));
+            }
+        }
+        y0 += p.size[1];
+    }
+    if let Some(d) = png.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    out.save_with_format(png, image::ImageFormat::Png).map_err(|e| e.to_string())
+}
+
+pub fn render(path: &Path, page: usize, width: u32, crop: bool, invert: bool) -> Result<ColorImage, String> {
+    let mut img = match kind_of(path) {
+        FileKind::Pdf => render_pdf(path, page, width)?,
+        FileKind::Image => {
+            let im = image::open(path).map_err(|e| e.to_string())?;
+            let im = if im.width() > width.max(64) * 2 { im.resize(width.max(64) * 2, u32::MAX, image::imageops::FilterType::Triangle) } else { im };
+            let rgba = im.to_rgba8();
+            ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
+        }
+        _ => return Err(tr("não é uma partitura").into()),
+    };
+    if crop {
+        img = auto_crop(&img);
+    }
+    if invert {
+        for p in img.pixels.iter_mut() {
+            let [r, g, b, a] = p.to_srgba_unmultiplied();
+            *p = eframe::egui::Color32::from_rgba_unmultiplied(255 - r, 255 - g, 255 - b, a);
+        }
+    }
+    Ok(img)
+}
+
+fn render_pdf(path: &Path, page: usize, width: u32) -> Result<ColorImage, String> {
+    use hayro::hayro_interpret::InterpreterSettings;
+    use hayro::vello_cpu::color::palette::css::WHITE;
+    use hayro::{PixmapSettings, RenderCache, RenderSettings};
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let pdf = hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| tr("PDF ilegível").to_string())?;
+    let pages = pdf.pages();
+    let p = pages.get(page).ok_or(tr("página inexistente"))?;
+    let (pw, ph) = p.render_dimensions();
+    // keep the bitmap under ~4000 px either way
+    let scale = (width as f32 / pw.max(1.0)).clamp(0.2, 6.0).min(4000.0 / ph.max(1.0));
+    let cache = RenderCache::new();
+    let pix = hayro::render(
+        p,
+        &cache,
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE },
+    );
+    let (w, h) = (pix.width() as usize, pix.height() as usize);
+    let rgba = pix.take_rgba8(hayro::vello_cpu::peniko::ImageAlphaType::Alpha);
+    Ok(ColorImage::from_rgba_unmultiplied([w, h], &rgba))
+}
+
+/// Cut white margins, keeping a little border (MobileSheets/SongbookPro "Auto crop").
+pub fn auto_crop(img: &ColorImage) -> ColorImage {
+    let [w, h] = img.size;
+    let ink = |x: usize, y: usize| {
+        let c = img.pixels[y * w + x];
+        let l = (c.r() as u32 * 3 + c.g() as u32 * 6 + c.b() as u32) / 10;
+        c.a() > 40 && l < 200
+    };
+    let row_has = |y: usize| (0..w).step_by(2).any(|x| ink(x, y));
+    let col_has = |x: usize| (0..h).step_by(2).any(|y| ink(x, y));
+    let top = (0..h).find(|y| row_has(*y));
+    let Some(top) = top else { return img.clone() };
+    let bottom = (0..h).rev().find(|y| row_has(*y)).unwrap_or(h - 1);
+    let left = (0..w).find(|x| col_has(*x)).unwrap_or(0);
+    let right = (0..w).rev().find(|x| col_has(*x)).unwrap_or(w - 1);
+    let pad = (w.min(h) / 50).max(4);
+    // trim margins only: never more than 12% from any side, so a page that is
+    // mostly empty keeps its shape instead of becoming a thin strip
+    let (mx, my) = (w * 12 / 100, h * 12 / 100);
+    let (x0, y0) = (left.saturating_sub(pad).min(mx), top.saturating_sub(pad).min(my));
+    let (x1, y1) = ((right + pad).min(w - 1).max(w - 1 - mx), (bottom + pad).min(h - 1).max(h - 1 - my));
+    if x1 <= x0 || y1 <= y0 || ((x1 - x0) * (y1 - y0)) as f32 > 0.97 * (w * h) as f32 {
+        return img.clone();
+    }
+    let (cw, ch) = (x1 - x0 + 1, y1 - y0 + 1);
+    let mut pixels = Vec::with_capacity(cw * ch);
+    for y in y0..=y1 {
+        pixels.extend_from_slice(&img.pixels[y * w + x0..=y * w + x1]);
+    }
+    ColorImage { size: [cw, ch], pixels }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::Color32;
+
+    #[test]
+    fn crop_cuts_white_margins() {
+        let (w, h) = (200, 100);
+        let mut img = ColorImage::new([w, h], Color32::WHITE);
+        for y in 40..60 {
+            for x in 50..150 {
+                img.pixels[y * w + x] = Color32::BLACK;
+            }
+        }
+        let c = auto_crop(&img);
+        // at most 12% comes off each side
+        assert_eq!(c.size, [200 - 2 * 24, 100 - 2 * 12], "{:?}", c.size);
+        // a page with ink near the edges loses only the white border
+        let mut img = ColorImage::new([w, h], Color32::WHITE);
+        for y in 10..92 {
+            for x in 12..190 {
+                img.pixels[y * w + x] = Color32::BLACK;
+            }
+        }
+        let c = auto_crop(&img);
+        assert!(c.size[0] >= 178 && c.size[0] < 190 && c.size[1] >= 82 && c.size[1] < 92, "{:?}", c.size);
+    }
+
+    #[test]
+    fn kinds() {
+        assert_eq!(kind_of(Path::new("a/B.PDF")), FileKind::Pdf);
+        assert_eq!(kind_of(Path::new("x.jpeg")), FileKind::Image);
+        assert_eq!(kind_of(Path::new("x.m4a")), FileKind::Audio);
+        assert_eq!(kind_of(Path::new("x.doc")), FileKind::Other);
+    }
+}

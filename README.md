@@ -1,0 +1,91 @@
+# Palco
+
+Open-source songbook for musicians, for Android, desktop (Linux, Windows, macOS) and — with a Mac
+to build it — iPhone. Chord charts (ChordPro and other chord-over-lyrics text), sets, transpose, capo,
+transposing instruments, chord styles, metronome (flashing + click sound), chromatic tuner
+(microphone), tone generator, chord diagrams (guitar/ukulele/piano), freehand drawing,
+section order (Flow), recycle bin, performance history, backup restore, import from the internet, autoscroll, sticky notes,
+on-screen messages, foot-pedal keys, import and export. The layout is made for phone
+screens and grows into a two-pane style on tablets and desktops.
+
+Also: sheet music (PDF and images) with half-page turns and repeat links, backing tracks, pad,
+drum machine, rehearsal recorder, band link over WiFi (leader and followers), MIDI pedals,
+WebDAV cloud sync, a lyrics projector for a TV or second screen, stage mode (one section at a
+time, with the projector following along), find and replace, CCLI usage report and settings profiles.
+
+| Song | Library | Stage mode | Settings (French) |
+|---|---|---|---|
+| ![song](screenshots/song.png) | ![library](screenshots/library.png) | ![stage](screenshots/stage-mode.png) | ![settings](screenshots/settings-french.png) |
+
+Download the Android app (APK) from the Releases page.
+
+## Languages
+
+The app opens in English. Utilities (gear button) ▸ Language switches between English,
+Português (Portugal), Français and Español. All interface text lives in
+`src/i18n/strings.tsv` — one line per text: Portuguese (as written in the code), English,
+French, Spanish, separated by tabs. To add a language, add a column there and its name to
+`LANGUAGES` in `src/i18n.rs`. In the code, `tr("…")` translates a text and `crate::tf!("…{n}…")`
+translates a `format!` template.
+
+## License
+
+MIT — see `LICENSE`. Palco is an independent project, not affiliated with any other songbook app;
+it reads common file formats (ChordPro, `.onsong` text, OpenSong songs) so libraries can be brought over.
+
+## Desktop (used for checks)
+
+    cargo build
+    ./target/debug/palco                         # normal start
+    ./target/debug/palco --screenshot out.png    # draw ~120 frames, save the window, exit
+    PALCO_LANG=fr ./target/debug/palco           # start in another language (en, pt, fr, es)
+    ./target/debug/palco --open songs            # start on a screen (songs, sets, style, playback, tuner, diagrams,
+                                                 # tones, trash, history, flow, restore, web, drawing, folder, folderpick, bandset, ...)
+                                                 # groups, artist, files, band, midi, cloud, projector,
+                                                 # replace, usage, cavaquinho, solfege, profiles,
+                                                 # lyricsonly, chordsonly, sectioncolors, tunerguitar, stage, stage2;
+                                                 # with --screenshot also: page2, fitpage, sheet, sheethalf
+                                                 # (sheet/sheethalf print the current song to PDF and show it as sheet music)
+
+Songs are stored in the user data folder (`Palco/library.json`); exports go to `Documents/Palco`.
+
+## Android
+
+The same crate builds as an Android library (`android_main` in `src/lib.rs`, eframe with
+`android-native-activity`). A ready APK (Android 8+; 64-bit ARM, 32-bit ARM and x86_64 inside) is attached to each GitHub release,
+signed with a test key: copy it to the phone and allow "install unknown apps".
+
+Rebuild (tools installed on this machine in the user folder: SDK/NDK in `~/Android/Sdk`,
+Java for signing in `~/.local/palco-tools/jre`):
+
+    export ANDROID_HOME=~/Android/Sdk ANDROID_NDK_ROOT=~/Android/Sdk/ndk/27.3
+    export PATH=~/.local/palco-tools/jre/bin:$PATH
+    export CARGO_APK_RELEASE_KEYSTORE=~/.android/debug.keystore CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
+    cargo apk build --lib --release        # -> target/release/apk/palco.apk
+
+Android draws with wgpu (Vulkan / OpenGL ES). Tested on an Android 13 tablet emulator (1280×800):
+opens, draws, keeps clear of the taskbar, taps work. A crash on start is logged to `adb logcat -s Palco`
+and to `last-error.txt` in the app's private folder.
+
+Typing: the system keyboard is routed through a tiny Java helper (`android/Ime.java`) so
+letters like ç, ã and é work. `android/Web.java` opens pages that refuse apps (Cifra Club) in a
+hidden browser with ads blocked. `android/Files.java` opens the system file picker, "save as",
+share sheet and print dialog; `android/Midi.java` talks to USB and Bluetooth MIDI devices. Their compiled form `android/palco-ime.dex` is checked in; after
+changing a Java file run `android/build-dex.sh` (needs Java and the Eclipse compiler jar in
+`~/.local/palco-tools/ecj`).
+
+The tuner needs the microphone permission (declared in the manifest; allow it in the
+phone's app settings if it is not asked for).
+
+## Linux sound
+
+The desktop build needs the ALSA development package (`sudo apt install libasound2-dev pkg-config`
+on Debian/Ubuntu).
+
+## iPhone
+
+egui runs on iOS through winit, but packaging an iPhone app needs a Mac with Xcode
+(`rustup target add aarch64-apple-ios`, then a tool such as `xbuild` or an Xcode wrapper project).
+Not built here (no Mac available). Audio uses CoreAudio on iOS through the same sound code.
+
+Live check of the internet import (needs network): `cargo test --lib live_ -- --ignored --nocapture`.

@@ -1,0 +1,12 @@
+/target
+/dist
+/shots
+# local build helpers for this machine
+/.cargo
+/.build-deps
+# the builder's private notes about the reference apps
+/MECHANICS.md
+/mechanics.json
+*.keystore
+*.jks
+.env

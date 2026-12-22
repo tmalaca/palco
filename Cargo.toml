@@ -1,0 +1,96 @@
+[package]
+name = "palco"
+version = "0.1.0"
+edition = "2021"
+description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
+license = "MIT"
+
+[lib]
+name = "palco"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "palco"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "7"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# Audio in/out for the metronome click and the tuner (ALSA on Linux, AAudio on Android, CoreAudio on iOS/macOS).
+cpal = "0.16"
+# Downloads for "Importar da internet" (rustls TLS with bundled root certificates, works on Android too).
+ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
+# Sheet music: PDF pages drawn in pure Rust (works on Android and iPhone alike).
+hayro = "0.10"
+# Local time for the clock in the top bar and dated files.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Backing tracks: MP3, WAV, OGG, FLAC, AAC/M4A decoded in pure Rust.
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis", "flac", "aac", "isomp4"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# MIDI pedals and keyboards on computers and iPhone/iPad (Android uses its own MIDI service).
+midir = "0.11"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+
+# Android draws with wgpu (Vulkan, or OpenGL ES as fallback), like egui's own Android example.
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu", "android-native-activity"] }
+winit = { version = "0.30", features = ["android-native-activity"] }
+jni = "0.21"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = "0.30"
+
+[profile.release]
+opt-level = 2
+
+# Android package (built with `cargo apk build --lib`)
+[package.metadata.android]
+package = "org.palco.app"
+# 64-bit ARM (most tablets/phones), 32-bit ARM (older or budget tablets), x86_64 (emulators, a few tablets)
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.RECORD_AUDIO"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+# band link finds the leader on the same Wi-Fi (broadcast beacon)
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_WIFI_STATE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.CHANGE_WIFI_MULTICAST_STATE"
+
+# Bluetooth MIDI pedals and keyboards
+[[package.metadata.android.uses_permission]]
+name = "android.permission.BLUETOOTH"
+max_sdk_version = 30
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.BLUETOOTH_CONNECT"
+
+[[package.metadata.android.uses_feature]]
+name = "android.software.midi"
+required = false
+
+[[package.metadata.android.uses_feature]]
+name = "android.hardware.bluetooth"
+required = false
+
+[package.metadata.android.application]
+label = "Palco"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+
+[package.metadata.android.application.activity]
+orientation = "unspecified"
+# Keep the app running (instead of restarting it) when a tablet rotates, docks a keyboard or changes size.
+config_changes = "orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density|navigation"

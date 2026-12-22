@@ -1,0 +1,757 @@
+# Interface text: Portuguese (as written in the code) <TAB> English <TAB> French <TAB> Spanish. \n = line break.
+Só de {a}	Only {a}	Seulement {a}	Solo {a}
+Só em tom de {k}	Only in {k}	Seulement en {k}	Solo en {k}
+Etiqueta: {t}	Tag: {t}	Étiquette : {t}	Etiqueta: {t}
+Sem etiquetas	No tags	Sans étiquette	Sin etiquetas
+{n} estrelas ou mais	{n} stars or more	{n} étoiles ou plus	{n} estrellas o más
+Tocadas há pouco	Recently played	Jouées récemment	Tocadas hace poco
+Tom de {k}	Key of {k}	Tonalité {k}	Tono de {k}
+{n}+ estrelas	{n}+ stars	{n}+ étoiles	{n}+ estrellas
+Recentes	Recent	Récentes	Recientes
+Padrão	Default	Par défaut	Predeterminado
+Preto	Black	Noir	Negro
+Azul	Blue	Bleu	Azul
+Vermelho	Red	Rouge	Rojo
+Laranja	Orange	Orange	Naranja
+Roxo	Purple	Violet	Morado
+Verde	Green	Vert	Verde
+Marcador	Highlighter	Surligneur	Marcador
+Música ao calhas	Random song	Chanson au hasard	Canción al azar
+Metrónomo sem som: {e}	Metronome has no sound: {e}	Métronome sans son : {e}	Metrónomo sin sonido: {e}
+Músicas	Songs	Chansons	Canciones
+Bibl.	Library	Biblio.	Bibl.
+A seguir: {t}	Next: {t}	Ensuite : {t}	Siguiente: {t}
+Última música	Last song	Dernière chanson	Última canción
+‹ Voltar a {name} (n.º {})	‹ Back to {name} (no. {})	‹ Revenir à {name} (n° {})	‹ Volver a {name} (n.º {})
+Ligar à banda / partilhar	Connect to band / share	Connecter au groupe / partager	Conectar con la banda / compartir
+Faixas de acompanhamento	Backing tracks	Pistes d'accompagnement	Pistas de acompañamiento
+Metrónomo	Metronome	Métronome	Metrónomo
+Secção seguinte	Next section	Section suivante	Sección siguiente
+Página seguinte	Next page	Page suivante	Página siguiente
+Rolagem automática	Autoscroll	Défilement automatique	Desplazamiento automático
+Nenhuma música selecionada\nToque em "Músicas" para escolher	No song selected\nTap "Songs" to choose one	Aucune chanson sélectionnée\nTouchez « Chansons » pour en choisir une	Ninguna canción seleccionada\nToque en «Canciones» para elegir
+Tom de {sounding}	Key of {sounding}	Tonalité {sounding}	Tono de {sounding}
+Capo {capo_used} (formas em {})	Capo {capo_used} (shapes in {})	Capo {capo_used} (formes en {})	Cejilla {capo_used} (formas en {})
+Capo {capo_used}	Capo {capo_used}	Capo {capo_used}	Cejilla {capo_used}
+Capo {c}	Capo {c}	Capo {c}	Cejilla {c}
+{t:.0} BPM em {a}/{b}	{t:.0} BPM in {a}/{b}	{t:.0} BPM en {a}/{b}	{t:.0} BPM en {a}/{b}
+Duração {}	Duration {}	Durée {}	Duración {}
+Explorar	Browse	Parcourir	Explorar
+Gerir biblioteca	Manage library	Gérer la bibliothèque	Gestionar biblioteca
+Importar	Import	Importer	Importar
+Coleções	Collections	Collections	Colecciones
+Todas as músicas	All songs	Toutes les chansons	Todas las canciones
+Favoritas	Favorites	Favorites	Favoritas
+Etiquetas, estrelas, artistas, tons	Tags, stars, artists, keys	Étiquettes, étoiles, artistes, tonalités	Etiquetas, estrellas, artistas, tonos
+Pastas (bandas)	Folders (bands)	Dossiers (groupes)	Carpetas (bandas)
++ Nova pasta	+ New folder	+ Nouveau dossier	+ Nueva carpeta
+Alinhamentos	Sets	Setlists	Repertorios
+Todos os alinhamentos	All sets	Toutes les setlists	Todos los repertorios
+Ferramentas	Tools	Outils	Herramientas
+Histórico de atuações	Performance history	Historique des concerts	Historial de actuaciones
+Reciclagem	Trash	Corbeille	Papelera
+Importar da internet	Import from the web	Importer depuis Internet	Importar de internet
+Mais tocadas (relatório CCLI)	Most played (CCLI report)	Les plus jouées (rapport CCLI)	Más tocadas (informe CCLI)
+Procurar e substituir	Find and replace	Rechercher et remplacer	Buscar y reemplazar
+Pastas	Folders	Dossiers	Carpetas
+Grupos	Groups	Groupes	Grupos
+alinhamentos	sets	setlists	repertorios
+pastas	folders	dossiers	carpetas
+artistas	artists	artistes	artistas
+músicas	songs	chansons	canciones
+Nova música	New song	Nouvelle chanson	Nueva canción
+Todas	All	Toutes	Todas
+Favor.	Favs	Favor.	Favor.
+Alinh.	Sets	Setlists	Repert.
+Etiquetas	Tags	Étiquettes	Etiquetas
+Dê etiquetas às músicas no botão da estrela (ex.: Louvor, Casamento, Lenta).	Tag songs with the star button (e.g. Worship, Wedding, Slow).	Étiquetez les chansons avec le bouton étoile (ex. : Louange, Mariage, Lente).	Etiquete las canciones con el botón de la estrella (ej.: Alabanza, Boda, Lenta).
+Classificação	Rating	Note	Valoración
+{} ou mais	{} or more	{} ou plus	{} o más
+Ainda nenhuma música tem estrelas.	No song has stars yet.	Aucune chanson n'a encore d'étoiles.	Ninguna canción tiene estrellas todavía.
+Artistas	Artists	Artistes	Artistas
+Nenhuma música tem artista.	No song has an artist.	Aucune chanson n'a d'artiste.	Ninguna canción tiene artista.
+Tons	Keys	Tonalités	Tonos
+Nenhuma música tem tom.	No song has a key.	Aucune chanson n'a de tonalité.	Ninguna canción tiene tono.
+‹ Grupos	‹ Groups	‹ Groupes	‹ Grupos
+× Ver todas	× Show all	× Tout afficher	× Ver todas
++ Alinhamento com estas	+ Set with these	+ Setlist avec celles-ci	+ Repertorio con estas
+Alinhamento criado — arraste para mudar a ordem	Set created — drag to change the order	Setlist créée — faites glisser pour changer l'ordre	Repertorio creado — arrastre para cambiar el orden
+Pesquisar músicas	Search songs	Rechercher des chansons	Buscar canciones
+Editar	Edit	Modifier	Editar
+Remover dos favoritos	Remove from favorites	Retirer des favoris	Quitar de favoritos
+Adicionar aos favoritos	Add to favorites	Ajouter aux favoris	Añadir a favoritos
+Adicionar à pasta	Add to folder	Ajouter au dossier	Añadir a la carpeta
+Adicionar ao alinhamento	Add to set	Ajouter à la setlist	Añadir al repertorio
+Ainda não há pastas	No folders yet	Pas encore de dossiers	Todavía no hay carpetas
+Ainda não há alinhamentos	No sets yet	Pas encore de setlists	Todavía no hay repertorios
+Duplicar	Duplicate	Dupliquer	Duplicar
+Apagar	Delete	Supprimer	Borrar
+Ainda não há favoritas	No favorites yet	Pas encore de favoris	Todavía no hay favoritas
+Sem resultados	No results	Aucun résultat	Sin resultados
+Toque sem largar (ou clique com o botão direito) numa música para editar, marcar como favorita, pôr numa pasta ou alinhamento, ou apagar.	Touch and hold (or right-click) a song to edit it, mark it as a favorite, put it in a folder or set, or delete it.	Appuyez longuement (ou clic droit) sur une chanson pour la modifier, la mettre en favori, l'ajouter à un dossier ou une setlist, ou la supprimer.	Mantenga pulsada (o haga clic derecho en) una canción para editarla, marcarla como favorita, ponerla en una carpeta o repertorio, o borrarla.
+Já está em "{n}"	Already in "{n}"	Déjà dans « {n} »	Ya está en «{n}»
+Adicionada a "{n}"	Added to "{n}"	Ajoutée à « {n} »	Añadida a «{n}»
+Cópia criada	Copy created	Copie créée	Copia creada
+Nova pasta (ex.: nome da banda)	New folder (e.g. band name)	Nouveau dossier (ex. : nom du groupe)	Nueva carpeta (ej.: nombre de la banda)
+Nome do novo alinhamento	Name of the new set	Nom de la nouvelle setlist	Nombre del nuevo repertorio
+Criar	Create	Créer	Crear
+Pasta {n}	Folder {n}	Dossier {n}	Carpeta {n}
+Alinhamento {n}	Set {n}	Setlist {n}	Repertorio {n}
+Fixado · 	Pinned · 	Épinglé · 	Fijado ·
+{} músicas	{} songs	{} chansons	{} canciones
+Ainda não há pastas. Crie uma por banda: junte as músicas dela pela ordem que quiser e toque-as logo como alinhamento.	No folders yet. Make one per band: gather its songs in any order and play them straight away as a set.	Pas encore de dossiers. Créez-en un par groupe : rassemblez ses chansons dans l'ordre voulu et jouez-les directement comme une setlist.	Todavía no hay carpetas. Cree una por banda: junte sus canciones en el orden que quiera y tóquelas enseguida como repertorio.
+Ainda não há alinhamentos.	No sets yet.	Pas encore de setlists.	Todavía no hay repertorios.
+Notas e partilha	Notes and sharing	Notes et partage	Notas y compartir
+Data, notas e partilha	Date, notes and sharing	Date, notes et partage	Fecha, notas y compartir
+Fixar no topo da lista	Pin to the top of the list	Épingler en haut de la liste	Fijar arriba de la lista
+Data	Date	Date	Fecha
+AAAA-MM-DD	YYYY-MM-DD	AAAA-MM-JJ	AAAA-MM-DD
+Hoje	Today	Aujourd'hui	Hoy
+Notas (ex.: hora de chegada, quem leva o quê)	Notes (e.g. arrival time, who brings what)	Notes (ex. : heure d'arrivée, qui apporte quoi)	Notas (ej.: hora de llegada, quién lleva qué)
+Copiar lista	Copy list	Copier la liste	Copiar lista
+Guardar lista (.txt)	Save list (.txt)	Enregistrer la liste (.txt)	Guardar lista (.txt)
+Enviar pacote (com as músicas)	Send package (with the songs)	Envoyer le paquet (avec les chansons)	Enviar paquete (con las canciones)
+Um ficheiro .palco com o alinhamento e as letras, para abrir noutro aparelho	One .palco file with the set and the lyrics, to open on another device	Un fichier .palco avec la setlist et les paroles, à ouvrir sur un autre appareil	Un archivo .palco con el repertorio y las letras, para abrir en otro dispositivo
+Duplicar pasta	Duplicate folder	Dupliquer le dossier	Duplicar carpeta
+Duplicar alinhamento	Duplicate set	Dupliquer la setlist	Duplicar repertorio
+Lista copiada — cole numa mensagem	List copied — paste it in a message	Liste copiée — collez-la dans un message	Lista copiada — péguela en un mensaje
+Guardado em {}	Saved to {}	Enregistré dans {}	Guardado en {}
+Não foi possível guardar: {e}	Could not save: {e}	Impossible d'enregistrer : {e}	No se pudo guardar: {e}
+Sem pasta para guardar	No folder to save to	Aucun dossier pour enregistrer	No hay carpeta para guardar
+pasta	folder	dossier	carpeta
+alinhamento	set	setlist	repertorio
+‹ Pastas	‹ Folders	‹ Dossiers	‹ Carpetas
+‹ Alinhamentos	‹ Sets	‹ Setlists	‹ Repertorios
+▶ Tocar por esta ordem	▶ Play in this order	▶ Jouer dans cet ordre	▶ Tocar en este orden
+▶ Usar alinhamento	▶ Use set	▶ Utiliser la setlist	▶ Usar repertorio
+Concluído	Done	Terminé	Hecho
++ Adicionar músicas	+ Add songs	+ Ajouter des chansons	+ Añadir canciones
++ Alinhamento desta pasta	+ Set from this folder	+ Setlist de ce dossier	+ Repertorio de esta carpeta
+Ordenar…	Sort…	Trier…	Ordenar…
+Por título (A-Z)	By title (A-Z)	Par titre (A-Z)	Por título (A-Z)
+Por artista	By artist	Par artiste	Por artista
+Por tom	By key	Par tonalité	Por tono
+Baralhar	Shuffle	Mélanger	Barajar
+Desfazer ordem	Undo order	Annuler l'ordre	Deshacer orden
++ Por arranjar	+ Placeholder	+ À trouver	+ Pendiente
+Música que ainda não tem (fica só o nome):	A song you don't have yet (only the name is kept):	Une chanson que vous n'avez pas encore (seul le nom est gardé) :	Canción que aún no tiene (solo se guarda el nombre):
+Nome da música	Song name	Nom de la chanson	Nombre de la canción
+Adicionar	Add	Ajouter	Añadir
+Baralhado	Shuffled	Mélangé	Barajado
+Ordenado	Sorted	Trié	Ordenado
+"{}" ficou no fim, por arranjar	"{}" added at the end as a placeholder	« {} » ajoutée à la fin, à trouver	«{}» quedó al final, pendiente
+Toque nas músicas da pasta "{p}" pela ordem que quer. Toque outra vez para tirar.	Tap the songs of the folder "{p}" in the order you want. Tap again to remove.	Touchez les chansons du dossier « {p} » dans l'ordre voulu. Touchez à nouveau pour retirer.	Toque las canciones de la carpeta «{p}» en el orden que quiera. Toque otra vez para quitar.
+Toque nas músicas pela ordem que quer. Toque outra vez para tirar.	Tap the songs in the order you want. Tap again to remove.	Touchez les chansons dans l'ordre voulu. Touchez à nouveau pour retirer.	Toque las canciones en el orden que quiera. Toque otra vez para quitar.
+ · {} (+{m} sem duração)	 · {} (+{m} without duration)	 · {} (+{m} sans durée)	 · {} (+{m} sin duración)
+{} músicas{time} · arraste as riscas à direita para mudar a ordem · toque sem largar para mais opções	{} songs{time} · drag the lines on the right to reorder · touch and hold for more options	{} chansons{time} · faites glisser les traits à droite pour réordonner · appui long pour plus d'options	{} canciones{time} · arrastre las rayas de la derecha para reordenar · mantenga pulsado para más opciones
+Pesquisar em "{p}"	Search in "{p}"	Rechercher dans « {p} »	Buscar en «{p}»
+Pesquisar na biblioteca	Search the library	Rechercher dans la bibliothèque	Buscar en la biblioteca
+Pesquisar nesta pasta	Search this folder	Rechercher dans ce dossier	Buscar en esta carpeta
+Pesquisar neste alinhamento	Search this set	Rechercher dans cette setlist	Buscar en este repertorio
+Não há músicas nesta pasta (ou nenhuma corresponde à pesquisa).	No songs in this folder (or none match the search).	Aucune chanson dans ce dossier (ou aucune ne correspond à la recherche).	No hay canciones en esta carpeta (o ninguna coincide con la búsqueda).
+Adicionada como n.º {n}	Added as no. {n}	Ajoutée en n° {n}	Añadida como n.º {n}
+Tom neste alinhamento (próprio)	Key in this set (own)	Tonalité dans cette setlist (propre)	Tono en este repertorio (propio)
+Tom neste alinhamento	Key in this set	Tonalité dans cette setlist	Tono en este repertorio
+− meio-tom	− semitone	− demi-ton	− semitono
++ meio-tom	+ semitone	+ demi-ton	+ semitono
+Usar o tom da música	Use the song's key	Utiliser la tonalité de la chanson	Usar el tono de la canción
+Para o início	Move to start	Au début	Al principio
+Para o fim	Move to end	À la fin	Al final
+Remover da pasta	Remove from folder	Retirer du dossier	Quitar de la carpeta
+Remover do alinhamento	Remove from set	Retirer de la setlist	Quitar del repertorio
+Pasta vazia. Toque em "+ Adicionar músicas".	Empty folder. Tap "+ Add songs".	Dossier vide. Touchez « + Ajouter des chansons ».	Carpeta vacía. Toque «+ Añadir canciones».
+Alinhamento vazio. Toque em "+ Adicionar músicas".	Empty set. Tap "+ Add songs".	Setlist vide. Touchez « + Ajouter des chansons ».	Repertorio vacío. Toque «+ Añadir canciones».
+Pasta	Folder	Dossier	Carpeta
+Alinhamento	Set	Setlist	Repertorio
+Alinhamentos de {}	Sets of {}	Setlists de {}	Repertorios de {}
+Use "+ Alinhamento desta pasta" para escolher músicas só desta banda.	Use "+ Set from this folder" to pick songs from this band only.	Utilisez « + Setlist de ce dossier » pour choisir uniquement les chansons de ce groupe.	Use «+ Repertorio de esta carpeta» para elegir solo canciones de esta banda.
+Apagar {what}	Delete {what}	Supprimer : {what}	Borrar {what}
+Metrónomo parado (tempo limite)	Metronome stopped (time limit)	Métronome arrêté (limite de temps)	Metrónomo detenido (tiempo límite)
+porta {LINK_PORT} ocupada: {e}	port {LINK_PORT} busy: {e}	port {LINK_PORT} occupé : {e}	puerto {LINK_PORT} ocupado: {e}
+Líder	Leader	Meneur	Líder
+controlador {}	controller {}	contrôleur {}	controlador {}
+nota {t}	note {t}	note {t}	nota {t}
+ainda não há biblioteca na nuvem	there is no library in the cloud yet	il n'y a pas encore de bibliothèque dans le cloud	todavía no hay biblioteca en la nube
+ficheiro da nuvem ilegível: {e}	unreadable cloud file: {e}	fichier du cloud illisible : {e}	archivo de la nube ilegible: {e}
+A seguir {}	Following {}	Suit {}	Siguiendo a {}
+o líder	the leader	le meneur	el líder
+O líder está em "{}", que não existe neste aparelho	The leader is on "{}", which is not on this device	Le meneur est sur « {} », absente de cet appareil	El líder está en «{}», que no existe en este dispositivo
+Os aparelhos da banda, na mesma rede WiFi, mostram a mesma música e a mesma página que o líder.	The band's devices, on the same WiFi network, show the same song and page as the leader.	Les appareils du groupe, sur le même réseau WiFi, affichent la même chanson et la même page que le meneur.	Los dispositivos de la banda, en la misma red WiFi, muestran la misma canción y página que el líder.
+Nome deste aparelho	Name of this device	Nom de cet appareil	Nombre de este dispositivo
+ex.: Teclas	e.g. Keys	ex. : Claviers	ej.: Teclados
+sem rede	no network	pas de réseau	sin red
+Ser o líder (os outros seguem este)	Be the leader (the others follow this one)	Être le meneur (les autres suivent celui-ci)	Ser el líder (los demás siguen a este)
+Seguir um líder	Follow a leader	Suivre un meneur	Seguir a un líder
+Seguir	Follow	Suivre	Seguir
+À procura de líderes na rede…	Looking for leaders on the network…	Recherche de meneurs sur le réseau…	Buscando líderes en la red…
+ou o endereço do líder (ex.: 192.168.1.20)	or the leader's address (e.g. 192.168.1.20)	ou l'adresse du meneur (ex. : 192.168.1.20)	o la dirección del líder (ej.: 192.168.1.20)
+Receber as músicas que este aparelho não tem	Receive the songs this device does not have	Recevoir les chansons que cet appareil n'a pas	Recibir las canciones que este dispositivo no tiene
+A ligar a {addr}…	Connecting to {addr}…	Connexion à {addr}…	Conectando a {addr}…
+Este aparelho é o líder	This device is the leader	Cet appareil est le meneur	Este dispositivo es el líder
+Endereço: {ip}	Address: {ip}	Adresse : {ip}	Dirección: {ip}
+{} aparelho(s) a seguir	{} device(s) following	{} appareil(s) en suivi	{} dispositivo(s) siguiendo
+Parar de liderar	Stop leading	Arrêter de mener	Dejar de liderar
+A seguir o líder	Following the leader	Suit le meneur	Siguiendo al líder
+Deixar de seguir	Stop following	Ne plus suivre	Dejar de seguir
+Este aparelho: {ip}	This device: {ip}	Cet appareil : {ip}	Este dispositivo: {ip}
+Mostra-se a música, a página, a meia página e a posição. As partituras em PDF têm de existir em cada aparelho (ou use a nuvem).	The song, page, half page and position are shown. PDF sheet music must exist on each device (or use the cloud).	La chanson, la page, la demi-page et la position sont partagées. Les partitions PDF doivent exister sur chaque appareil (ou utilisez le cloud).	Se muestran la canción, la página, la media página y la posición. Las partituras PDF deben existir en cada dispositivo (o use la nube).
+Este aparelho não tem MIDI	This device has no MIDI	Cet appareil n'a pas de MIDI	Este dispositivo no tiene MIDI
+Entrada: {name}	Input: {name}	Entrée : {name}	Entrada: {name}
+Saída: {name}	Output: {name}	Sortie : {name}	Salida: {name}
+Avançar: {}	Forward: {}	Avancer : {}	Avanzar: {}
+Recuar: {}	Back: {}	Reculer : {}	Retroceder: {}
+Aparelhos	Devices	Appareils	Dispositivos
+Procurar outra vez	Search again	Rechercher à nouveau	Buscar otra vez
+Ligar aparelhos MIDI Bluetooth emparelhados	Connect paired Bluetooth MIDI devices	Connecter les appareils MIDI Bluetooth appairés	Conectar dispositivos MIDI Bluetooth emparejados
+A ligar… (emparelhe primeiro nas definições de Bluetooth)	Connecting… (pair first in the Bluetooth settings)	Connexion… (appairez d'abord dans les réglages Bluetooth)	Conectando… (empareje primero en los ajustes de Bluetooth)
+Nenhum aparelho MIDI ligado (USB ou Bluetooth).	No MIDI device connected (USB or Bluetooth).	Aucun appareil MIDI connecté (USB ou Bluetooth).	Ningún dispositivo MIDI conectado (USB o Bluetooth).
+Virar páginas com MIDI	Turn pages with MIDI	Tourner les pages en MIDI	Pasar páginas con MIDI
+Avançar	Forward	Avancer	Avanzar
+Recuar	Back	Reculer	Retroceder
+Carregue no pedal ou tecla…	Press the pedal or key…	Appuyez sur la pédale ou la touche…	Pulse el pedal o la tecla…
+Aprender	Learn	Apprendre	Aprender
+Último recebido: {}	Last received: {}	Dernier reçu : {}	Último recibido: {}
+Mensagens ao abrir a música	Messages when the song opens	Messages à l'ouverture de la chanson	Mensajes al abrir la canción
+Canal	Channel	Canal	Canal
+Escreva na música uma linha "MIDI:", por exemplo  MIDI: PC5  (programa 5),  MIDI: MSB0 LSB1 PC12,  MIDI: CC7:100  ou bytes  MIDI: C0 04. "@2" muda o canal.	Write a "MIDI:" line in the song, for example  MIDI: PC5  (program 5),  MIDI: MSB0 LSB1 PC12,  MIDI: CC7:100  or bytes  MIDI: C0 04. "@2" changes the channel.	Écrivez une ligne « MIDI: » dans la chanson, par exemple  MIDI: PC5  (programme 5),  MIDI: MSB0 LSB1 PC12,  MIDI: CC7:100  ou des octets  MIDI: C0 04. « @2 » change le canal.	Escriba en la canción una línea «MIDI:», por ejemplo  MIDI: PC5  (programa 5),  MIDI: MSB0 LSB1 PC12,  MIDI: CC7:100  o bytes  MIDI: C0 04. «@2» cambia el canal.
+Esta música envia {} mensagem(ns).	This song sends {} message(s).	Cette chanson envoie {} message(s).	Esta canción envía {} mensaje(s).
+Enviar agora	Send now	Envoyer maintenant	Enviar ahora
+Falta o endereço da pasta	The folder address is missing	L'adresse du dossier manque	Falta la dirección de la carpeta
+A sincronizar…	Syncing…	Synchronisation…	Sincronizando…
+Erro: {e}	Error: {e}	Erreur : {e}	Error: {e}
+Nuvem: {e}	Cloud: {e}	Cloud : {e}	Nube: {e}
+Enviado ({} ficheiro(s) novo(s)) — {}	Sent ({} new file(s)) — {}	Envoyé ({} nouveau(x) fichier(s)) — {}	Enviado ({} archivo(s) nuevo(s)) — {}
+Biblioteca enviada para a nuvem	Library sent to the cloud	Bibliothèque envoyée dans le cloud	Biblioteca enviada a la nube
+Biblioteca trazida da nuvem	Library fetched from the cloud	Bibliothèque récupérée du cloud	Biblioteca traída de la nube
+{n} música(s)/alinhamento(s) novo(s) da nuvem	{n} new song(s)/set(s) from the cloud	{n} nouvelle(s) chanson(s)/setlist(s) du cloud	{n} canción(es)/repertorio(s) nuevo(s) de la nube
+Guarda a biblioteca (músicas, alinhamentos, partituras e faixas) numa pasta WebDAV — por exemplo Nextcloud, ownCloud, Synology, box.com ou 4shared — e junta-a noutros aparelhos.	Keeps the library (songs, sets, sheet music and tracks) in a WebDAV folder — for example Nextcloud, ownCloud, Synology, box.com or 4shared — and merges it on other devices.	Garde la bibliothèque (chansons, setlists, partitions et pistes) dans un dossier WebDAV — par exemple Nextcloud, ownCloud, Synology, box.com ou 4shared — et la fusionne sur d'autres appareils.	Guarda la biblioteca (canciones, repertorios, partituras y pistas) en una carpeta WebDAV — por ejemplo Nextcloud, ownCloud, Synology, box.com o 4shared — y la une en otros dispositivos.
+utilizador	username	utilisateur	usuario
+palavra-passe de aplicação	app password	mot de passe d'application	contraseña de aplicación
+Sincronizar ao abrir a app	Sync when the app opens	Synchroniser à l'ouverture	Sincronizar al abrir la app
+Sincronizar (juntar e enviar)	Sync (merge and send)	Synchroniser (fusionner et envoyer)	Sincronizar (unir y enviar)
+Só enviar	Send only	Envoyer seulement	Solo enviar
+Substituir pela da nuvem	Replace with the cloud one	Remplacer par celle du cloud	Reemplazar por la de la nube
+"Juntar" acrescenta as músicas e alinhamentos que faltam de cada lado; nada é apagado. "Substituir" guarda antes uma cópia da biblioteca deste aparelho.	"Merge" adds the songs and sets missing on each side; nothing is deleted. "Replace" first saves a copy of this device's library.	« Fusionner » ajoute les chansons et setlists manquantes de chaque côté ; rien n'est supprimé. « Remplacer » enregistre d'abord une copie de la bibliothèque de cet appareil.	«Unir» añade las canciones y repertorios que faltan en cada lado; no se borra nada. «Reemplazar» guarda antes una copia de la biblioteca de este dispositivo.
+Guitarra	Guitar	Guitare	Guitarra
+Piano	Piano	Piano	Piano
+Cavaquinho	Cavaquinho	Cavaquinho	Cavaquinho
+Bandolim	Mandolin	Mandoline	Mandolina
+Mostrar diagramas no topo da música	Show diagrams at the top of the song	Afficher les diagrammes en haut de la chanson	Mostrar diagramas arriba de la canción
+Procurar um acorde	Look up a chord	Chercher un accord	Buscar un acorde
+Ex.: F#m7, Bb, Dsus4	E.g. F#m7, Bb, Dsus4	Ex. : F#m7, Bb, Dsus4	Ej.: F#m7, Bb, Dsus4
+Acordes de "{}"	Chords of "{}"	Accords de « {} »	Acordes de «{}»
+Esta música não tem acordes.	This song has no chords.	Cette chanson n'a pas d'accords.	Esta canción no tiene acordes.
+~ = acorde pouco comum: mostra-se o mais próximo. A guitarra usa formas abertas ou com pestana; o ukulele usa a posição mais baixa.	~ = uncommon chord: the closest one is shown. Guitar uses open or barre shapes; ukulele uses the lowest position.	~ = accord rare : le plus proche est affiché. La guitare utilise des formes ouvertes ou barrées ; le ukulélé la position la plus basse.	~ = acorde poco común: se muestra el más cercano. La guitarra usa formas abiertas o con cejilla; el ukelele usa la posición más baja.
+Oitava	Octave	Octave	Octava
+■ Parar	■ Stop	■ Arrêter	■ Parar
+▶ Tocar	▶ Play	▶ Jouer	▶ Tocar
+Volume	Volume	Volume	Volumen
+Lá de referência	Reference A	La de référence	La de referencia
+Sem som: {e}	No sound: {e}	Pas de son : {e}	Sin sonido: {e}
+Toque numa nota para a ouvir; a nota continua até carregar em Parar ou fechar este painel.	Tap a note to hear it; it keeps sounding until you press Stop or close this panel.	Touchez une note pour l'entendre ; elle continue jusqu'à Arrêter ou la fermeture de ce panneau.	Toque una nota para oírla; sigue sonando hasta pulsar Parar o cerrar este panel.
+A reciclagem está vazia.	The trash is empty.	La corbeille est vide.	La papelera está vacía.
+As músicas apagadas ficam aqui até esvaziar a reciclagem.	Deleted songs stay here until you empty the trash.	Les chansons supprimées restent ici jusqu'à ce que vous vidiez la corbeille.	Las canciones borradas quedan aquí hasta vaciar la papelera.
+Apagada em {}	Deleted on {}	Supprimée le {}	Borrada el {}
+Apagar de vez	Delete forever	Supprimer définitivement	Borrar para siempre
+Restaurar	Restore	Restaurer	Restaurar
+Música restaurada	Song restored	Chanson restaurée	Canción restaurada
+Esvaziar reciclagem	Empty trash	Vider la corbeille	Vaciar papelera
+Reciclagem vazia	Trash emptied	Corbeille vidée	Papelera vaciada
+Mais tocadas	Most played	Les plus jouées	Más tocadas
+Ainda não há registos. Cada música aberta para tocar fica registada aqui com a data e a hora.	No entries yet. Every song opened to play is logged here with the date and time.	Aucun enregistrement. Chaque chanson ouverte pour jouer est notée ici avec la date et l'heure.	Todavía no hay registros. Cada canción abierta para tocar queda registrada aquí con la fecha y la hora.
+{n}× · última {}	{n}× · last {}	{n}× · dernière {}	{n}× · última {}
+Copiar relatório	Copy report	Copier le rapport	Copiar informe
+Relatório copiado	Report copied	Rapport copié	Informe copiado
+Tem a certeza? Apagar	Are you sure? Delete	Vous êtes sûr ? Supprimer	¿Seguro? Borrar
+Limpar histórico	Clear history	Effacer l'historique	Borrar historial
+Esta música já não está na biblioteca	This song is no longer in the library	Cette chanson n'est plus dans la bibliothèque	Esta canción ya no está en la biblioteca
+Abra uma música para definir a ordem das secções.	Open a song to set the order of its sections.	Ouvrez une chanson pour définir l'ordre des sections.	Abra una canción para definir el orden de las secciones.
+Seguir a ordem definida	Follow the set order	Suivre l'ordre défini	Seguir el orden definido
+Toque nas secções pela ordem em que são tocadas (pode repetir). A página mostra-as nessa ordem; as que não entram ficam escondidas.	Tap the sections in the order they are played (repeats allowed). The page shows them in that order; the ones left out are hidden.	Touchez les sections dans l'ordre où elles sont jouées (répétitions possibles). La page les affiche dans cet ordre ; les autres sont masquées.	Toque las secciones en el orden en que se tocan (puede repetir). La página las muestra en ese orden; las que no entran quedan ocultas.
+Secções da música	Song sections	Sections de la chanson	Secciones de la canción
+Esta música não tem secções (linhas como "Refrão:").	This song has no sections (lines like "Chorus:").	Cette chanson n'a pas de sections (lignes comme « Refrain: »).	Esta canción no tiene secciones (líneas como «Estribillo:»).
+Ordem	Order	Ordre	Orden
+Ex.: V1 R V2 R P R	E.g. V1 C V2 C B C	Ex. : V1 R V2 R P R	Ej.: V1 E V2 E P E
+Apagar último	Delete last	Supprimer le dernier	Borrar el último
+Limpar	Clear	Effacer	Limpiar
+Guardar na música	Save to the song	Enregistrer dans la chanson	Guardar en la canción
+Ordem removida	Order removed	Ordre supprimé	Orden eliminado
+Ordem guardada	Order saved	Ordre enregistré	Orden guardado
+Desfazer	Undo	Annuler	Deshacer
+Apagar tudo	Delete all	Tout effacer	Borrar todo
+Sem pasta de cópias neste aparelho.	No backup folder on this device.	Aucun dossier de sauvegarde sur cet appareil.	No hay carpeta de copias en este dispositivo.
+Ainda não há nenhuma cópia de segurança.	There is no backup yet.	Il n'y a pas encore de sauvegarde.	Todavía no hay ninguna copia de seguridad.
+Procurei em {}	Looked in {}	Recherché dans {}	Busqué en {}
+Cópia de {when}	Backup from {when}	Sauvegarde du {when}	Copia del {when}
+{} músicas · {} alinhamentos	{} songs · {} sets	{} chansons · {} setlists	{} canciones · {} repertorios
+Restaurar troca a biblioteca atual pela da cópia. A biblioteca atual é guardada antes, como palco-antes-de-restaurar.json.	Restoring swaps the current library for the backup. The current library is saved first, as palco-antes-de-restaurar.json.	La restauration remplace la bibliothèque actuelle par la sauvegarde. La bibliothèque actuelle est d'abord enregistrée sous palco-antes-de-restaurar.json.	Restaurar cambia la biblioteca actual por la de la copia. La biblioteca actual se guarda antes, como palco-antes-de-restaurar.json.
+Restaurar esta cópia	Restore this backup	Restaurer cette sauvegarde	Restaurar esta copia
+Cópia restaurada	Backup restored	Sauvegarde restaurée	Copia restaurada
+Importar ficheiros	Import files	Importer des fichiers	Importar archivos
+Ponha ficheiros .onsong, .chordpro, .cho, .pro, .txt, músicas do OpenSong ou pacotes .palco na pasta {} e carregue em Importar.	Put .onsong, .chordpro, .cho, .pro, .txt files, OpenSong songs or .palco packages in the folder {} and press Import.	Placez des fichiers .onsong, .chordpro, .cho, .pro, .txt, des chansons OpenSong ou des paquets .palco dans le dossier {} et appuyez sur Importer.	Ponga archivos .onsong, .chordpro, .cho, .pro, .txt, canciones de OpenSong o paquetes .palco en la carpeta {} y pulse Importar.
+Importar ficheiros da pasta	Import files from the folder	Importer les fichiers du dossier	Importar archivos de la carpeta
+Nenhum ficheiro encontrado na pasta	No files found in the folder	Aucun fichier trouvé dans le dossier	No se encontró ningún archivo en la carpeta
+{n} música(s) importada(s)	{n} song(s) imported	{n} chanson(s) importée(s)	{n} canción(es) importada(s)
+Nenhum resultado.	No results.	Aucun résultat.	Ningún resultado.
+{} resultado(s). Toque num para ver.	{} result(s). Tap one to view it.	{} résultat(s). Touchez-en un pour le voir.	{} resultado(s). Toque uno para verlo.
+Não foi possível pesquisar: {e}	Could not search: {e}	Recherche impossible : {e}	No se pudo buscar: {e}
+Confira o resultado e carregue em Adicionar.	Check the result and press Add.	Vérifiez le résultat et appuyez sur Ajouter.	Revise el resultado y pulse Añadir.
+Não foi possível importar: {e}	Could not import: {e}	Importation impossible : {e}	No se pudo importar: {e}
+Pré-visualização (pode corrigir antes de adicionar)	Preview (you can fix it before adding)	Aperçu (vous pouvez corriger avant d'ajouter)	Vista previa (puede corregir antes de añadir)
+Adicionar à biblioteca	Add to library	Ajouter à la bibliothèque	Añadir a la biblioteca
+Música importada	Song imported	Chanson importée	Canción importada
+Voltar aos resultados	Back to results	Retour aux résultats	Volver a los resultados
+Procurar cifras	Search chord charts	Chercher des grilles d'accords	Buscar cifrados
+Título da música (e artista)	Song title (and artist)	Titre de la chanson (et artiste)	Título de la canción (y artista)
+Procurar	Search	Rechercher	Buscar
+A procurar…	Searching…	Recherche…	Buscando…
+Ou cole o endereço de uma página	Or paste a page address	Ou collez l'adresse d'une page	O pegue la dirección de una página
+A descarregar…	Downloading…	Téléchargement…	Descargando…
+Cifra	Chords	Accords	Acordes
+Tablatura	Tab	Tablature	Tablatura
+ · {:.1}★ ({} votos)	 · {:.1}★ ({} votes)	 · {:.1}★ ({} votes)	 · {:.1}★ ({} votos)
+Fonte: {source}	Source: {source}	Source : {source}	Fuente: {source}
+A música é descarregada e convertida: secções, acordes por cima da letra passam a [acordes] na letra, e o tom é lido quando o site o indica. Use apenas para músicas que pode usar.	The song is downloaded and converted: sections, chords above the lyrics become [chords] in the lyrics, and the key is read when the site gives it. Only use it for songs you are allowed to use.	La chanson est téléchargée et convertie : sections, accords au-dessus des paroles deviennent [accords] dans les paroles, et la tonalité est lue quand le site l'indique. À utiliser uniquement pour des chansons que vous avez le droit d'utiliser.	La canción se descarga y convierte: secciones, acordes encima de la letra pasan a [acordes] en la letra, y el tono se lee cuando el sitio lo indica. Úselo solo para canciones que pueda usar.
+Letras com acento:	Accented letters:	Lettres accentuées :	Letras con acento:
+Barra de acentos desligada. Volta a ligar em Utilitários.	Accent bar turned off. Turn it back on in Utilities.	Barre d'accents désactivée. Réactivez-la dans Utilitaires.	Barra de acentos desactivada. Vuelva a activarla en Utilidades.
+Não foi possível abrir a partitura	Could not open the sheet music	Impossible d'ouvrir la partition	No se pudo abrir la partitura
+Página {} ilegível: {e}	Page {} unreadable: {e}	Page {} illisible : {e}	Página {} ilegible: {e}
+A preparar a página…	Preparing the page…	Préparation de la page…	Preparando la página…
+Agora vire para a página de destino e toque no sítio para onde salta	Now turn to the target page and tap the spot it jumps to	Allez maintenant à la page de destination et touchez l'endroit où sauter	Ahora vaya a la página de destino y toque el sitio al que salta
+Ligação criada: toque num dos círculos para saltar	Link created: tap one of the circles to jump	Lien créé : touchez un des cercles pour sauter	Enlace creado: toque uno de los círculos para saltar
+Toque no sítio de onde salta (ex.: sinal de repetição)	Tap the spot it jumps from (e.g. a repeat sign)	Touchez l'endroit d'où sauter (ex. : signe de reprise)	Toque el sitio desde donde salta (ej.: signo de repetición)
+Toque no sítio para onde salta	Tap the spot it jumps to	Touchez l'endroit où sauter	Toque el sitio al que salta
+Marcadores…	Bookmarks…	Signets…	Marcadores…
+{} — pág. {}	{} — p. {}	{} — p. {}	{} — pág. {}
+Ainda sem marcadores	No bookmarks yet	Pas encore de signets	Todavía sin marcadores
+Marcar esta página	Bookmark this page	Marquer cette page	Marcar esta página
+Cancelar ligação	Cancel link	Annuler le lien	Cancelar enlace
+Ligar dois sítios (repetições)	Link two spots (repeats)	Relier deux endroits (reprises)	Enlazar dos sitios (repeticiones)
+Ver a cifra em vez da partitura	Show the chord chart instead of the sheet	Voir la grille au lieu de la partition	Ver el cifrado en vez de la partitura
+Página {}	Page {}	Page {}	Página {}
+Página marcada (mude o nome em Anexos)	Page bookmarked (rename it in Attachments)	Page marquée (renommez-la dans Pièces jointes)	Página marcada (cambie el nombre en Adjuntos)
+Ficheiro guardado	File saved	Fichier enregistré	Archivo guardado
+Não foi guardado	Not saved	Non enregistré	No se guardó
+Não consegui ler {}	Could not read {}	Impossible de lire {}	No pude leer {}
+Faixa de acompanhamento anexada	Backing track attached	Piste d'accompagnement jointe	Pista de acompañamiento adjuntada
+Partitura anexada	Sheet music attached	Partition jointe	Partitura adjuntada
+Pacote "{}": {n} novo(s)	Package "{}": {n} new	Paquet « {} » : {n} nouveau(x)	Paquete «{}»: {n} nuevo(s)
+Ficheiro sem texto legível	File without readable text	Fichier sans texte lisible	Archivo sin texto legible
+{} música(s) nova(s)	{} new song(s)	{} nouvelle(s) chanson(s)	{} canción(es) nueva(s)
+Nada para escolher.	Nothing to choose.	Rien à choisir.	Nada para elegir.
+Escreva o caminho do ficheiro:	Type the file path:	Saisissez le chemin du fichier :	Escriba la ruta del archivo:
+Usar este ficheiro	Use this file	Utiliser ce fichier	Usar este archivo
+Na pasta {}	In the folder {}	Dans le dossier {}	En la carpeta {}
+Não há ficheiros deste tipo nessa pasta.	There are no files of this type in that folder.	Aucun fichier de ce type dans ce dossier.	No hay archivos de este tipo en esa carpeta.
+Abra uma música para lhe juntar ficheiros.	Open a song to attach files to it.	Ouvrez une chanson pour y joindre des fichiers.	Abra una canción para adjuntarle archivos.
+Importar PDFs ou imagens como músicas novas	Import PDFs or images as new songs	Importer des PDF ou des images comme nouvelles chansons	Importar PDF o imágenes como canciones nuevas
+Imagem	Image	Image	Imagen
+Áudio	Audio	Audio	Audio
+Ficheiro	File	Fichier	Archivo
+Tirar	Remove	Retirer	Quitar
+Sem ficheiros anexados.	No attached files.	Aucun fichier joint.	Sin archivos adjuntos.
++ Partitura (PDF ou imagem)	+ Sheet music (PDF or image)	+ Partition (PDF ou image)	+ Partitura (PDF o imagen)
++ Faixa de acompanhamento (áudio)	+ Backing track (audio)	+ Piste d'accompagnement (audio)	+ Pista de acompañamiento (audio)
+Mostrar a partitura em vez da cifra	Show the sheet music instead of the chord chart	Afficher la partition au lieu de la grille	Mostrar la partitura en vez del cifrado
+Marcadores	Bookmarks	Signets	Marcadores
+pág. {}	p. {}	p. {}	pág. {}
+Na partitura, use "Marcadores…" > "Marcar esta página".	On the sheet music, use "Bookmarks…" > "Bookmark this page".	Sur la partition, utilisez « Signets… » > « Marquer cette page ».	En la partitura, use «Marcadores…» > «Marcar esta página».
+{} ligação(ões) entre sítios da partitura	{} link(s) between spots of the sheet	{} lien(s) entre endroits de la partition	{} enlace(s) entre sitios de la partitura
+Apagar ligações	Delete links	Supprimer les liens	Borrar enlaces
+Biblioteca	Library	Bibliothèque	Biblioteca
+Importar PDFs, imagens ou textos como músicas novas	Import PDFs, images or text files as new songs	Importer des PDF, images ou textes comme nouvelles chansons	Importar PDF, imágenes o textos como canciones nuevas
+Autorize o microfone e toque outra vez em Gravar	Allow the microphone and tap Record again	Autorisez le micro et touchez à nouveau Enregistrer	Permita el micrófono y toque otra vez Grabar
+Não foi possível gravar: {e} (o microfone tem de estar autorizado)	Could not record: {e} (the microphone must be allowed)	Enregistrement impossible : {e} (le micro doit être autorisé)	No se pudo grabar: {e} (el micrófono debe estar permitido)
+Gravação de {} guardada nos ficheiros da música	Recording of {} saved in the song's files	Enregistrement de {} gardé dans les fichiers de la chanson	Grabación de {} guardada en los archivos de la canción
+Gravação guardada em {}	Recording saved to {}	Enregistrement gardé dans {}	Grabación guardada en {}
+A gravação falhou: {e}	Recording failed: {e}	L'enregistrement a échoué : {e}	La grabación falló: {e}
+A gravar {}  ·  parar	Recording {}  ·  stop	Enregistrement {}  ·  arrêter	Grabando {}  ·  parar
+Links (YouTube, gravações, sites)	Links (YouTube, recordings, sites)	Liens (YouTube, enregistrements, sites)	Enlaces (YouTube, grabaciones, sitios)
+Colar um endereço (https://…)	Paste an address (https://…)	Coller une adresse (https://…)	Pegar una dirección (https://…)
+Juntar	Add	Ajouter	Añadir
+Procurar esta música no YouTube	Search this song on YouTube	Chercher cette chanson sur YouTube	Buscar esta canción en YouTube
+Faixa: {e}	Track: {e}	Piste : {e}	Pista: {e}
+Faixa de acompanhamento	Backing track	Piste d'accompagnement	Pista de acompañamiento
+Use a barra redonda em baixo, à esquerda, para tocar, voltar ao início ou saltar.	Use the round bar at the bottom left to play, go back to the start or skip.	Utilisez la barre ronde en bas à gauche pour jouer, revenir au début ou sauter.	Use la barra redonda abajo a la izquierda para tocar, volver al inicio o saltar.
+Esta música não tem faixa.	This song has no track.	Cette chanson n'a pas de piste.	Esta canción no tiene pista.
++ Juntar faixa de áudio	+ Add an audio track	+ Ajouter une piste audio	+ Añadir pista de audio
+Volume da faixa	Track volume	Volume de la piste	Volumen de la pista
+Tocar a faixa logo ao abrir a música	Play the track as soon as the song opens	Jouer la piste dès l'ouverture de la chanson	Tocar la pista al abrir la canción
+Pad (fundo no tom da música)	Pad (background in the song's key)	Pad (fond dans la tonalité de la chanson)	Pad (fondo en el tono de la canción)
+■ Parar pad	■ Stop pad	■ Arrêter le pad	■ Parar pad
+▶ Pad	▶ Pad	▶ Pad	▶ Pad
+Tom de {key}	Key of {key}	Tonalité {key}	Tono de {key}
+Volume do pad	Pad volume	Volume du pad	Volumen del pad
+Acorde suave e contínuo que acompanha o tom da música (muda sozinho ao mudar de música; entra e sai devagar).	A soft, steady chord in the song's key (changes by itself with the song; fades in and out).	Accord doux et continu dans la tonalité de la chanson (change tout seul avec la chanson ; entre et sort en fondu).	Acorde suave y continuo en el tono de la canción (cambia solo al cambiar de canción; entra y sale despacio).
+Gravar o ensaio	Record the rehearsal	Enregistrer la répétition	Grabar el ensayo
+Gravar	Record	Enregistrer	Grabar
+Grava pelo microfone. Ao parar, a gravação fica nos ficheiros da música (Anexos) e pode ouvi-la na barra da faixa.	Records from the microphone. When you stop, the recording goes into the song's files (Attachments) and you can play it in the track bar.	Enregistre avec le micro. À l'arrêt, l'enregistrement va dans les fichiers de la chanson (Pièces jointes) et s'écoute dans la barre de piste.	Graba con el micrófono. Al parar, la grabación queda en los archivos de la canción (Adjuntos) y puede oírla en la barra de la pista.
+A gravar {}	Recording {}	Enregistrement {}	Grabando {}
+■ Parar e guardar	■ Stop and save	■ Arrêter et enregistrer	■ Parar y guardar
+Bateria	Drums	Batterie	Batería
+■ Parar bateria	■ Stop drums	■ Arrêter la batterie	■ Parar batería
+▶ Bateria	▶ Drums	▶ Batterie	▶ Batería
+Virada	Fill	Break	Redoble
+Uma virada no compasso seguinte, depois prato	A fill in the next bar, then a crash	Un break à la mesure suivante, puis une cymbale	Un redoble en el compás siguiente, luego platillo
+Automático	Automatic	Automatique	Automático
+Escolhe pelo compasso da música (3/4 valsa, 6/8…)	Picks from the song's time signature (3/4 waltz, 6/8…)	Choisit selon la mesure de la chanson (3/4 valse, 6/8…)	Elige según el compás de la canción (3/4 vals, 6/8…)
+Volume da bateria	Drum volume	Volume de la batterie	Volumen de la batería
+Segue o tempo (Tempo:) e o compasso da música; muda sozinha ao mudar de música.	Follows the song's tempo (Tempo:) and time signature; changes by itself with the song.	Suit le tempo (Tempo:) et la mesure de la chanson ; change toute seule avec la chanson.	Sigue el tempo (Tempo:) y el compás de la canción; cambia sola al cambiar de canción.
+PDF guardado em {}	PDF saved to {}	PDF enregistré dans {}	PDF guardado en {}
+PDF em {}	PDF in {}	PDF dans {}	PDF en {}
+Não foi possível criar o pacote: {e}	Could not create the package: {e}	Impossible de créer le paquet : {e}	No se pudo crear el paquete: {e}
+Pacote guardado em {} — abra-o noutro aparelho em Importar	Package saved to {} — open it on another device with Import	Paquet enregistré dans {} — ouvrez-le sur un autre appareil avec Importer	Paquete guardado en {} — ábralo en otro dispositivo con Importar
+Pacote em {}	Package in {}	Paquet dans {}	Paquete en {}
+Não foi possível criar a imagem: {e}	Could not create the image: {e}	Impossible de créer l'image : {e}	No se pudo crear la imagen: {e}
+Imagem guardada em {}	Image saved to {}	Image enregistrée dans {}	Imagen guardada en {}
+Imagem em {}	Image in {}	Image dans {}	Imagen en {}
+Copiado — cole numa mensagem	Copied — paste it in a message	Copié — collez-le dans un message	Copiado — péguelo en un mensaje
+PDF, imprimir e enviar	PDF, print and send	PDF, imprimer et envoyer	PDF, imprimir y enviar
+Guardar como PDF	Save as PDF	Enregistrer en PDF	Guardar como PDF
+Imprimir	Print	Imprimer	Imprimir
+Guardar como imagem (PNG)	Save as image (PNG)	Enregistrer en image (PNG)	Guardar como imagen (PNG)
+Enviar letra e acordes (WhatsApp, e-mail…)	Send lyrics and chords (WhatsApp, e-mail…)	Envoyer paroles et accords (WhatsApp, e-mail…)	Enviar letra y acordes (WhatsApp, e-mail…)
+PDF do alinhamento "{name}"	PDF of the set "{name}"	PDF de la setlist « {name} »	PDF del repertorio «{name}»
+Imprimir o alinhamento	Print the set	Imprimer la setlist	Imprimir el repertorio
+Desligado	Off	Désactivé	Desactivado
+Imediatamente	Immediately	Immédiatement	Inmediatamente
+Após 1 s	After 1 s	Après 1 s	Tras 1 s
+Após 2 s	After 2 s	Après 2 s	Tras 2 s
+Após 3 s	After 3 s	Après 3 s	Tras 3 s
+Após 4 s	After 4 s	Après 4 s	Tras 4 s
+Após 5 s	After 5 s	Après 5 s	Tras 5 s
+Após 10 s	After 10 s	Après 10 s	Tras 10 s
+Após 15 s	After 15 s	Après 15 s	Tras 15 s
+Após 20 s	After 20 s	Après 20 s	Tras 20 s
+Após 25 s	After 25 s	Après 25 s	Tras 25 s
+Após 30 s	After 30 s	Après 30 s	Tras 30 s
+Partilhar	Share	Partager	Compartir
+Projetor	Projector	Projecteur	Proyector
+Reprodução	Playback	Lecture	Reproducción
+Pedais	Pedals	Pédales	Pedales
+Utilitários	Utilities	Utilitaires	Utilidades
+Preferências de estilo	Style preferences	Préférences de style	Preferencias de estilo
+Anotações	Annotations	Annotations	Anotaciones
+Anexos	Attachments	Pièces jointes	Adjuntos
+Organizador	Organizer	Organiseur	Organizador
+Mensagens	Messages	Messages	Mensajes
+Editar música	Edit song	Modifier la chanson	Editar canción
+Adicionar músicas	Add songs	Ajouter des chansons	Añadir canciones
+Apagar música	Delete song	Supprimer la chanson	Borrar canción
+Acerca	About	À propos	Acerca de
+Afinador	Tuner	Accordeur	Afinador
+Diagramas de acordes	Chord diagrams	Diagrammes d'accords	Diagramas de acordes
+Gerador de notas	Tone generator	Générateur de notes	Generador de notas
+Ordem das secções	Section order	Ordre des sections	Orden de las secciones
+Restaurar e importar	Restore and import	Restaurer et importer	Restaurar e importar
+Escolher ficheiro	Choose file	Choisir un fichier	Elegir archivo
+Ligar à banda	Connect to band	Connecter au groupe	Conectar con la banda
+Nuvem (WebDAV)	Cloud (WebDAV)	Cloud (WebDAV)	Nube (WebDAV)
+Perfis	Profiles	Profils	Perfiles
+Caderno de músicas para músicos: cifras, alinhamentos, transposição, capo, metrónomo e rolagem automática.	A songbook for musicians: chord charts, sets, transpose, capo, metronome and autoscroll.	Un carnet de chansons pour musiciens : grilles d'accords, setlists, transposition, capo, métronome et défilement automatique.	Cancionero para músicos: cifrados, repertorios, transposición, cejilla, metrónomo y desplazamiento automático.
+As músicas ficam guardadas neste aparelho.	Songs are stored on this device.	Les chansons sont enregistrées sur cet appareil.	Las canciones se guardan en este dispositivo.
+Abra uma música para a partilhar.	Open a song to share it.	Ouvrez une chanson pour la partager.	Abra una canción para compartirla.
+Copiar como ChordPro	Copy as ChordPro	Copier en ChordPro	Copiar como ChordPro
+ChordPro copiado	ChordPro copied	ChordPro copié	ChordPro copiado
+Copiar como texto com acordes	Copy as text with chords	Copier en texte avec accords	Copiar como texto con acordes
+Texto copiado	Text copied	Texte copié	Texto copiado
+Copiar só a letra	Copy lyrics only	Copier seulement les paroles	Copiar solo la letra
+Letra copiada	Lyrics copied	Paroles copiées	Letra copiada
+Exportar ficheiro	Export file	Exporter un fichier	Exportar archivo
+Guardar .onsong	Save .onsong	Enregistrer .onsong	Guardar .onsong
+Guardar .chordpro	Save .chordpro	Enregistrer .chordpro	Guardar .chordpro
+Guardar .txt (só letra)	Save .txt (lyrics only)	Enregistrer .txt (paroles seules)	Guardar .txt (solo letra)
+Copiar lista do alinhamento	Copy the set list	Copier la liste de la setlist	Copiar la lista del repertorio
+Lista copiada	List copied	Liste copiée	Lista copiada
+Nenhum alinhamento em uso.	No set in use.	Aucune setlist en cours.	Ningún repertorio en uso.
+Marcar o ritmo	Tap tempo	Taper le tempo	Marcar el tempo
+▶ Iniciar	▶ Start	▶ Démarrer	▶ Iniciar
+Compasso	Time signature	Mesure	Compás
+Som	Sound	Son	Sonido
+Esquerda / direita	Left / right	Gauche / droite	Izquierda / derecha
+Guardar BPM e compasso na música	Save BPM and time signature to the song	Enregistrer BPM et mesure dans la chanson	Guardar BPM y compás en la canción
+Guardado na música	Saved to the song	Enregistré dans la chanson	Guardado en la canción
+O metrónomo pisca na barra de menus e na barra inferior: verde-água no 1.º tempo, cinzento nos outros.	The metronome flashes in the menu bar and the bottom bar: teal on beat 1, grey on the others.	Le métronome clignote dans la barre de menus et la barre du bas : turquoise au 1er temps, gris aux autres.	El metrónomo parpadea en la barra de menús y en la barra inferior: verde agua en el 1.er tiempo, gris en los demás.
+Duração	Duration	Durée	Duración
+Voltar ao início	Back to the start	Revenir au début	Volver al inicio
+Guardar duração na música	Save duration to the song	Enregistrer la durée dans la chanson	Guardar duración en la canción
+Rolar sempre ao abrir	Always scroll on open	Toujours défiler à l'ouverture	Desplazar siempre al abrir
+A página desce de forma contínua ao longo da duração da música (padrão {} quando a música não tem duração nem faixa).	The page scrolls down steadily over the song's duration (default {} when the song has no duration or track).	La page défile en continu sur la durée de la chanson ({} par défaut si la chanson n'a ni durée ni piste).	La página baja de forma continua durante la duración de la canción ({} por defecto si la canción no tiene duración ni pista).
+Sem duração: usar a duração da faixa de acompanhamento	No duration: use the backing track's length	Sans durée : utiliser la durée de la piste d'accompagnement	Sin duración: usar la duración de la pista de acompañamiento
+Pedais Bluetooth e teclados funcionam como teclas. Ligue o pedal ao telemóvel e use:	Bluetooth pedals and keyboards work as keys. Connect the pedal to the phone and use:	Les pédales Bluetooth et claviers fonctionnent comme des touches. Connectez la pédale au téléphone et utilisez :	Los pedales Bluetooth y teclados funcionan como teclas. Conecte el pedal al teléfono y use:
+Page Down · Espaço · ↓	Page Down · Space · ↓	Page Down · Espace · ↓	Page Down · Espacio · ↓
+Avançar página	Next page	Page suivante	Avanzar página
+Page Up · ↑	Page Up · ↑	Page Up · ↑	Page Up · ↑
+Recuar página	Previous page	Page précédente	Retroceder página
+Música seguinte	Next song	Chanson suivante	Canción siguiente
+Música anterior	Previous song	Chanson précédente	Canción anterior
+Início / fim	Start / end	Début / fin	Inicio / fin
+Deslocamento por toque	Scroll per tap	Défilement par toucher	Desplazamiento por toque
+do ecrã	of the screen	de l'écran	de la pantalla
+Também pode tocar no quarto de cima ou de baixo da página para recuar ou avançar, e no meio para ecrã inteiro.	You can also tap the top or bottom quarter of the page to go back or forward, and the middle for full screen.	Vous pouvez aussi toucher le quart haut ou bas de la page pour reculer ou avancer, et le milieu pour le plein écran.	También puede tocar el cuarto superior o inferior de la página para retroceder o avanzar, y el centro para pantalla completa.
+Música	Song	Chanson	Canción
+Editar música atual	Edit current song	Modifier la chanson actuelle	Editar la canción actual
+Importar ficheiros (PDF, imagens, textos)	Import files (PDF, images, text)	Importer des fichiers (PDF, images, textes)	Importar archivos (PDF, imágenes, textos)
+Ficheiros desta música (partitura, áudio)	This song's files (sheet music, audio)	Fichiers de cette chanson (partition, audio)	Archivos de esta canción (partitura, audio)
+Importar texto	Import text	Importer du texte	Importar texto
+Duplicar música atual	Duplicate current song	Dupliquer la chanson actuelle	Duplicar la canción actual
+Música duplicada	Song duplicated	Chanson dupliquée	Canción duplicada
+Apagar música atual	Delete current song	Supprimer la chanson actuelle	Borrar la canción actual
+Modo de pouca luz	Low light mode	Mode faible lumière	Modo de poca luz
+Barra de baixo (secções e posição)	Bottom bar (sections and position)	Barre du bas (sections et position)	Barra inferior (secciones y posición)
+Barra de acentos ao escrever (ç, ã, é…)	Accent bar while typing (ç, ã, é…)	Barre d'accents à la saisie (ç, ã, é…)	Barra de acentos al escribir (ç, ã, é…)
+Mostrar a música seguinte na barra de baixo	Show the next song in the bottom bar	Afficher la chanson suivante dans la barre du bas	Mostrar la canción siguiente en la barra inferior
+Reabrir o alinhamento ao iniciar	Reopen the set at start-up	Rouvrir la setlist au démarrage	Reabrir el repertorio al iniciar
+Diagramas de acordes para canhotos	Left-handed chord diagrams	Diagrammes d'accords pour gauchers	Diagramas de acordes para zurdos
+Nunca	Never	Jamais	Nunca
+O metrónomo pára sozinho	The metronome stops by itself	Le métronome s'arrête tout seul	El metrónomo se detiene solo
+Ligar à banda (líder e seguidores)	Connect to band (leader and followers)	Connecter au groupe (meneur et suiveurs)	Conectar con la banda (líder y seguidores)
+Nuvem (WebDAV / Nextcloud)	Cloud (WebDAV / Nextcloud)	Cloud (WebDAV / Nextcloud)	Nube (WebDAV / Nextcloud)
+Procurar e substituir em todas as músicas	Find and replace in all songs	Rechercher et remplacer dans toutes les chansons	Buscar y reemplazar en todas las canciones
+Mais tocadas / relatório CCLI	Most played / CCLI report	Les plus jouées / rapport CCLI	Más tocadas / informe CCLI
+Perfis de definições (voz, guitarra…)	Settings profiles (vocals, guitar…)	Profils de réglages (voix, guitare…)	Perfiles de ajustes (voz, guitarra…)
+Desenhar na música	Draw on the song	Dessiner sur la chanson	Dibujar en la canción
+Ordem das secções (Flow)	Section order (Flow)	Ordre des sections (Flow)	Orden de las secciones (Flow)
+Projetor (letra num ecrã ou TV)	Projector (lyrics on a screen or TV)	Projecteur (paroles sur un écran ou une TV)	Proyector (letra en una pantalla o TV)
+Ignorar "The" ao ordenar	Ignore "The" when sorting	Ignorer « The » au tri	Ignorar «The» al ordenar
+Numerar músicas nos alinhamentos	Number songs in sets	Numéroter les chansons des setlists	Numerar canciones en los repertorios
+Cópia de segurança automática semanal	Weekly automatic backup	Sauvegarde automatique hebdomadaire	Copia de seguridad automática semanal
+Fazer cópia de segurança	Back up now	Faire une sauvegarde	Hacer copia de seguridad
+Cópia guardada em {}	Backup saved to {}	Sauvegarde enregistrée dans {}	Copia guardada en {}
+Restaurar cópia / importar ficheiros	Restore backup / import files	Restaurer une sauvegarde / importer des fichiers	Restaurar copia / importar archivos
+Tom	Key	Tonalité	Tono
+Acordes	Chords	Accords	Acordes
+Texto	Text	Texte	Texto
+Ecrã	Display	Écran	Pantalla
+Mostrar	Show	Afficher	Mostrar
+Letra e acordes	Lyrics and chords	Paroles et accords	Letra y acordes
+Só a letra	Lyrics only	Paroles seules	Solo la letra
+Só os acordes	Chords only	Accords seuls	Solo los acordes
+Cor de fundo no refrão, ponte e pré-refrão	Background colour on chorus, bridge and pre-chorus	Couleur de fond sur refrain, pont et pré-refrain	Color de fondo en estribillo, puente y pre-estribillo
+Posição dos acordes	Chord position	Position des accords	Posición de los acordes
+Por cima	Above	Au-dessus	Encima
+Na linha	Inline	Dans la ligne	En la línea
+Estilo dos acordes	Chord style	Style des accords	Estilo de los acordes
+Letras	Letters	Lettres	Letras
+Números	Numbers	Chiffres	Números
+Romanos	Roman	Romains	Romanos
+Dó Ré Mi	Do Re Mi	Do Ré Mi	Do Re Mi
+Decoração	Decoration	Décoration	Decoración
+Nenhuma	None	Aucune	Ninguna
+Acordes menores em minúsculas	Minor chords in lower case	Accords mineurs en minuscules	Acordes menores en minúsculas
+Não	No	Non	No
+Só a nota	Root only	Note seule	Solo la nota
+Acorde todo	Whole chord	Accord entier	Acorde entero
+Cor dos acordes	Chord colour	Couleur des accords	Color de los acordes
+Tamanho do texto	Text size	Taille du texte	Tamaño del texto
+Tipo de letra	Font	Police	Tipo de letra
+Normal	Normal	Normale	Normal
+Monoespaçada	Monospaced	Chasse fixe	Monoespaciada
+Espaçamento entre linhas	Line spacing	Interligne	Interlineado
+Modo palco	Stage mode	Mode scène	Modo escenario
+Uma secção de cada vez, em grande	One section at a time, large	Une section à la fois, en grand	Una sección cada vez, en grande
+A secção enche o ecrã dentro de uma caixa e a seguinte aparece em baixo; toque nos lados, deslize ou use o pedal para mudar. Com o projetor ligado, ele acompanha a secção.	The section fills the screen inside a box and the next one shows below; tap the sides, swipe or use the pedal to move on. With the projector on, it follows the section.	La section remplit l'écran dans un cadre et la suivante apparaît en bas ; touchez les côtés, glissez ou utilisez la pédale pour changer. Avec le projecteur allumé, il suit la section.	La sección llena la pantalla dentro de un recuadro y la siguiente aparece abajo; toque los lados, deslice o use el pedal para cambiar. Con el proyector encendido, sigue la sección.
+Páginas	Pages	Pages	Páginas
+Dividir a música em páginas pelas secções	Split the song into pages by section	Découper la chanson en pages par section	Dividir la canción en páginas por secciones
+Cada secção (intro, verso, refrão…) fica inteira numa página; deslize ou toque nos lados para mudar de página.	Each section (intro, verse, chorus…) stays whole on one page; swipe or tap the sides to turn pages.	Chaque section (intro, couplet, refrain…) reste entière sur une page ; glissez ou touchez les côtés pour tourner les pages.	Cada sección (intro, estrofa, estribillo…) queda entera en una página; deslice o toque los lados para pasar de página.
+Colunas por página	Columns per page	Colonnes par page	Columnas por página
+Auto	Auto	Auto	Auto
+Ajustar a música a uma só página	Fit the song on one page	Ajuster la chanson à une seule page	Ajustar la canción a una sola página
+Setas suaves para virar a página	Faint arrows for turning pages	Flèches discrètes pour tourner la page	Flechas suaves para pasar de página
+Partituras (PDF e imagens)	Sheet music (PDF and images)	Partitions (PDF et images)	Partituras (PDF e imágenes)
+Duas páginas lado a lado no ecrã deitado	Two pages side by side in landscape	Deux pages côte à côte en paysage	Dos páginas lado a lado en horizontal
+Virar meia página de cada vez	Turn half a page at a time	Tourner une demi-page à la fois	Pasar media página cada vez
+Cortar as margens brancas	Crop white margins	Rogner les marges blanches	Recortar los márgenes blancos
+Inverter as cores com pouca luz	Invert colours in low light	Inverser les couleurs en faible lumière	Invertir los colores con poca luz
+Modo de pouca luz (página escura)	Low light mode (dark page)	Mode faible lumière (page sombre)	Modo de poca luz (página oscura)
+Mostrar tom, tempo e compasso	Show key, tempo and time signature	Afficher tonalité, tempo et mesure	Mostrar tono, tempo y compás
+Mostrar notas autocolantes	Show sticky notes	Afficher les notes adhésives	Mostrar notas adhesivas
+Relógio e bateria na barra de cima	Clock and battery in the top bar	Horloge et batterie dans la barre du haut	Reloj y batería en la barra superior
+Ordenar biblioteca por	Sort library by	Trier la bibliothèque par	Ordenar biblioteca por
+Título	Title	Titre	Título
+Artista	Artist	Artiste	Artista
+Abra uma música para mudar o tom.	Open a song to change its key.	Ouvrez une chanson pour changer sa tonalité.	Abra una canción para cambiar el tono.
+Transpor	Transpose	Transposer	Transponer
+Tom só neste alinhamento ({name})	Key only in this set ({name})	Tonalité seulement dans cette setlist ({name})	Tono solo en este repertorio ({name})
+original {orig} · {:+} meios-tons	original {orig} · {:+} semitones	original {orig} · {:+} demi-tons	original {orig} · {:+} semitonos
+Repor	Reset	Réinitialiser	Restablecer
+Gravar na música	Write to the song	Écrire dans la chanson	Grabar en la canción
+Reescreve os acordes e o tom no texto	Rewrites the chords and key in the text	Réécrit les accords et la tonalité dans le texte	Reescribe los acordes y el tono en el texto
+Transposição ativa	Transpose on	Transposition active	Transposición activa
+Capo	Capo	Capo	Cejilla
+Sem capo	No capo	Sans capo	Sin cejilla
+Capo {capo}	Capo {capo}	Capo {capo}	Cejilla {capo}
+Mostrar acordes para o capo	Show chords for the capo	Afficher les accords pour le capo	Mostrar acordes para la cejilla
+O capo modula	The capo changes	Le capo modifie	La cejilla modifica
+Para cima	Up	Vers le haut	Hacia arriba
+Para baixo	Down	Vers le bas	Hacia abajo
+Instrumento transpositor	Transposing instrument	Instrument transpositeur	Instrumento transpositor
+Preferência enarmónica	Enharmonic preference	Préférence enharmonique	Preferencia enarmónica
+Automática	Automatic	Automatique	Automática
+Bemóis (b)	Flats (b)	Bémols (b)	Bemoles (b)
+Sustenidos (#)	Sharps (#)	Dièses (#)	Sostenidos (#)
+Abra uma música para lhe juntar notas.	Open a song to add notes to it.	Ouvrez une chanson pour y ajouter des notes.	Abra una canción para añadirle notas.
+Nota autocolante desta música	Sticky note for this song	Note adhésive de cette chanson	Nota adhesiva de esta canción
+Ex.: entrada só com piano, baixar no 2.º refrão…	E.g. piano-only intro, softer on the 2nd chorus…	Ex. : intro piano seul, plus doux au 2e refrain…	Ej.: entrada solo con piano, bajar en el 2.º estribillo…
+Mostrar notas na página	Show notes on the page	Afficher les notes sur la page	Mostrar notas en la página
+Desenho à mão	Freehand drawing	Dessin à main levée	Dibujo a mano
+Desenhar sobre a página	Draw on the page	Dessiner sur la page	Dibujar sobre la página
+{n} traço(s) nesta música. Os desenhos acompanham a página quando ela rola.	{n} stroke(s) on this song. Drawings move with the page when it scrolls.	{n} trait(s) sur cette chanson. Les dessins suivent la page quand elle défile.	{n} trazo(s) en esta canción. Los dibujos siguen a la página cuando se desplaza.
+Nos favoritos	In favorites	Dans les favoris	En favoritos
+Toque na estrela para marcar como favorita	Tap the star to mark it as a favorite	Touchez l'étoile pour la mettre en favori	Toque la estrella para marcarla como favorita
+Sem estrelas	No stars	Sans étoiles	Sin estrellas
+{stars} de 5	{stars} of 5	{stars} sur 5	{stars} de 5
+Tirar esta etiqueta	Remove this tag	Retirer cette étiquette	Quitar esta etiqueta
+Nova etiqueta	New tag	Nouvelle étiquette	Nueva etiqueta
+Usadas:	In use:	Utilisées :	Usadas:
+Duplicar esta música	Duplicate this song	Dupliquer cette chanson	Duplicar esta canción
+Cópia criada e aberta	Copy created and opened	Copie créée et ouverte	Copia creada y abierta
+Favoritos	Favorites	Favoris	Favoritos
+Ainda não há favoritos.	No favorites yet.	Pas encore de favoris.	Todavía no hay favoritos.
+Músicas por tom	Songs by key	Chansons par tonalité	Canciones por tono
+Escreva uma mensagem para aparecer em grande por cima da música (por exemplo, para a banda).	Write a message to show in large letters over the song (for example, for the band).	Écrivez un message à afficher en grand par-dessus la chanson (par exemple pour le groupe).	Escriba un mensaje para que aparezca en grande sobre la canción (por ejemplo, para la banda).
+Este aparelho é o líder da banda: a mensagem aparece também nos aparelhos que o seguem.	This device is the band leader: the message also appears on the devices following it.	Cet appareil est le meneur du groupe : le message apparaît aussi sur les appareils qui le suivent.	Este dispositivo es el líder de la banda: el mensaje aparece también en los dispositivos que lo siguen.
+Para a mensagem aparecer nos aparelhos da banda, ligue este como líder em "Ligar à banda".	For the message to appear on the band's devices, make this one the leader in "Connect to band".	Pour que le message apparaisse sur les appareils du groupe, faites de celui-ci le meneur dans « Connecter au groupe ».	Para que el mensaje aparezca en los dispositivos de la banda, ponga este como líder en «Conectar con la banda».
+Ex.: Repetir o refrão	E.g. Repeat the chorus	Ex. : Répéter le refrain	Ej.: Repetir el estribillo
+Enviar	Send	Envoyer	Enviar
+Rápidas	Quick	Rapides	Rápidos
+Repetir o refrão	Repeat the chorus	Répéter le refrain	Repetir el estribillo
+Mais uma vez	One more time	Encore une fois	Una vez más
+Final	Ending	Fin	Final
+Mais devagar	Slower	Plus lent	Más despacio
+Mais rápido	Faster	Plus vite	Más rápido
+Só voz	Vocals only	Voix seule	Solo voz
+Verso:	Verse:	Couplet:	Estrofa:
+\nVerso:\n	\nVerse:\n	\nCouplet:\n	\nEstrofa:\n
+Refrão:	Chorus:	Refrain:	Estribillo:
+\nRefrão:\n	\nChorus:\n	\nRefrain:\n	\nEstribillo:\n
+Ponte:	Bridge:	Pont:	Puente:
+\nPonte:\n	\nBridge:\n	\nPont:\n	\nPuente:\n
+Converter acordes por cima	Convert chords above	Convertir les accords au-dessus	Convertir acordes de encima
+Passa acordes escritos na linha de cima para dentro da letra	Moves chords written on the line above into the lyrics	Place dans les paroles les accords écrits sur la ligne du dessus	Pasa los acordes escritos en la línea de encima a la letra
+1.ª linha: título · 2.ª linha: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · secções terminam com ":" · acordes entre [ ] · * negrito, / itálico, &red: cor, >yellow: realce	1st line: title · 2nd line: artist · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · sections end with ":" · chords in [ ] · * bold, / italic, &red: colour, >yellow: highlight	1re ligne : titre · 2e ligne : artiste · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · les sections finissent par « : » · accords entre [ ] · * gras, / italique, &red: couleur, >yellow: surlignage	1.ª línea: título · 2.ª línea: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · las secciones terminan con ":" · acordes entre [ ] · * negrita, / cursiva, &red: color, >yellow: resaltado
+Guardar	Save	Enregistrer	Guardar
+Cancelar	Cancel	Annuler	Cancelar
+Música guardada	Song saved	Chanson enregistrée	Canción guardada
+Nova música em branco	New blank song	Nouvelle chanson vierge	Nueva canción en blanco
+Colar texto	Paste text	Coller du texte	Pegar texto
+Cole uma cifra (formato OnSong, ChordPro ou acordes por cima da letra). Várias músicas podem ser separadas por uma linha com ---.	Paste a chord chart (OnSong or ChordPro format, or chords above the lyrics). Several songs can be separated by a line with ---.	Collez une grille d'accords (format OnSong, ChordPro ou accords au-dessus des paroles). Plusieurs chansons peuvent être séparées par une ligne ---.	Pegue un cifrado (formato OnSong, ChordPro o acordes encima de la letra). Varias canciones pueden separarse con una línea ---.
+Converter acordes escritos por cima da letra	Convert chords written above the lyrics	Convertir les accords écrits au-dessus des paroles	Convertir acordes escritos encima de la letra
+{n} música(s) adicionada(s)	{n} song(s) added	{n} chanson(s) ajoutée(s)	{n} canción(es) añadida(s)
+Apagar "{title}"?	Delete "{title}"?	Supprimer « {title} » ?	¿Borrar «{title}»?
+A música sai de todos os alinhamentos e vai para a reciclagem, de onde pode ser restaurada.	The song leaves every set and goes to the trash, where it can be restored.	La chanson quitte toutes les setlists et va dans la corbeille, d'où elle peut être restaurée.	La canción sale de todos los repertorios y va a la papelera, desde donde puede restaurarse.
+Música enviada para a reciclagem	Song moved to the trash	Chanson mise à la corbeille	Canción enviada a la papelera
+Autorize o microfone (pedido no ecrã) e volte a abrir o afinador.	Allow the microphone (asked on screen) and open the tuner again.	Autorisez le micro (demandé à l'écran) et rouvrez l'accordeur.	Permita el micrófono (se pide en pantalla) y vuelva a abrir el afinador.
+Não foi possível usar o microfone: {e}	Could not use the microphone: {e}	Impossible d'utiliser le micro : {e}	No se pudo usar el micrófono: {e}
+Tentar outra vez	Try again	Réessayer	Intentar otra vez
+Instrumento	Instrument	Instrument	Instrumento
+Apertar (subir)	Tighten (go up)	Serrer (monter)	Apretar (subir)
+Desapertar (descer)	Loosen (go down)	Desserrer (descendre)	Aflojar (bajar)
+Afinada	In tune	Juste	Afinada
+{hz:.1} Hz · clareza {:.0}%	{hz:.1} Hz · clarity {:.0}%	{hz:.1} Hz · clarté {:.0}%	{hz:.1} Hz · claridad {:.0}%
+Toque uma nota	Play a note	Jouez une note	Toque una nota
+Nomes	Names	Noms	Nombres
+Deteta notas entre 30 e 1500 Hz. A agulha mostra a distância à nota mais próxima, até 50 cents.	Detects notes between 30 and 1500 Hz. The needle shows the distance to the nearest note, up to 50 cents.	Détecte les notes entre 30 et 1500 Hz. L'aiguille montre l'écart avec la note la plus proche, jusqu'à 50 cents.	Detecta notas entre 30 y 1500 Hz. La aguja muestra la distancia a la nota más cercana, hasta 50 cents.
+Não foi possível abrir a porta {PRESENT_PORT}: {e}	Could not open port {PRESENT_PORT}: {e}	Impossible d'ouvrir le port {PRESENT_PORT} : {e}	No se pudo abrir el puerto {PRESENT_PORT}: {e}
+Palco — projetor	Palco — projector	Palco — projecteur	Palco — proyector
+Ecrã preto	Black screen	Écran noir	Pantalla negra
+Só o título	Title only	Titre seul	Solo el título
+Mostra só a letra, em slides, num televisor, projetor ou computador. Abra o endereço abaixo no navegador desse aparelho (na mesma rede WiFi).	Shows only the lyrics, as slides, on a TV, projector or computer. Open the address below in that device's browser (on the same WiFi network).	Affiche seulement les paroles, en diapositives, sur une TV, un projecteur ou un ordinateur. Ouvrez l'adresse ci-dessous dans le navigateur de cet appareil (sur le même réseau WiFi).	Muestra solo la letra, en diapositivas, en un televisor, proyector u ordenador. Abra la dirección de abajo en el navegador de ese dispositivo (en la misma red WiFi).
+Ligar o projetor	Turn the projector on	Allumer le projecteur	Encender el proyector
+No outro aparelho: abrir o navegador, escrever este endereço e tocar no ecrã para ecrã inteiro.	On the other device: open the browser, type this address and tap the screen for full screen.	Sur l'autre appareil : ouvrez le navigateur, tapez cette adresse et touchez l'écran pour le plein écran.	En el otro dispositivo: abra el navegador, escriba esta dirección y toque la pantalla para pantalla completa.
+Desligar o projetor	Turn the projector off	Éteindre le projecteur	Apagar el proyector
+Janela de projeção neste computador	Projection window on this computer	Fenêtre de projection sur cet ordinateur	Ventana de proyección en este ordenador
+Arraste a janela para o ecrã do projetor; duplo clique = ecrã inteiro; clique ou → = slide seguinte.	Drag the window to the projector's screen; double-click = full screen; click or → = next slide.	Faites glisser la fenêtre vers l'écran du projecteur ; double-clic = plein écran ; clic ou → = diapositive suivante.	Arrastre la ventana a la pantalla del proyector; doble clic = pantalla completa; clic o → = diapositiva siguiente.
+O que se vê	What is shown	Ce qui est affiché	Lo que se ve
+Letra	Lyrics	Paroles	Letra
+Linhas por slide	Lines per slide	Lignes par diapositive	Líneas por diapositiva
+‹ Anterior	‹ Previous	‹ Précédente	‹ Anterior
+Seguinte ›	Next ›	Suivante ›	Siguiente ›
+Slides desta música	Slides of this song	Diapositives de cette chanson	Diapositivas de esta canción
+no ecrã	on screen	à l'écran	en pantalla
+A seguir: {t} (próxima música)	Next: {t} (next song)	Ensuite : {t} (chanson suivante)	Siguiente: {t} (próxima canción)
+A seguir: {name} — {line}	Next: {name} — {line}	Ensuite : {name} — {line}	Siguiente: {name} — {line}
+1 mês	1 month	1 mois	1 mes
+3 meses	3 months	3 mois	3 meses
+1 ano	1 year	1 an	1 año
+Tudo	All	Tout	Todo
+Troca uma palavra ou frase em todas as músicas de uma vez (por exemplo um erro repetido, ou um nome).	Changes a word or phrase in all songs at once (for example a repeated typo, or a name).	Remplace un mot ou une phrase dans toutes les chansons d'un coup (par exemple une faute répétée, ou un nom).	Cambia una palabra o frase en todas las canciones a la vez (por ejemplo un error repetido, o un nombre).
+Substituir por	Replace with	Remplacer par	Reemplazar por
+Maiúsculas e minúsculas têm de ser iguais	Match case	Respecter la casse	Distinguir mayúsculas y minúsculas
+Só a música aberta	Open song only	Chanson ouverte seulement	Solo la canción abierta
+{total} vez(es) em {} música(s)	{total} time(s) in {} song(s)	{total} fois dans {} chanson(s)	{total} vez(ces) en {} canción(es)
+… e mais {}	… and {} more	… et {} de plus	… y {} más
+Substituir {total} vez(es)	Replace {total} time(s)	Remplacer {total} fois	Reemplazar {total} vez(ces)
+{total} substituição(ões) feitas	{total} replacement(s) made	{total} remplacement(s) effectué(s)	{total} reemplazo(s) hecho(s)
+Desfazer a última substituição ({} música(s))	Undo the last replacement ({} song(s))	Annuler le dernier remplacement ({} chanson(s))	Deshacer el último reemplazo ({} canción(es))
+Guarde as definições (tamanho da letra, acordes, cores, metrónomo…) com um nome, para trocar depressa, por exemplo quando o tablet passa do cantor para o guitarrista.	Save the settings (text size, chords, colours, metronome…) under a name to switch quickly, for example when the tablet goes from the singer to the guitarist.	Enregistrez les réglages (taille du texte, accords, couleurs, métronome…) sous un nom pour changer vite, par exemple quand la tablette passe du chanteur au guitariste.	Guarde los ajustes (tamaño de letra, acordes, colores, metrónomo…) con un nombre para cambiar rápido, por ejemplo cuando la tableta pasa del cantante al guitarrista.
+Nome (ex.: Voz, Guitarra)	Name (e.g. Vocals, Guitar)	Nom (ex. : Voix, Guitare)	Nombre (ej.: Voz, Guitarra)
+Guardar as definições atuais	Save the current settings	Enregistrer les réglages actuels	Guardar los ajustes actuales
+Perfil "{n}" guardado	Profile "{n}" saved	Profil « {n} » enregistré	Perfil «{n}» guardado
+Ainda não há perfis.	No profiles yet.	Pas encore de profils.	Todavía no hay perfiles.
+Usar	Use	Utiliser	Usar
+A usar o perfil "{n}"	Using the profile "{n}"	Profil « {n} » utilisé	Usando el perfil «{n}»
+A conta da nuvem, o nome na banda e os pedais MIDI não mudam com o perfil.	The cloud account, band name and MIDI pedals do not change with the profile.	Le compte cloud, le nom dans le groupe et les pédales MIDI ne changent pas avec le profil.	La cuenta de la nube, el nombre en la banda y los pedales MIDI no cambian con el perfil.
+Título;CCLI;Vezes (dias);Última vez\n	Title;CCLI;Times (days);Last time\n	Titre;CCLI;Fois (jours);Dernière fois\n	Título;CCLI;Veces (días);Última vez\n
+Que músicas foram tocadas e quantas vezes (cada música conta uma vez por dia). Útil para o relatório da licença CCLI das igrejas e para ver as mais tocadas.	Which songs were played and how many times (each song counts once a day). Useful for churches' CCLI licence report and to see the most played.	Quelles chansons ont été jouées et combien de fois (chaque chanson compte une fois par jour). Utile pour le rapport de licence CCLI des églises et pour voir les plus jouées.	Qué canciones se tocaron y cuántas veces (cada canción cuenta una vez al día). Útil para el informe de licencia CCLI de las iglesias y para ver las más tocadas.
+Copiar	Copy	Copier	Copiar
+Guardar (.csv)	Save (.csv)	Enregistrer (.csv)	Guardar (.csv)
+Nenhuma música tocada neste período.	No songs played in this period.	Aucune chanson jouée sur cette période.	Ninguna canción tocada en este periodo.
+Utilização {}.csv	Usage {}.csv	Utilisation {}.csv	Uso {}.csv
+Idioma	Language	Langue	Idioma
+Clique	Click	Clic	Clic
+Madeira	Wood	Bois	Madera
+Sino	Bell	Cloche	Campana
+Prato	Hi-hat	Charleston	Charles
+Digital	Digital	Numérique	Digital
+Cromático	Chromatic	Chromatique	Cromático
+Guitarra Drop D	Guitar Drop D	Guitare Drop D	Guitarra Drop D
+Guitarra Open G	Guitar Open G	Guitare Open G	Guitarra Open G
+Baixo (4 cordas)	Bass (4 strings)	Basse (4 cordes)	Bajo (4 cuerdas)
+Baixo (5 cordas)	Bass (5 strings)	Basse (5 cordes)	Bajo (5 cuerdas)
+Bandolim / violino	Mandolin / violin	Mandoline / violon	Mandolina / violín
+Banjo (5 cordas)	Banjo (5 strings)	Banjo (5 cordes)	Banjo (5 cuerdas)
+Pop / rock	Pop / rock	Pop / rock	Pop / rock
+Balada	Ballad	Ballade	Balada
+Pop animado	Upbeat pop	Pop entraînante	Pop animado
+Valsa 3/4	Waltz 3/4	Valse 3/4	Vals 3/4
+tipo de ficheiro não suportado (PDF, imagem ou áudio)	file type not supported (PDF, image or audio)	type de fichier non pris en charge (PDF, image ou audio)	tipo de archivo no admitido (PDF, imagen o audio)
+música não encontrada	song not found	chanson introuvable	canción no encontrada
+Partitura	Sheet music	Partition	Partitura
+{title} (cópia)	{title} (copy)	{title} (copie)	{title} (copia)
+{} (cópia)	{} (copy)	{} (copie)	{} (copia)
+\nTotal: {}\n	\nTotal: {}\n	\nTotal : {}\n	\nTotal: {}\n
+\nNotas: {}\n	\nNotes: {}\n	\nNotes : {}\n	\nNotas: {}\n
+{title}\n{PLACEHOLDER_ARTIST}\n\n{{c: Ainda sem letra nem acordes. Toque sem largar e escolha Editar.}}\n	{title}\n{PLACEHOLDER_ARTIST}\n\n{{c: No lyrics or chords yet. Touch and hold and choose Edit.}}\n	{title}\n{PLACEHOLDER_ARTIST}\n\n{{c: Pas encore de paroles ni d'accords. Appui long puis Modifier.}}\n	{title}\n{PLACEHOLDER_ARTIST}\n\n{{c: Todavía sin letra ni acordes. Mantenga pulsado y elija Editar.}}\n
+o site recusou o pedido (bloqueia aplicações)	the site refused the request (it blocks apps)	le site a refusé la demande (il bloque les applications)	el sitio rechazó la petición (bloquea aplicaciones)
+página não encontrada	page not found	page introuvable	página no encontrada
+o site respondeu com o erro {c}	the site answered with error {c}	le site a répondu avec l'erreur {c}	el sitio respondió con el error {c}
+sem ligação ({})	no connection ({})	pas de connexion ({})	sin conexión ({})
+erro interno	internal error	erreur interne	error interno
+resposta inesperada do Cifra Club	unexpected answer from Cifra Club	réponse inattendue de Cifra Club	respuesta inesperada de Cifra Club
+resposta inesperada do site de pesquisa	unexpected answer from the search site	réponse inattendue du site de recherche	respuesta inesperada del sitio de búsqueda
+Sem título	Untitled	Sans titre	Sin título
+não encontrei acordes nesta página	no chords found on this page	aucun accord trouvé sur cette page	no encontré acordes en esta página
+sem saída de som	no sound output	pas de sortie audio	sin salida de sonido
+sem microfone	no microphone	pas de micro	sin micrófono
+a gravação falhou	the recording failed	l'enregistrement a échoué	la grabación falló
+formato de som não suportado: {f:?}	sound format not supported: {f:?}	format audio non pris en charge : {f:?}	formato de sonido no admitido: {f:?}
+formato não reconhecido: {e}	format not recognised: {e}	format non reconnu : {e}	formato no reconocido: {e}
+sem som no ficheiro	no sound in the file	pas de son dans le fichier	sin sonido en el archivo
+PDF sem páginas	PDF without pages	PDF sans pages	PDF sin páginas
+não é uma partitura	not sheet music	ce n'est pas une partition	no es una partitura
+PDF ilegível	unreadable PDF	PDF illisible	PDF ilegible
+página inexistente	no such page	page inexistante	página inexistente
+Tom: {k}	Key: {k}	Tonalité : {k}	Tono: {k}
+Começar só com voz no 1.º verso.	Start with vocals only on verse 1.	Commencer en voix seule au 1er couplet.	Empezar solo con voz en la 1.ª estrofa.
+Hino, Lento	Hymn, Slow	Hymne, Lent	Himno, Lento
+Hino	Hymn	Hymne	Himno
+Animada	Upbeat	Entraînante	Animada
+Ensaio de domingo	Sunday rehearsal	Répétition du dimanche	Ensayo del domingo
+Chegar às 9h para o som.	Arrive at 9 for the soundcheck.	Arriver à 9 h pour la balance.	Llegar a las 9 para la prueba de sonido.
+Exemplos	Examples	Exemples	Ejemplos
+Banda Exemplo	Example Band	Groupe Exemple	Banda Ejemplo
+Banda Exemplo — Festa	Example Band — Party	Groupe Exemple — Fête	Banda Ejemplo — Fiesta
+Título da Música\nNome do Artista\nKey: C\nTempo: 100\nTime: 4/4\n\nVerso 1:\n[C]Escreva aqui a letra com os [F]acordes\nentre [G]parênteses retos, onde [C]quiser\n\nRefrão:\n[Am]Use uma linha em branco para [G]separar secções\n(Repetir 2x)\n	Song Title\nArtist Name\nKey: C\nTempo: 100\nTime: 4/4\n\nVerse 1:\n[C]Write the lyrics here with the [F]chords\nin [G]square brackets, wherever you [C]like\n\nChorus:\n[Am]Use a blank line to [G]separate sections\n(Repeat 2x)\n	Titre de la chanson\nNom de l'artiste\nKey: C\nTempo: 100\nTime: 4/4\n\nCouplet 1:\n[C]Écrivez ici les paroles avec les [F]accords\nentre [G]crochets, où vous [C]voulez\n\nRefrain:\n[Am]Une ligne vide [G]sépare les sections\n(Répéter 2x)\n	Título de la canción\nNombre del artista\nKey: C\nTempo: 100\nTime: 4/4\n\nEstrofa 1:\n[C]Escriba aquí la letra con los [F]acordes\nentre [G]corchetes, donde [C]quiera\n\nEstribillo:\n[Am]Use una línea en blanco para [G]separar secciones\n(Repetir 2x)\n
+Bem-vindo ao Palco\nEquipa Palco\nKey: D\nTempo: 110\nTime: 4/4\nDuration: 2:30\n\nIntro:\n[D]  [A]  [Bm]  [G]\n\nVerso 1:\n[D]Toque em "Músicas" para ver a [A]biblioteca\n[Bm]crie alinhamentos e organize o [G]ensaio\n[D]o botão das definições está à [A]direita\n[G]e o dos estilos muda o aspeto da [D]página\n\nRefrão:\n*[G]Linhas com asterisco ficam a [D]negrito\n/[G]com barra ficam em [A]itálico\n&red:[Bm]linhas com &red: ficam a [G]vermelho\n>yellow:[G]ou com fundo [A]amarelo\n(Repetir 2x)\n\nFinal:\n[D] [A] [D]\n	Welcome to Palco\nPalco Team\nKey: D\nTempo: 110\nTime: 4/4\nDuration: 2:30\n\nIntro:\n[D]  [A]  [Bm]  [G]\n\nVerse 1:\n[D]Tap "Songs" to see the [A]library\n[Bm]make sets and plan the [G]rehearsal\n[D]the settings button is on the [A]right\n[G]and the style one changes the [D]page\n\nChorus:\n*[G]Lines with an asterisk are [D]bold\n/[G]with a slash they are [A]italic\n&red:[Bm]lines with &red: turn [G]red\n>yellow:[G]or get a yellow [A]background\n(Repeat 2x)\n\nEnding:\n[D] [A] [D]\n	Bienvenue dans Palco\nÉquipe Palco\nKey: D\nTempo: 110\nTime: 4/4\nDuration: 2:30\n\nIntro:\n[D]  [A]  [Bm]  [G]\n\nCouplet 1:\n[D]Touchez « Chansons » pour voir la [A]bibliothèque\n[Bm]créez des setlists, préparez la [G]répétition\n[D]le bouton des réglages est à [A]droite\n[G]celui du style change l'aspect de la [D]page\n\nRefrain:\n*[G]Les lignes avec astérisque sont en [D]gras\n/[G]avec une barre en [A]italique\n&red:[Bm]les lignes avec &red: sont en [G]rouge\n>yellow:[G]ou sur fond [A]jaune\n(Répéter 2x)\n\nFin:\n[D] [A] [D]\n	Bienvenido a Palco\nEquipo Palco\nKey: D\nTempo: 110\nTime: 4/4\nDuration: 2:30\n\nIntro:\n[D]  [A]  [Bm]  [G]\n\nEstrofa 1:\n[D]Toque «Canciones» para ver la [A]biblioteca\n[Bm]cree repertorios y organice el [G]ensayo\n[D]el botón de ajustes está a la [A]derecha\n[G]y el de estilo cambia el aspecto de la [D]página\n\nEstribillo:\n*[G]Las líneas con asterisco van en [D]negrita\n/[G]con barra van en [A]cursiva\n&red:[Bm]las líneas con &red: van en [G]rojo\n>yellow:[G]o con fondo [A]amarillo\n(Repetir 2x)\n\nFinal:\n[D] [A] [D]\n
+ — {n}× (última {})\n	 — {n}× (last {})\n	 — {n}× (dernière {})\n	 — {n}× (última {})\n

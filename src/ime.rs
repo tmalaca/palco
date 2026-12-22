@@ -1,0 +1,537 @@
+//! Typing on Android with the system keyboard.
+//!
+//! A native activity only gets plain key codes from the on-screen keyboard,
+//! so letters such as "ç", "ã" or "é" never arrive. `android/Ime.java`
+//! (compiled to `android/palco-ime.dex` by `android/build-dex.sh`) puts an
+//! invisible one-pixel text box on the screen that takes the keyboard; each
+//! change in it comes back here as typed text or a delete/enter key and is
+//! handed to the text field being edited. On a computer this does nothing.
+
+use eframe::egui;
+
+#[cfg(target_os = "android")]
+mod imp {
+    use eframe::egui::{self, Event, Key, Modifiers};
+    use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+    use jni::sys::{jint, jlong};
+    use std::collections::HashMap;
+    use std::sync::mpsc::{channel, Sender};
+    use jni::{JNIEnv, JavaVM, NativeMethod};
+    use std::sync::{Mutex, OnceLock};
+
+    static DEX: &[u8] = include_bytes!("../android/palco-ime.dex");
+
+    struct Bridge {
+        vm: JavaVM,
+        class: GlobalRef,
+        web: GlobalRef,
+        files: GlobalRef,
+        midi: GlobalRef,
+        activity: GlobalRef,
+    }
+
+    static FILE_EVENTS: Mutex<Vec<super::FileEvent>> = Mutex::new(Vec::new());
+    static MIDI_IN: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+
+    fn file_event(e: super::FileEvent) {
+        if let Ok(mut q) = FILE_EVENTS.lock() {
+            q.push(e);
+        }
+        if let Some(c) = CTX.get() {
+            c.request_repaint();
+        }
+    }
+
+    extern "system" fn on_picked(mut env: JNIEnv, _class: JClass, token: jlong, paths: JString) {
+        let s: String = env.get_string(&paths).map(|s| s.into()).unwrap_or_default();
+        let list = s.lines().filter(|l| !l.is_empty()).map(std::path::PathBuf::from).collect();
+        file_event(super::FileEvent::Picked(token, list));
+    }
+
+    extern "system" fn on_saved(_env: JNIEnv, _class: JClass, token: jlong, ok: jni::sys::jboolean) {
+        file_event(super::FileEvent::Saved(token, ok != 0));
+    }
+
+    extern "system" fn on_midi(env: JNIEnv, _class: JClass, data: jni::objects::JByteArray) {
+        if let Ok(v) = env.convert_byte_array(&data) {
+            if let Ok(mut q) = MIDI_IN.lock() {
+                q.push(v);
+            }
+            if let Some(c) = CTX.get() {
+                c.request_repaint();
+            }
+        }
+    }
+
+    /// Pages being loaded in the invisible browser, by request number.
+    static PAGES: Mutex<Option<HashMap<i64, Sender<String>>>> = Mutex::new(None);
+    static NEXT_TOKEN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+
+    extern "system" fn on_page(mut env: JNIEnv, _class: JClass, token: jlong, json: JString) {
+        let Ok(s) = env.get_string(&json) else { return };
+        let s: String = s.into();
+        // evaluateJavascript hands back a JSON string literal
+        let html = serde_json::from_str::<String>(&s).unwrap_or(s);
+        if let Ok(pages) = PAGES.lock() {
+            if let Some(tx) = pages.as_ref().and_then(|m| m.get(&token)) {
+                let _ = tx.send(html);
+            }
+        }
+    }
+
+    static BRIDGE: OnceLock<Option<Bridge>> = OnceLock::new();
+    static PENDING: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+    static CTX: OnceLock<egui::Context> = OnceLock::new();
+
+    fn push(ev: Event) {
+        if let Ok(mut q) = PENDING.lock() {
+            q.push(ev);
+        }
+        if let Some(c) = CTX.get() {
+            c.request_repaint();
+        }
+    }
+
+    fn key(k: Key) -> Event {
+        Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
+    }
+
+    extern "system" fn on_text(mut env: JNIEnv, _class: JClass, text: JString) {
+        let Ok(s) = env.get_string(&text) else { return };
+        let s: String = s.into();
+        for (i, part) in s.split('\n').enumerate() {
+            if i > 0 {
+                push(key(Key::Enter));
+            }
+            if !part.is_empty() {
+                push(Event::Text(part.to_string()));
+            }
+        }
+    }
+
+    extern "system" fn on_key(_env: JNIEnv, _class: JClass, code: jint) {
+        match code {
+            67 => push(key(Key::Backspace)),
+            66 => push(key(Key::Enter)),
+            _ => {}
+        }
+    }
+
+    fn load(app: &winit::platform::android::activity::AndroidApp) -> jni::errors::Result<Bridge> {
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM)? };
+        let mut env = vm.attach_current_thread_permanently()?;
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+        // The dex must stay in memory while the class loader reads it.
+        let bytes: &'static mut [u8] = Box::leak(DEX.to_vec().into_boxed_slice());
+        let buffer = unsafe { env.new_direct_byte_buffer(bytes.as_mut_ptr(), bytes.len())? };
+        let parent = env.call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let loader = env.new_object(
+            "dalvik/system/InMemoryDexClassLoader",
+            "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
+            &[JValue::Object(&buffer), JValue::Object(&parent)],
+        )?;
+        let name = env.new_string("org.palco.app.Ime")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        let class = JClass::from(class);
+        let wname = env.new_string("org.palco.app.Web")?;
+        let web = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&wname)])?.l()?;
+        let web = JClass::from(web);
+        env.register_native_methods(
+            &web,
+            &[NativeMethod { name: "onPage".into(), sig: "(JLjava/lang/String;)V".into(), fn_ptr: on_page as *mut std::ffi::c_void }],
+        )?;
+        let web = env.new_global_ref(&web)?;
+        let fname = env.new_string("org.palco.app.Files")?;
+        let files = JClass::from(env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&fname)])?.l()?);
+        env.register_native_methods(
+            &files,
+            &[
+                NativeMethod { name: "onPicked".into(), sig: "(JLjava/lang/String;)V".into(), fn_ptr: on_picked as *mut std::ffi::c_void },
+                NativeMethod { name: "onSaved".into(), sig: "(JZ)V".into(), fn_ptr: on_saved as *mut std::ffi::c_void },
+            ],
+        )?;
+        let files = env.new_global_ref(&files)?;
+        let mname = env.new_string("org.palco.app.Midi")?;
+        let midi = JClass::from(env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&mname)])?.l()?);
+        env.register_native_methods(
+            &midi,
+            &[NativeMethod { name: "onMidi".into(), sig: "([B)V".into(), fn_ptr: on_midi as *mut std::ffi::c_void }],
+        )?;
+        let midi = env.new_global_ref(&midi)?;
+        env.register_native_methods(
+            &class,
+            &[
+                NativeMethod { name: "onText".into(), sig: "(Ljava/lang/String;)V".into(), fn_ptr: on_text as *mut std::ffi::c_void },
+                NativeMethod { name: "onKey".into(), sig: "(I)V".into(), fn_ptr: on_key as *mut std::ffi::c_void },
+            ],
+        )?;
+        let class = env.new_global_ref(&class)?;
+        let activity = env.new_global_ref(&activity)?;
+        Ok(Bridge { vm, class, web, files, midi, activity })
+    }
+
+    pub fn init(ctx: &egui::Context) {
+        let _ = CTX.set(ctx.clone());
+        BRIDGE.get_or_init(|| {
+            let app = crate::android_app()?;
+            match load(app) {
+                Ok(b) => {
+                    crate::android_log("Palco: keyboard bridge ready");
+                    Some(b)
+                }
+                Err(e) => {
+                    crate::android_log(&format!("Palco: keyboard bridge failed: {e}"));
+                    None
+                }
+            }
+        });
+    }
+
+    pub fn available() -> bool {
+        matches!(BRIDGE.get(), Some(Some(_)))
+    }
+
+    fn call(method: &str) {
+        let Some(Some(b)) = BRIDGE.get() else { return };
+        let Ok(mut env) = b.vm.attach_current_thread_permanently() else { return };
+        let class: &JClass = b.class.as_obj().into();
+        if env.call_static_method(class, method, "(Landroid/app/Activity;)V", &[JValue::Object(b.activity.as_obj())]).is_err() {
+            let _ = env.exception_clear();
+            crate::android_log(&format!("Palco: keyboard bridge call {method} failed"));
+        }
+    }
+
+    pub fn set_typing(on: bool) {
+        call(if on { "show" } else { "hide" });
+    }
+
+    pub fn restart() {
+        call("restart");
+    }
+
+    /// Load `url` in the invisible browser and return the page's HTML: the
+    /// first page that `ready` accepts, else the last one seen.
+    pub fn web_get(url: &str, ready: &dyn Fn(&str) -> bool, timeout: std::time::Duration) -> Option<String> {
+        let Some(Some(b)) = BRIDGE.get() else { return None };
+        let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (tx, rx) = channel();
+        PAGES.lock().ok()?.get_or_insert_with(HashMap::new).insert(token, tx);
+        let started = (|| -> jni::errors::Result<()> {
+            let mut env = b.vm.attach_current_thread_permanently()?;
+            let class: &JClass = b.web.as_obj().into();
+            let u = env.new_string(url)?;
+            let r = env.call_static_method(class, "load", "(Landroid/app/Activity;JLjava/lang/String;)V", &[JValue::Object(b.activity.as_obj()), JValue::Long(token), JValue::Object(&u)]);
+            if r.is_err() {
+                let _ = env.exception_clear();
+            }
+            r.map(|_| ())
+        })();
+        let mut last = None;
+        if started.is_ok() {
+            let end = std::time::Instant::now() + timeout;
+            while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+                match rx.recv_timeout(left) {
+                    Ok(html) if html.is_empty() => {}
+                    Ok(html) => {
+                        if ready(&html) {
+                            last = Some(html);
+                            break;
+                        }
+                        last = Some(html);
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        if let Ok(mut p) = PAGES.lock() {
+            if let Some(m) = p.as_mut() {
+                m.remove(&token);
+            }
+        }
+        // close the hidden browser
+        if let Ok(mut env) = b.vm.attach_current_thread_permanently() {
+            let class: &JClass = b.web.as_obj().into();
+            if env.call_static_method(class, "finish", "(J)V", &[JValue::Long(token)]).is_err() {
+                let _ = env.exception_clear();
+            }
+        }
+        last
+    }
+
+    /// Call a static method of one of the helper classes inside its own
+    /// local-reference frame; `out` reads the answer before the frame closes.
+    fn call_static<R>(
+        which: fn(&Bridge) -> &GlobalRef,
+        method: &str,
+        sig: &str,
+        args: &dyn Fn(&mut JNIEnv, &JObject) -> jni::errors::Result<Vec<jni::objects::JValueOwned<'static>>>,
+        out: &dyn Fn(&mut JNIEnv, jni::objects::JValueOwned) -> Option<R>,
+    ) -> Option<R> {
+        let Some(Some(b)) = BRIDGE.get() else { return None };
+        let mut env = b.vm.attach_current_thread_permanently().ok()?;
+        env.push_local_frame(16).ok()?;
+        let class: &JClass = which(b).as_obj().into();
+        let result = (|| {
+            let owned = args(&mut env, b.activity.as_obj()).ok()?;
+            let vals: Vec<JValue> = owned.iter().map(|v| v.borrow()).collect();
+            match env.call_static_method(class, method, sig, &vals) {
+                Ok(v) => out(&mut env, v),
+                Err(e) => {
+                    let _ = env.exception_clear();
+                    crate::android_log(&format!("Palco: {method} failed: {e}"));
+                    None
+                }
+            }
+        })();
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        unsafe {
+            let _ = env.pop_local_frame(&JObject::null());
+        }
+        result
+    }
+
+    fn done(_env: &mut JNIEnv, _v: jni::objects::JValueOwned) -> Option<()> {
+        Some(())
+    }
+
+    fn act(env: &mut JNIEnv, a: &JObject) -> jni::errors::Result<jni::objects::JValueOwned<'static>> {
+        Ok(jni::objects::JValueOwned::Object(unsafe { JObject::from_raw(env.new_local_ref(a)?.into_raw()) }))
+    }
+
+    fn jstr(env: &mut JNIEnv, s: &str) -> jni::errors::Result<jni::objects::JValueOwned<'static>> {
+        let j = env.new_string(s)?;
+        Ok(jni::objects::JValueOwned::Object(unsafe { JObject::from_raw(j.into_raw()) }))
+    }
+
+    pub fn pick(token: i64, mimes: &str, many: bool) -> bool {
+        call_static(|b| &b.files, "pick", "(Landroid/app/Activity;JLjava/lang/String;Z)V", &|env, a| {
+            Ok(vec![act(env, a)?, jni::objects::JValueOwned::Long(token), jstr(env, mimes)?, jni::objects::JValueOwned::Bool(many as u8)])
+        }, &done)
+        .is_some()
+    }
+
+    pub fn save(token: i64, src: &str, name: &str, mime: &str) -> bool {
+        call_static(|b| &b.files, "save", "(Landroid/app/Activity;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &|env, a| {
+            Ok(vec![act(env, a)?, jni::objects::JValueOwned::Long(token), jstr(env, src)?, jstr(env, name)?, jstr(env, mime)?])
+        }, &done)
+        .is_some()
+    }
+
+    pub fn share_text(subject: &str, text: &str) -> bool {
+        call_static(|b| &b.files, "shareText", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)V", &|env, a| {
+            Ok(vec![act(env, a)?, jstr(env, subject)?, jstr(env, text)?])
+        }, &done)
+        .is_some()
+    }
+
+    pub fn battery() -> Option<u8> {
+        call_static(|b| &b.files, "battery", "(Landroid/app/Activity;)I", &|env, a| Ok(vec![act(env, a)?]), &|_, v| v.i().ok())
+            .filter(|v| (0..=100).contains(v))
+            .map(|v| v as u8)
+    }
+
+    pub fn ask_mic() -> bool {
+        call_static(|b| &b.files, "askMic", "(Landroid/app/Activity;)Z", &|env, a| Ok(vec![act(env, a)?]), &|_, v| v.z().ok()).unwrap_or(false)
+    }
+
+    pub fn open_url(url: &str) -> bool {
+        call_static(|b| &b.files, "openUrl", "(Landroid/app/Activity;Ljava/lang/String;)V", &|env, a| Ok(vec![act(env, a)?, jstr(env, url)?]), &done).is_some()
+    }
+
+    pub fn print(path: &str, job: &str) -> bool {
+        call_static(|b| &b.files, "print", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)V", &|env, a| {
+            Ok(vec![act(env, a)?, jstr(env, path)?, jstr(env, job)?])
+        }, &done)
+        .is_some()
+    }
+
+    pub fn take_file_events() -> Vec<super::FileEvent> {
+        FILE_EVENTS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+    }
+
+    pub fn midi_start() -> bool {
+        call_static(|b| &b.midi, "start", "(Landroid/app/Activity;)Z", &|env, a| Ok(vec![act(env, a)?]), &|_, v| v.z().ok()).unwrap_or(false)
+    }
+
+    pub fn midi_bluetooth() {
+        call_static(|b| &b.midi, "bluetooth", "(Landroid/app/Activity;)V", &|env, a| Ok(vec![act(env, a)?]), &done);
+    }
+
+    pub fn midi_send(data: &[u8]) {
+        let data = data.to_vec();
+        call_static(|b| &b.midi, "send", "([B)V", &move |env, _a| {
+            let arr = env.byte_array_from_slice(&data)?;
+            Ok(vec![jni::objects::JValueOwned::Object(unsafe { JObject::from_raw(arr.into_raw()) })])
+        }, &done);
+    }
+
+    pub fn midi_devices() -> Vec<String> {
+        call_static(|b| &b.midi, "devices", "()Ljava/lang/String;", &|_, _| Ok(vec![]), &|env, v| {
+            let o = v.l().ok()?;
+            let s: String = env.get_string(&JString::from(o)).ok()?.into();
+            Some(s.lines().filter(|l| !l.is_empty()).map(String::from).collect())
+        })
+        .unwrap_or_default()
+    }
+
+    pub fn take_midi() -> Vec<Vec<u8>> {
+        MIDI_IN.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+    }
+
+    pub fn take_events() -> Vec<Event> {
+        PENDING.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+mod imp {
+    use eframe::egui;
+    pub fn init(_ctx: &egui::Context) {}
+    pub fn available() -> bool {
+        false
+    }
+    pub fn set_typing(_on: bool) {}
+    pub fn restart() {}
+    pub fn take_events() -> Vec<egui::Event> {
+        Vec::new()
+    }
+    pub fn web_get(_url: &str, _ready: &dyn Fn(&str) -> bool, _timeout: std::time::Duration) -> Option<String> {
+        None
+    }
+    pub fn pick(_token: i64, _mimes: &str, _many: bool) -> bool {
+        false
+    }
+    pub fn save(_token: i64, _src: &str, _name: &str, _mime: &str) -> bool {
+        false
+    }
+    pub fn share_text(_subject: &str, _text: &str) -> bool {
+        false
+    }
+    pub fn print(_path: &str, _job: &str) -> bool {
+        false
+    }
+    pub fn ask_mic() -> bool {
+        true
+    }
+    pub fn battery() -> Option<u8> {
+        // laptops on Linux; None on a desktop computer
+        let rd = std::fs::read_dir("/sys/class/power_supply").ok()?;
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("BAT") {
+                if let Ok(t) = std::fs::read_to_string(e.path().join("capacity")) {
+                    return t.trim().parse().ok();
+                }
+            }
+        }
+        None
+    }
+    pub fn open_url(_url: &str) -> bool {
+        false
+    }
+    pub fn take_file_events() -> Vec<super::FileEvent> {
+        Vec::new()
+    }
+}
+
+/// Start the bridge (once; does nothing on a computer).
+pub fn init(ctx: &egui::Context) {
+    imp::init(ctx)
+}
+
+/// True when the system keyboard can type every letter (Android bridge loaded).
+pub fn available() -> bool {
+    imp::available()
+}
+
+/// Show or hide the keyboard as a text field gains or loses the cursor.
+pub fn set_typing(on: bool) {
+    imp::set_typing(on)
+}
+
+/// The cursor may have moved inside the field: start a fresh word.
+pub fn restart() {
+    imp::restart()
+}
+
+/// What was typed since the last frame.
+pub fn take_events() -> Vec<egui::Event> {
+    imp::take_events()
+}
+
+/// Android only: load a page in the system's browser engine (for sites that
+/// refuse anything but a browser). None on a computer or if it failed.
+pub fn web_get(url: &str, ready: &dyn Fn(&str) -> bool, timeout: std::time::Duration) -> Option<String> {
+    imp::web_get(url, ready, timeout)
+}
+
+/// Answer from the system's file screens (Android).
+#[derive(Debug, Clone)]
+pub enum FileEvent {
+    /// Files picked (copied into the app's folder); empty if cancelled.
+    Picked(i64, Vec<std::path::PathBuf>),
+    /// "Guardar como" finished (true if written).
+    Saved(i64, bool),
+}
+
+/// Android: open the system file picker for these MIME types (comma separated).
+/// The answer arrives later through `take_file_events`. False on a computer.
+pub fn pick(token: i64, mimes: &str, many: bool) -> bool {
+    imp::pick(token, mimes, many)
+}
+
+/// Android: "Guardar como" for a file the app made. False on a computer.
+pub fn save(token: i64, src: &str, name: &str, mime: &str) -> bool {
+    imp::save(token, src, name, mime)
+}
+
+/// Android: share text with another app (WhatsApp, e-mail...). False on a computer.
+pub fn share_text(subject: &str, text: &str) -> bool {
+    imp::share_text(subject, text)
+}
+
+/// Battery charge in percent (Android, Linux laptops); None when unknown.
+pub fn battery() -> Option<u8> {
+    imp::battery()
+}
+
+/// May the microphone be used? On Android this asks for it the first time
+/// (and answers false until the person allows it). Always true on a computer.
+pub fn ask_mic() -> bool {
+    imp::ask_mic()
+}
+
+/// Android: open a web address in the phone's browser or app. False on a computer
+/// (there egui's own `open_url` is used).
+pub fn open_url(url: &str) -> bool {
+    imp::open_url(url)
+}
+
+/// Android: print a PDF with the system print screen. False on a computer.
+pub fn print(path: &str, job: &str) -> bool {
+    imp::print(path, job)
+}
+
+pub fn take_file_events() -> Vec<FileEvent> {
+    imp::take_file_events()
+}
+
+#[cfg(target_os = "android")]
+pub mod midi {
+    pub fn start() -> bool {
+        super::imp::midi_start()
+    }
+    pub fn bluetooth() {
+        super::imp::midi_bluetooth()
+    }
+    pub fn send(data: &[u8]) {
+        super::imp::midi_send(data)
+    }
+    pub fn devices() -> Vec<String> {
+        super::imp::midi_devices()
+    }
+    pub fn take() -> Vec<Vec<u8>> {
+        super::imp::take_midi()
+    }
+}
