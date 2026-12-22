@@ -1,7 +1,9 @@
 //! Songs from other apps' files:
 //! - SongbookPro `.sbp` / `.sbpbackup` (a ZIP with `dataFile.txt`: a version line and a
-//!   JSON object with `songs` — `name`, `author`, `subTitle`, `key`, `Capo`, `tempo`,
-//!   `timeSig`, `copyright`, `content` in ChordPro — plus `sets` and `folders`);
+//!   JSON object with `songs` — `name`, `author`, `subTitle`, `key` (0–11, semitones above
+//!   A), `KeyShift`, `Capo`, `TempoInt`, `timeSig`, `Copyright`, `NotesText`, `_tags`,
+//!   `_folders`, `content` (ChordPro, section names on lines of their own) — `sets`
+//!   (`details` + `contents` with `SongId`, `Order`, `keyOfset`) and `folders`);
 //! - ChordPro (`.cho`, `.chordpro`, `.chopro`, `.pro`, `.crd`), several songs in one file
 //!   split at `{new_song}` / `{ns}`;
 //! - OnSong text (`.onsong`), OpenSong songs and sets, and backups of any of these packed
@@ -20,16 +22,26 @@ pub struct Imported {
     pub sets: Vec<(String, bool, Vec<usize>)>,
     /// sets that name their songs by title (OpenSong): (name, titles)
     pub sets_by_title: Vec<(String, Vec<String>)>,
+    /// (song index, semitones) the song is shown transposed by
+    pub shifts: Vec<(usize, i32)>,
+    /// (song index, the song's notes)
+    pub notes: Vec<(usize, String)>,
+    /// (set index, song index, semitones) a song is played transposed by in that set
+    pub set_keys: Vec<(usize, usize, i32)>,
 }
 
 impl Imported {
     fn append(&mut self, other: Imported) {
         let base = self.songs.len();
+        let set_base = self.sets.len();
         self.songs.extend(other.songs);
         for (n, f, ids) in other.sets {
             self.sets.push((n, f, ids.into_iter().map(|i| i + base).collect()));
         }
         self.sets_by_title.extend(other.sets_by_title);
+        self.shifts.extend(other.shifts.into_iter().map(|(i, k)| (i + base, k)));
+        self.notes.extend(other.notes.into_iter().map(|(i, n)| (i + base, n)));
+        self.set_keys.extend(other.set_keys.into_iter().map(|(s, i, k)| (s + set_base, i + base, k)));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -208,6 +220,103 @@ fn text_of(v: Option<&Value>) -> String {
     }
 }
 
+fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(s)) => s == "1" || s.eq_ignore_ascii_case("true"),
+        _ => false,
+    }
+}
+
+/// A list stored either as a JSON array or as a string holding one ("[1,2]", "[\"tag\"]").
+fn list_of(v: Option<&Value>) -> Vec<String> {
+    let parsed;
+    let arr = match v {
+        Some(Value::Array(a)) => a,
+        Some(Value::String(s)) if s.trim_start().starts_with('[') => match serde_json::from_str::<Value>(s) {
+            Ok(Value::Array(a)) => {
+                parsed = a;
+                &parsed
+            }
+            _ => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    arr.iter().map(|x| text_of(Some(x))).filter(|x| !x.is_empty()).collect()
+}
+
+/// 0–11 semitones up or down: 7–11 count as 5…1 down.
+fn shift_of(v: Option<&Value>) -> i32 {
+    let k = text_of(v).parse::<i32>().unwrap_or(0).rem_euclid(12);
+    if k > 6 {
+        k - 12
+    } else {
+        k
+    }
+}
+
+/// SongbookPro stores the key as 0–11, semitones above A, for a major key and its
+/// relative minor alike: the song's first chord tells which. A key that matches neither
+/// is still given as the major one, except 0, which is also what an unset key looks like.
+fn key_from_index(k: i64, content: &str) -> Option<String> {
+    const MAJOR: [&str; 12] = ["A", "Bb", "B", "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab"];
+    const MINOR: [&str; 12] = ["F#m", "Gm", "G#m", "Am", "Bbm", "Bm", "Cm", "C#m", "Dm", "D#m", "Em", "Fm"];
+    let k = usize::try_from(k).ok().filter(|k| *k < 12)?;
+    let first = content.split('[').skip(1).filter_map(|c| c.split(']').next()).map(|c| c.trim()).find(|c| c.chars().next().map(|x| ('A'..='G').contains(&x)).unwrap_or(false))?;
+    let semis = |name: &str| crate::song::transpose_key(name, 0, crate::song::Enharmonic::Sharp);
+    let root_len = if first.get(1..2).map(|c| c == "#" || c == "b").unwrap_or(false) { 2 } else { 1 };
+    let minor = first[root_len..].starts_with('m') && !first[root_len..].starts_with("maj");
+    let chord_key = semis(&format!("{}{}", &first[..root_len], if minor { "m" } else { "" }));
+    if !minor && chord_key == semis(MAJOR[k]) {
+        return Some(MAJOR[k].into());
+    }
+    if minor && chord_key == semis(MINOR[k]) {
+        return Some(MINOR[k].into());
+    }
+    (k != 0).then(|| MAJOR[k].into())
+}
+
+/// SongbookPro writes section names on a line of their own ("Intro", "Refrão",
+/// "Primeira Parte") or as a comment ("{c: Verse}"); here they become "Name:" lines.
+fn mark_sections(content: &str) -> String {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut out = String::new();
+    let mut after_name = false;
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim();
+        // no empty line between a section name and its lines
+        if after_name && t.is_empty() {
+            continue;
+        }
+        after_name = false;
+        if let Some(inner) = t.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
+            let (k, v) = inner.split_once(':').unwrap_or((inner, ""));
+            if ["c", "comment", "ci", "cb"].contains(&k.trim().to_lowercase().as_str()) {
+                // SongbookPro shows these as section headings: any short label
+                let name = v.trim().trim_end_matches(':').trim();
+                let short = !name.is_empty() && name.chars().count() <= 30 && name.split_whitespace().count() <= 4;
+                if short && !name.starts_with(|c: char| c.is_ascii_digit()) && !crate::song::is_chord_line(name) {
+                    out += &format!("{name}:\n");
+                    after_name = true;
+                    continue;
+                }
+            }
+        }
+        let alone = i == 0 || lines[i - 1].trim().is_empty();
+        if alone && !t.is_empty() && !t.contains('[') && !t.contains('{') && !t.ends_with(':') {
+            if let Some(name) = crate::pdftext::section_name(t) {
+                out += &format!("{name}:\n");
+                after_name = true;
+                continue;
+            }
+        }
+        out += l;
+        out.push('\n');
+    }
+    out
+}
+
 /// SongbookPro's data: a version line, then JSON with songs, sets and folders.
 pub fn songbookpro_json(t: &str) -> Option<Imported> {
     let start = t.find('{')?;
@@ -230,12 +339,12 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
     let o = holder(&v, 2)?;
     let songs = field(o, &["songs"])?.as_array()?;
     let mut imp = Imported::default();
-    // song id -> index
+    // song id -> index, and the folders each song is in
     let mut ids: Vec<(String, usize)> = Vec::new();
+    let mut in_folders: Vec<(usize, Vec<String>)> = Vec::new();
     for s in songs {
         let Some(s) = s.as_object() else { continue };
-        let deleted = matches!(field(s, &["Deleted", "deleted"]), Some(Value::Bool(true))) || matches!(field(s, &["Deleted"]), Some(Value::Number(n)) if n.as_i64() == Some(1));
-        if deleted {
+        if truthy(field(s, &["Deleted"])) {
             continue;
         }
         let title = text_of(field(s, &["name", "title"]));
@@ -247,6 +356,7 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
         if title.is_empty() && content.is_empty() {
             continue;
         }
+        let content = mark_sections(&content);
         let text = if has_title(&content) {
             content
         } else {
@@ -256,22 +366,32 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
                 h.push('\n');
             }
             let lowc = content.to_lowercase();
-            let key = text_of(field(s, &["key"]));
-            // the key only when written as a note name (numbers are an internal index)
-            if !key.is_empty() && key.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false) && !lowc.contains("{key") {
+            let key = match field(s, &["key"]) {
+                Some(Value::Number(n)) => n.as_i64().and_then(|k| key_from_index(k, &content)),
+                other => Some(text_of(other)).filter(|k| k.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false)),
+            };
+            if let Some(key) = key.filter(|_| !lowc.contains("{key")) {
                 h += &format!("Key: {key}\n");
             }
             let capo = text_of(field(s, &["capo"]));
             if !capo.is_empty() && capo != "0" && !lowc.contains("{capo") {
                 h += &format!("Capo: {capo}\n");
             }
-            let tempo = text_of(field(s, &["tempo", "bpm"]));
+            let tempo = text_of(field(s, &["TempoInt", "tempo", "bpm"]));
             if !tempo.is_empty() && tempo != "0" && !lowc.contains("{tempo") {
                 h += &format!("Tempo: {tempo}\n");
             }
             let time = text_of(field(s, &["timeSig", "time"]));
             if time.contains('/') && !lowc.contains("{time") {
                 h += &format!("Time: {time}\n");
+            }
+            let secs = text_of(field(s, &["Duration"])).parse::<u32>().unwrap_or(0);
+            if secs > 0 && !lowc.contains("{duration") {
+                h += &format!("Duration: {}:{:02}\n", secs / 60, secs % 60);
+            }
+            let tags = list_of(field(s, &["_tags", "tags"]));
+            if !tags.is_empty() {
+                h += &format!("Keywords: {}\n", tags.join(", "));
             }
             let copy = text_of(field(s, &["copyright"]));
             if !copy.is_empty() {
@@ -280,14 +400,28 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
             h.push('\n');
             h + &content
         };
+        let i = imp.songs.len();
         let id = text_of(field(s, &["Id", "id", "songId", "uuid"]));
         if !id.is_empty() {
-            ids.push((id, imp.songs.len()));
+            ids.push((id, i));
+        }
+        let shift = shift_of(field(s, &["KeyShift"]));
+        if shift != 0 {
+            imp.shifts.push((i, shift));
+        }
+        let notes = text_of(field(s, &["NotesText", "notes"]));
+        if !notes.is_empty() {
+            imp.notes.push((i, notes));
+        }
+        let f = list_of(field(s, &["_folders", "folders"]));
+        if !f.is_empty() {
+            in_folders.push((i, f));
         }
         imp.songs.push(crate::formats::import_text(&text));
     }
-    // sets and folders: lists of song ids (or of objects holding one), or a separate
-    // table of links { set or folder id, song id, order }
+    let song_index = |id: &str| ids.iter().find(|(k, _)| k == id).map(|(_, i)| *i);
+    // sets and folders: their song lists (items with a song id, in their order), or a
+    // separate table of links { set or folder id, song id, order }
     let lower = |k: &str| k.to_lowercase().replace('_', "");
     let mut links: Vec<(String, String, String, f64)> = Vec::new(); // (kind, owner id, song id, order)
     for (k, v) in o.iter() {
@@ -311,36 +445,61 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
     for (key, folder) in [("sets", false), ("folders", true)] {
         let Some(list) = field(o, &[key]).and_then(|v| v.as_array()) else { continue };
         for set in list {
-            let Some(set) = set.as_object() else { continue };
-            let name = text_of(field(set, &["name", "title"]));
-            if name.is_empty() {
+            let Some(outer) = set.as_object() else { continue };
+            // the set's own fields, at the top or inside "details"
+            let details = field(outer, &["details"]).and_then(|d| d.as_object()).unwrap_or(outer);
+            let name = text_of(field(details, &["name", "title"]));
+            if name.is_empty() || truthy(field(details, &["Deleted"])) || truthy(field(outer, &["Deleted"])) {
                 continue;
             }
-            if matches!(field(set, &["Deleted", "deleted"]), Some(Value::Bool(true))) {
-                continue;
-            }
-            let mut members = Vec::new();
-            let own = text_of(field(set, &["Id", "id"]));
-            for (kind, owner, song, _) in &links {
+            let set_i = imp.sets.len();
+            let own = text_of(field(details, &["Id", "id"]));
+            // (order, song index, semitones)
+            let mut items: Vec<(f64, usize, i32)> = Vec::new();
+            for (kind, owner, song, order) in &links {
                 if kind == key && !own.is_empty() && *owner == own {
-                    if let Some((_, i)) = ids.iter().find(|(k, _)| k == song) {
-                        members.push(*i);
+                    if let Some(i) = song_index(song) {
+                        items.push((*order, i, 0));
                     }
                 }
             }
-            for (_, v) in set.iter() {
+            for (k, v) in outer.iter() {
                 let Some(arr) = v.as_array() else { continue };
-                for item in arr {
-                    let id = match item {
-                        Value::Object(m) => m.iter().find(|(k, _)| k.to_lowercase().contains("id")).map(|(_, v)| text_of(Some(v))).unwrap_or_default(),
-                        other => text_of(Some(other)),
+                if k.eq_ignore_ascii_case("details") {
+                    continue;
+                }
+                for (n, item) in arr.iter().enumerate() {
+                    let (id, order, shift) = match item {
+                        Value::Object(m) => {
+                            if truthy(field(m, &["Deleted"])) || field(m, &["ItemType"]).map(|t| text_of(Some(t)) != "1").unwrap_or(false) {
+                                continue;
+                            }
+                            let id = text_of(field(m, &["SongId"]).or_else(|| field(m, &["Id", "id"])));
+                            let order = text_of(field(m, &["Order"])).parse::<f64>().unwrap_or(n as f64);
+                            (id, order, shift_of(field(m, &["keyOfset", "keyOffset", "KeyShift"])))
+                        }
+                        other => (text_of(Some(other)), n as f64, 0),
                     };
-                    if let Some((_, i)) = ids.iter().find(|(k, _)| *k == id) {
-                        members.push(*i);
+                    if let Some(i) = song_index(&id) {
+                        items.push((order, i, shift));
                     }
                 }
             }
-            imp.sets.push((name, folder, members));
+            // folders: songs that name this folder
+            if folder && !own.is_empty() {
+                for (i, fs) in &in_folders {
+                    if fs.contains(&own) && !items.iter().any(|x| x.1 == *i) {
+                        items.push((items.len() as f64 + 1e6, *i, 0));
+                    }
+                }
+            }
+            items.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, i, k) in &items {
+                if *k != 0 {
+                    imp.set_keys.push((set_i, *i, *k));
+                }
+            }
+            imp.sets.push((name, folder, items.into_iter().map(|x| x.1).collect()));
         }
     }
     Some(imp)
@@ -418,7 +577,7 @@ mod tests {
         assert!(imp.songs[0].contains("[G]Santo, [D]santo"));
         let b = crate::song::parse(&imp.songs[1]);
         assert_eq!(b.meta.artist, "Trad.");
-        assert_eq!(b.meta.key, None, "a numeric key is not guessed");
+        assert_eq!(b.meta.key.as_deref(), Some("C"), "key 3 = C (semitones above A)");
         assert_eq!(imp.sets, vec![("Domingo".to_string(), false, vec![1, 0]), ("Coro".to_string(), true, vec![0])]);
     }
 
@@ -430,6 +589,62 @@ mod tests {
         let imp = from_text(data);
         assert_eq!(imp.songs.len(), 2);
         assert_eq!(imp.sets, vec![("Missa".to_string(), false, vec![1, 0])]);
+    }
+
+    #[test]
+    fn songbookpro_real_layout() {
+        // the layout of a SongbookPro 26 backup, with made-up songs
+        let data = r#"1.0
+{"songs":[
+ {"Id":4,"author":"Banda A","Capo":0,"content":"Intro\n\n[Bm]   Ah [D]ah\n\nPrimeira Parte\n\nUma [Em7]linha\n\nRefrão\n\n[G]Canta","key":5,"KeyShift":11,"name":"Canção Um","subTitle":"","Deleted":false,"timeSig":"","TempoInt":96,"_tags":"[\"rock\"]","NotesText":"Entrar devagar","_folders":"[2]","Duration":200},
+ {"Id":6,"author":"Banda B","Capo":2,"content":"{c: Verse}\n[C]Dó ré [G]mi","key":3,"KeyShift":0,"name":"Canção Dois","subTitle":"","Deleted":false,"timeSig":"","TempoInt":0,"_tags":"[]","NotesText":"","_folders":"[]","Duration":0},
+ {"Id":7,"author":"","Capo":0,"content":"[D]x","key":0,"KeyShift":0,"name":"Sem Tom","subTitle":"(Medley)","Deleted":false,"timeSig":"","TempoInt":0,"_tags":"[]","NotesText":"","_folders":"[2,6]","Duration":0}
+],
+"sets":[{"details":{"Id":28,"name":"Concerto","Deleted":0},"contents":[
+  {"Id":786,"Order":1,"SetId":28,"SongId":4,"keyOfset":2,"Deleted":0,"ItemType":1},
+  {"Id":785,"Order":0,"SetId":28,"SongId":6,"keyOfset":0,"Deleted":0,"ItemType":1},
+  {"Id":787,"Order":2,"SetId":28,"SongId":99,"keyOfset":0,"Deleted":0,"ItemType":1}]}],
+"folders":[{"Id":2,"Name":"Banda","Order":0,"Deleted":0},{"Id":6,"Name":"Outra","Order":0,"Deleted":0}]}"#;
+        let imp = songbookpro_json(data).unwrap();
+        assert_eq!(imp.songs.len(), 3);
+        let a = crate::song::parse(&imp.songs[0]);
+        assert_eq!(a.meta.key.as_deref(), Some("Bm"), "key 5 with a Bm first chord");
+        assert!(imp.songs[0].contains("Intro:") && imp.songs[0].contains("Primeira Parte:") && imp.songs[0].contains("Refrão:"), "{}", imp.songs[0]);
+        assert!(imp.songs[1].contains("Verse:") && !imp.songs[1].contains("{c"), "{}", imp.songs[1]);
+        assert!(imp.songs[0].contains("Tempo: 96") && imp.songs[0].contains("Keywords: rock") && imp.songs[0].contains("Duration: 3:20"));
+        assert_eq!(crate::song::parse(&imp.songs[1]).meta.key.as_deref(), Some("C"));
+        assert_eq!(crate::song::parse(&imp.songs[2]).meta.key, None, "0 that doesn't match: unset");
+        assert_eq!(crate::song::parse(&imp.songs[2]).meta.artist, "(Medley)");
+        assert_eq!(imp.shifts, vec![(0, -1)]);
+        assert_eq!(imp.notes, vec![(0, "Entrar devagar".to_string())]);
+        assert_eq!(imp.sets, vec![("Concerto".to_string(), false, vec![1, 0]), ("Banda".to_string(), true, vec![0, 2]), ("Outra".to_string(), true, vec![2])]);
+        assert_eq!(imp.set_keys, vec![(0, 0, 2)]);
+        // into a library: transpose, notes and the set's key
+        crate::i18n::set_language(crate::i18n::PORTUGUESE);
+        let mut lib = crate::library::Library::default();
+        let (ids, sets) = lib.add_imported(imp);
+        assert_eq!(sets, 3);
+        assert_eq!(lib.song(ids[0]).unwrap().transpose, -1);
+        assert_eq!(lib.song(ids[0]).unwrap().notes, "Entrar devagar");
+        let set = lib.sets.iter().find(|s| s.name == "Concerto").unwrap();
+        assert_eq!(set.keys.get(&ids[0]), Some(&2));
+    }
+
+    /// `PALCO_SBP=backup.sbpbackup cargo test --lib real_songbookpro -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_songbookpro_backup() {
+        let p = std::env::var("PALCO_SBP").expect("PALCO_SBP");
+        let imp = from_bytes("x.sbpbackup", &std::fs::read(p).unwrap());
+        let keyed = imp.songs.iter().filter(|t| crate::song::parse(t).meta.key.is_some()).count();
+        let sectioned = imp.songs.iter().filter(|t| crate::song::parse(t).blocks.iter().any(|b| matches!(b, crate::song::Block::Section(_)))).count();
+        eprintln!("songs {} with key {keyed} with sections {sectioned} shifts {} notes {} set keys {}", imp.songs.len(), imp.shifts.len(), imp.notes.len(), imp.set_keys.len());
+        for (n, f, m) in &imp.sets {
+            eprintln!("{} {n}: {} songs", if *f { "folder" } else { "set" }, m.len());
+        }
+        if let Ok(i) = std::env::var("PALCO_SBP_SHOW").map(|v| v.parse::<usize>().unwrap_or(0)) {
+            eprintln!("-----\n{}", imp.songs[i]);
+        }
     }
 
     #[test]

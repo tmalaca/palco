@@ -178,7 +178,7 @@ const SECTION_WORDS: [&str; 40] = [
 ];
 
 /// "Verse 1", "[Chorus]", "Refrão:", "PONTE" → the section name.
-fn section_name(t: &str) -> Option<String> {
+pub(crate) fn section_name(t: &str) -> Option<String> {
     let s = t.trim().trim_matches(|c| c == '[' || c == ']' || c == '(' || c == ')').trim();
     let s = s.strip_suffix(':').unwrap_or(s).trim();
     if s.is_empty() || s.chars().count() > 30 {
@@ -191,6 +191,12 @@ fn section_name(t: &str) -> Option<String> {
     let rest_ok = words[1..].len() <= 2 && words[1..].iter().all(|w| w.chars().count() <= 4 || w.to_lowercase() == "chorus" || w.to_lowercase() == "refrão");
     if known && rest_ok {
         // "Pre Chorus" counts too
+        return Some(s.to_string());
+    }
+    // "Primeira Parte", "Segunda parte", "Parte 2", "Part 3"
+    let low: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+    const ORDINALS: [&str; 10] = ["primeira", "segunda", "terceira", "quarta", "quinta", "última", "ultima", "first", "second", "third"];
+    if (2..=3).contains(&low.len()) && low.iter().any(|w| w == "parte" || w == "part") && low.iter().all(|w| w == "parte" || w == "part" || ORDINALS.contains(&w.as_str()) || w.chars().all(|c| c.is_ascii_digit())) {
         return Some(s.to_string());
     }
     // short label ending with ":" ("Coda:", "Rap:")

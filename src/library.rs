@@ -569,17 +569,34 @@ impl Library {
     /// as a new song; sets get a free name. Returns the new song ids and the number of sets.
     pub fn add_imported(&mut self, imp: crate::importer::Imported) -> (Vec<u64>, usize) {
         let ids: Vec<u64> = imp.songs.into_iter().map(|t| self.add_song(t)).collect();
-        let mut sets = 0;
-        let mut add_set = |lib: &mut Library, name: String, folder: bool, songs: Vec<u64>| {
-            if songs.is_empty() && name.trim().is_empty() {
-                return;
+        for (i, k) in imp.shifts {
+            if let Some(s) = ids.get(i).and_then(|id| self.songs.iter_mut().find(|s| s.id == *id)) {
+                s.transpose = k;
             }
-            lib.push_set(&name, folder, songs);
+        }
+        for (i, n) in imp.notes {
+            if let Some(s) = ids.get(i).and_then(|id| self.songs.iter_mut().find(|s| s.id == *id)) {
+                s.notes = n;
+            }
+        }
+        let mut sets = 0;
+        let mut add_set = |lib: &mut Library, name: String, folder: bool, songs: Vec<u64>| -> Option<usize> {
+            if songs.is_empty() && name.trim().is_empty() {
+                return None;
+            }
             sets += 1;
+            Some(lib.push_set(&name, folder, songs))
         };
+        let mut made: Vec<Option<usize>> = Vec::new();
         for (name, folder, members) in imp.sets {
             let songs = members.into_iter().filter_map(|i| ids.get(i).copied()).collect();
-            add_set(self, name, folder, songs);
+            made.push(add_set(self, name, folder, songs));
+        }
+        // a song played in another key in a set
+        for (si, i, k) in imp.set_keys {
+            if let (Some(Some(li)), Some(id)) = (made.get(si), ids.get(i)) {
+                self.sets[*li].keys.insert(*id, k);
+            }
         }
         for (name, titles) in imp.sets_by_title {
             let norm = |t: &str| t.trim().to_lowercase();
