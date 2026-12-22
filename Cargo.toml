@@ -1,6 +1,6 @@
 [package]
 name = "palco"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
 license = "MIT"

@@ -21,7 +21,7 @@ Download the Android app (APK) from the Releases page.
 
 ## What's new
 
-### Next
+### 0.3.0
 
 - **Stage mode works on every song**: songs with no section names now change stanza by stanza, and the lines before the first name are split the same way.
 - **Each part is shown whole**: a part always has at least four lines (short stanzas are joined), and the text shrinks as needed so nothing is cut off.
