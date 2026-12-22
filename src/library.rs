@@ -103,6 +103,8 @@ pub struct Settings {
     // Style ▸ Text
     pub font_scale: f32,
     pub monospace: bool,
+    /// the older typeface instead of the modern one (whole app)
+    pub classic_font: bool,
     pub line_spacing: f32,
     // Display
     pub low_light: bool,
@@ -212,6 +214,7 @@ impl Default for Settings {
             chord_color: 0,
             font_scale: 1.0,
             monospace: false,
+            classic_font: false,
             line_spacing: 1.0,
             low_light: false,
             show_metadata: true,
@@ -355,7 +358,7 @@ impl Library {
     pub fn add_song(&mut self, text: String) -> u64 {
         self.next_id += 1;
         let id = self.next_id;
-        self.songs.push(Song { id, text, favorite: false, notes: String::new(), transpose: 0, drawings: Vec::new(), rating: 0, files: Vec::new(), sheet: false, bookmarks: Vec::new(), links: Vec::new(), urls: Vec::new() });
+        self.songs.push(Song { id, text, favorite: false, notes: String::new(), transpose: 0, drawings: Vec::new(), rating: 0, files: Vec::new(), sheet: false, bookmarks: Vec::new(), links: Vec::new(), urls: Vec::new(), zoom: None });
         id
     }
 

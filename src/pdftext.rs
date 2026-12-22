@@ -171,13 +171,61 @@ fn read_lines(bytes: &[u8]) -> Option<(Vec<Line>, usize, usize, usize)> {
 
 // ------------------------------------------------------------ recognising lines
 
-const SECTION_WORDS: [&str; 40] = [
-    "verse", "verso", "couplet", "estrofa", "strophe", "chorus", "refrão", "refrao", "refrain", "coro", "estribillo", "bridge", "ponte", "pont", "puente", "pre-chorus",
-    "prechorus", "pre", "pré", "pré-refrão", "pre-refrão", "pré-refrain", "pre-coro", "intro", "introdução", "introducción", "introduction", "outro", "final", "fin", "ending",
-    "tag", "interlude", "interlúdio", "interludio", "solo", "instrumental", "coda", "post-chorus", "riff",
+/// Section names (lower case, no accents, hyphens as spaces) in Portuguese,
+/// English, Spanish and French, singular and plural.
+const SECTION_NAMES: [&str; 74] = [
+    "verse", "verses", "verso", "versos", "estrofe", "estrofes", "estrofa", "estrofas", "strophe", "couplet", "chorus", "refrao", "refroes", "refrain", "coro",
+    "estribillo", "bridge", "ponte", "pont", "puente", "pre chorus", "prechorus", "pre", "pre refrao", "prerefrao", "pre refrain", "pre coro", "precoro",
+    "pre estribillo", "post chorus", "postchorus", "pos refrao", "pos chorus", "pos coro", "post coro", "intro", "introducao", "introduccion", "introduction",
+    "entrada", "outro", "final", "fim", "fin", "ending", "end", "finale", "tag", "interlude", "interludio", "intermedio", "solo", "instrumental", "coda",
+    "riff", "vamp", "hook", "breakdown", "rap", "parte", "part", "partie", "chant", "canto", "recitativo", "recitado", "falado", "spoken", "turnaround",
+    "ad lib", "adlib", "passagem", "bridge chorus", "refrao final",
 ];
 
-/// "Verse 1", "[Chorus]", "Refrão:", "PONTE" → the section name.
+/// Short codes written in capitals: "V1", "C", "PC", "CH2", "BR" (OpenSong style).
+const SECTION_CODES: [&str; 12] = ["V", "C", "CH", "PC", "PRE", "B", "BR", "R", "T", "I", "O", "P"];
+
+/// Numbers, ordinals and repeat marks around a section name: "1", "2x", "x3",
+/// "1ª", "2nd", "segunda", "último", "bis".
+fn is_section_marker(w: &str) -> bool {
+    const WORDS: [&str; 34] = [
+        "primeira", "primeiro", "segunda", "segundo", "terceira", "terceiro", "quarta", "quarto", "quinta", "quinto", "ultima", "ultimo", "first", "second",
+        "third", "fourth", "fifth", "last", "primer", "primera", "tercer", "tercera", "premier", "premiere", "deuxieme", "troisieme", "dernier", "derniere",
+        "bis", "repeat", "repetir", "repete", "a", "b",
+    ];
+    let w = w.trim_matches(|c| c == '(' || c == ')' || c == '.' || c == ',');
+    if w.is_empty() || WORDS.contains(&w) {
+        return true;
+    }
+    let digits = w.trim_start_matches('x').trim_end_matches('x');
+    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+        return true; // "2", "x2", "2x"
+    }
+    // "1a", "2o", "1st", "2nd", "3rd", "4th", "2e", "2eme"
+    let n = w.trim_start_matches(|c: char| c.is_ascii_digit());
+    n.len() < w.len() && ["a", "o", "st", "nd", "rd", "th", "e", "eme", "er", "re"].contains(&n)
+}
+
+/// Lower case, accents off, "ª/º" as letters, hyphens and slashes as spaces.
+fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| c.to_lowercase())
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'ª' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'º' | '°' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            '-' | '_' | '/' | '–' => ' ',
+            c => c,
+        })
+        .collect()
+}
+
+/// "Verse 1", "[Chorus]", "Refrão:", "PONTE", "Pré-Refrão", "1ª Estrofe",
+/// "Refrão (x2)", "Último Refrão", "V1" → the section name.
 pub(crate) fn section_name(t: &str) -> Option<String> {
     let s = t.trim().trim_matches(|c| c == '[' || c == ']' || c == '(' || c == ')').trim();
     let s = s.strip_suffix(':').unwrap_or(s).trim();
@@ -185,19 +233,32 @@ pub(crate) fn section_name(t: &str) -> Option<String> {
         return None;
     }
     let words: Vec<&str> = s.split_whitespace().collect();
-    let first = words[0].to_lowercase();
-    let first = first.trim_end_matches(|c: char| c.is_ascii_digit() || c == ':' || c == '.');
-    let known = SECTION_WORDS.contains(&first);
-    let rest_ok = words[1..].len() <= 2 && words[1..].iter().all(|w| w.chars().count() <= 4 || w.to_lowercase() == "chorus" || w.to_lowercase() == "refrão");
-    if known && rest_ok {
-        // "Pre Chorus" counts too
+    if words.len() > 5 {
+        return None;
+    }
+    // capital codes: "V1", "PC", "C2"
+    if words.len() == 1 {
+        let code = s.trim_end_matches(|c: char| c.is_ascii_digit());
+        if SECTION_CODES.contains(&code) && (code.len() > 1 || code.len() < s.len() || matches!(code, "V" | "R" | "T" | "I" | "O" | "P")) {
+            return Some(s.to_string());
+        }
+    }
+    // the name once numbers, ordinals and repeat marks are taken away
+    let folded = fold(s);
+    let mut toks: Vec<&str> = folded.split_whitespace().collect();
+    let all = toks.join(" ");
+    toks.retain(|w| !is_section_marker(w));
+    let core = toks.join(" ").replace(['.', ',', ':'], "");
+    let core = core.trim();
+    let known = |n: &str| SECTION_NAMES.contains(&n) || SECTION_NAMES.contains(&n.trim_end_matches('s'));
+    if (!core.is_empty() && known(core)) || (core.is_empty() && known(&all)) {
         return Some(s.to_string());
     }
-    // "Primeira Parte", "Segunda parte", "Parte 2", "Part 3"
-    let low: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
-    const ORDINALS: [&str; 10] = ["primeira", "segunda", "terceira", "quarta", "quinta", "última", "ultima", "first", "second", "third"];
-    if (2..=3).contains(&low.len()) && low.iter().any(|w| w == "parte" || w == "part") && low.iter().all(|w| w == "parte" || w == "part" || ORDINALS.contains(&w.as_str()) || w.chars().all(|c| c.is_ascii_digit())) {
-        return Some(s.to_string());
+    // "Refrão Final", "Final Chorus", "Verso Final"
+    if let Some(c) = core.strip_suffix(" final").or_else(|| core.strip_prefix("final ")) {
+        if known(c) {
+            return Some(s.to_string());
+        }
     }
     // short label ending with ":" ("Coda:", "Rap:")
     if t.trim().ends_with(':') && words.len() <= 3 && !crate::song::is_chord_line(s) && s.chars().count() <= 20 {
@@ -685,6 +746,17 @@ mod tests {
         assert_eq!(section_name("PRE-CHORUS").as_deref(), Some("PRE-CHORUS"));
         assert!(section_name("Verse of the day was long and sunny").is_none());
         assert!(section_name("A minha canção").is_none());
+        for ok in [
+            "Refrão", "refrão 1", "Refrão 2", "REFRÃO 3:", "Refrao", "Verso 1", "verso 2", "Verso 3", "Versos", "Estrofe 2", "1ª Estrofe", "2º Verso", "Pré-Refrão",
+            "Pre Refrão", "Pós-Refrão", "Refrão (x2)", "Refrão 2x", "Último Refrão", "Refrão Final", "Final Chorus", "Second Verse", "Chorus 2", "Pre-Chorus 1",
+            "Ponte", "Intro", "Introdução", "Interlúdio", "Final", "Fim", "Solo", "Coro", "Estribillo", "Puente", "Couplet 2", "Primeira Parte", "Parte 2", "Parte A",
+            "V1", "C2", "PC", "BR", "[Verse 2]", "Tag",
+        ] {
+            assert!(section_name(ok).is_some(), "{ok}");
+        }
+        for no in ["C", "B", "A", "Eu canto para ti", "O refrão da minha vida é", "Verso de um poema antigo e longo"] {
+            assert!(section_name(no).is_none(), "{no}");
+        }
         assert!(is_page_number("3 / 12") && is_page_number("Página 2"));
     }
 }

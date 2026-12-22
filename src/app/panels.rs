@@ -585,9 +585,12 @@ impl PalcoApp {
                     }
                 });
                 group_label(ui, tr("Tipo de letra"));
-                let mut f = if st.monospace { 1 } else { 0 };
-                segmented(ui, &[tr("Normal"), tr("Monoespaçada")], &mut f, w);
-                st.monospace = f == 1;
+                let mut f = if st.monospace { 2 } else if st.classic_font { 1 } else { 0 };
+                segmented(ui, &[tr("Moderna"), tr("Clássica"), tr("Monoespaçada")], &mut f, w);
+                st.monospace = f == 2;
+                if f != 2 {
+                    st.classic_font = f == 1;
+                }
                 group_label(ui, tr("Espaçamento entre linhas"));
                 ui.add(egui::Slider::new(&mut st.line_spacing, 0.8..=1.8).custom_formatter(|v, _| format!("{v:.1}×")));
                 group_label(ui, tr("Modo palco"));

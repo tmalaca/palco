@@ -21,6 +21,14 @@ Download the Android app (APK) from the Releases page.
 
 ## What's new
 
+### Next
+
+- **Stage mode works on every song**: songs with no section names now change stanza by stanza, and the lines before the first name are split the same way.
+- **Each part is shown whole**: a part always has at least four lines (short stanzas are joined), and the text shrinks as needed so nothing is cut off.
+- **Text size button**: a magnifier in the top bar with A− / A+, a slider and "reset to 100%"; pinching with two fingers on the song does the same. Each song remembers its own size.
+- **Modern typeface**: the app now uses Inter; the older look is still in Style ▸ Text ▸ Typeface ("Classic").
+- **More section names understood**: "Refrão", "refrão 1", "Verso 3", "1ª Estrofe", "Pré-Refrão", "Refrão Final", "[Chorus]", `{c: Ponte}`, V1/C2 and many more, with or without a colon, in Portuguese, English, Spanish and French.
+
 ### 0.2.0
 
 - **Import from other songbook apps**: SongbookPro backups (`.sbp`, `.sbpbackup`) with their
@@ -124,3 +132,7 @@ egui runs on iOS through winit, but packaging an iPhone app needs a Mac with Xco
 Not built here (no Mac available). Audio uses CoreAudio on iOS through the same sound code.
 
 Live check of the internet import (needs network): `cargo test --lib live_ -- --ignored --nocapture`.
+
+## Credits
+
+- [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).

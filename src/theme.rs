@@ -80,6 +80,22 @@ pub fn named_color(name: &str) -> Option<Color32> {
     Some(c)
 }
 
+/// The modern typeface (Inter, SIL Open Font License; see assets/fonts).
+static INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+
+/// Typeface for the whole app: modern (Inter) or classic (egui's own). The
+/// classic faces stay behind Inter for any letter it lacks (♯ ♭, symbols).
+pub fn set_fonts(ctx: &egui::Context, classic: bool) {
+    let mut f = egui::FontDefinitions::default();
+    if !classic {
+        f.font_data.insert("inter".into(), std::sync::Arc::new(egui::FontData::from_static(INTER)));
+        if let Some(list) = f.families.get_mut(&egui::FontFamily::Proportional) {
+            list.insert(0, "inter".into());
+        }
+    }
+    ctx.set_fonts(f);
+}
+
 pub fn apply(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     let mut v = egui::Visuals::dark();

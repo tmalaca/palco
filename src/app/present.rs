@@ -223,7 +223,8 @@ impl PalcoApp {
     /// OpenSong "Hybrid mode": the section shown in stage mode (or tapped in
     /// the chart) goes to the projector. `block` counts the lines before the
     /// first section as a section when `has_preamble`.
-    pub(super) fn present_follow_section(&mut self, block: usize, has_preamble: bool) {
+    /// `pre` = stage blocks before the first named section (unnamed stanzas).
+    pub(super) fn present_follow_section(&mut self, block: usize, pre: usize) {
         if !self.present.on && !self.present.window {
             return;
         }
@@ -236,8 +237,14 @@ impl PalcoApp {
             return;
         }
         self.present.followed = Some((id, block));
-        let t = if has_preamble { block } else { block + 1 };
-        if let Some(i) = slide_for_section(&self.present.slides, t) {
+        let found = if block < pre {
+            // the block-th stanza before any section name
+            let un: Vec<usize> = self.present.slides.iter().enumerate().skip(1).filter(|(_, s)| s.sec == 0).map(|(i, _)| i).collect();
+            un.get(block).or(un.last()).copied()
+        } else {
+            slide_for_section(&self.present.slides, block - pre + 1)
+        };
+        if let Some(i) = found {
             self.present.idx = i;
             self.present.mode = 0;
         }

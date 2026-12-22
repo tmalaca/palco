@@ -210,6 +210,10 @@ pub struct PalcoApp {
     picks: std::collections::HashMap<i64, media::PickFor>,
     /// the view-mode menu under its top-bar button: open, and where the button is
     view_menu: Option<Rect>,
+    /// the text-size (magnifier) menu, under its button
+    zoom_menu: Option<Rect>,
+    /// the typeface in use (classic or not), to change it when the setting does
+    fonts_classic: Option<bool>,
     next_token: i64,
     desktop_pick: Option<media::PickFor>,
     /// songs just read from files with several songs, and the name offered for their set
@@ -255,6 +259,8 @@ struct SongLayout {
     diagrams: Vec<(Rect, String)>,
     /// top of every line (where a page may be cut)
     rows: Vec<f32>,
+    /// where every blank line (a break between stanzas) starts
+    breaks: Vec<f32>,
 }
 
 pub(crate) const CHORD_COLORS: [(&str, Color32); 6] = [
@@ -334,6 +340,8 @@ impl PalcoApp {
             sheet: Default::default(),
             picks: Default::default(),
             view_menu: None,
+            zoom_menu: None,
+            fonts_classic: None,
             next_token: 0,
             desktop_pick: None,
             pdf_set: None,
@@ -453,10 +461,20 @@ impl PalcoApp {
                 }
             }
             // import check: a file brought in as new songs ("importlist:" then shows the song list)
-            Some(o) if shot && (o.starts_with("import:") || o.starts_with("importlist:")) => {
-                let (list, path) = o.split_once(':').map(|(a, p)| (a == "importlist", p)).unwrap_or((false, o));
+            // "importstage:<file>[#n]": the imported song in stage mode, part n
+            Some(o) if shot && (o.starts_with("import:") || o.starts_with("importlist:") || o.starts_with("importstage:")) => {
+                let (kind, path) = o.split_once(':').unwrap_or(("import", o));
+                let (path, part) = match path.rsplit_once('#') {
+                    Some((p, n)) if kind == "importstage" => (p, n.parse().unwrap_or(0)),
+                    _ => (path, 0),
+                };
                 app.handle_picked(media::PickFor::NewSongs, &[std::path::PathBuf::from(path)], false, 0.0);
-                app.songs_open = list;
+                app.songs_open = kind == "importlist";
+                if kind == "importstage" {
+                    app.lib.settings.stage_mode = true;
+                    app.panel = None;
+                    app.page = part;
+                }
             }
             Some("files") => app.panel = Some(Panel::Attachments),
             Some("band") => app.panel = Some(Panel::Band),
@@ -526,6 +544,7 @@ impl PalcoApp {
             }
             // the view-mode menu open (placed under its button on the first frame)
             Some("viewmenu") => app.view_menu = Some(Rect::NOTHING),
+            Some("zoommenu") => app.zoom_menu = Some(Rect::NOTHING),
             Some("stage") | Some("stage2") => {
                 app.lib.settings.stage_mode = true;
                 app.lib.settings.section_colors = true;
@@ -919,13 +938,37 @@ impl PalcoApp {
                     draw_icon(ui.painter(), self.view_icon(), r.center(), if open { APP_COLOR } else { MENUBAR_FG });
                     if resp.clicked() {
                         self.view_menu = if open { None } else { Some(r) };
+                        self.zoom_menu = None;
                         self.panel = None;
                     }
                     x += 44.0;
                 }
-                let mut leading = vec![(Icon::Share, Panel::Share), (Icon::Playback, Panel::Playback), (Icon::Pedals, Panel::Pedals)];
+                // text size (magnifier): − / + and a slider, also pinch on the song
+                {
+                    let r = Rect::from_min_size(pos2(x, full.top()), vec2(44.0, MENUBAR_H));
+                    let resp = ui.interact(r, Id::new("mb_zoom"), Sense::click()).on_hover_text(tr("Tamanho do texto"));
+                    if self.zoom_menu == Some(Rect::NOTHING) {
+                        self.zoom_menu = Some(r);
+                    }
+                    let open = self.zoom_menu.is_some();
+                    if resp.hovered() || open {
+                        ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(if open { 26 } else { 14 }));
+                    }
+                    draw_icon(ui.painter(), Icon::Zoom, r.center(), if open { APP_COLOR } else { MENUBAR_FG });
+                    if resp.clicked() {
+                        self.zoom_menu = if open { None } else { Some(r) };
+                        self.view_menu = None;
+                        self.panel = None;
+                    }
+                    x += 44.0;
+                }
+                let mut leading = vec![(Icon::Share, Panel::Share), (Icon::Playback, Panel::Playback)];
                 if wide {
                     leading.insert(1, (Icon::Video, Panel::Video));
+                }
+                // on a phone Pedals stays in Utilities, leaving room for Style
+                if wide || full.width() >= 480.0 {
+                    leading.push((Icon::Pedals, Panel::Pedals));
                 }
                 for (icon, panel) in leading {
                     let r = Rect::from_min_size(pos2(x, full.top()), vec2(44.0, MENUBAR_H));
@@ -1055,6 +1098,58 @@ impl PalcoApp {
             self.view_menu = None;
         } else if area.response.clicked_elsewhere() && !ctx.input(|i| i.pointer.interact_pos().is_some_and(|p| btn.contains(p))) {
             self.view_menu = None;
+        }
+    }
+
+    /// The small menu under the magnifier: text size − / + with a slider and
+    /// back to 100 %. The same setting as Style ▸ Text ▸ size.
+    fn zoom_menu_popup(&mut self, ctx: &egui::Context) {
+        let Some(btn) = self.zoom_menu else { return };
+        // the open song's own size, else the general one
+        let general = self.lib.settings.font_scale;
+        let before = self.current_song().and_then(|s| s.zoom).unwrap_or(general);
+        let mut scale = before;
+        let area = egui::Area::new(Id::new("zoom_menu")).order(egui::Order::Foreground).fixed_pos(pos2(btn.left().min(safe_rect(ctx).right() - 320.0).max(safe_rect(ctx).left() + 4.0), btn.bottom() + 2.0)).show(ctx, |ui| {
+            Frame::default().fill(Color32::from_rgb(0x24, 0x24, 0x24)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
+                ui.set_width(300.0);
+                ui.label(RichText::new(tr("Tamanho do texto")).size(13.0).color(DARK_LABEL));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let b = |t: &str| egui::Button::new(RichText::new(t).size(24.0).color(Color32::WHITE)).fill(SEGMENTED_TRACK).min_size(vec2(56.0, 44.0));
+                    if ui.add(b("A−")).clicked() {
+                        scale = ((scale * 10.0).round() / 10.0 - 0.1).max(0.6);
+                    }
+                    ui.add_sized(vec2(160.0, 44.0), egui::Label::new(RichText::new(format!("{:.0}%", scale * 100.0)).size(22.0).color(APP_COLOR)));
+                    if ui.add(b("A+")).clicked() {
+                        scale = ((scale * 10.0).round() / 10.0 + 0.1).min(2.0);
+                    }
+                });
+                ui.add_space(4.0);
+                ui.spacing_mut().slider_width = 284.0;
+                ui.add(egui::Slider::new(&mut scale, 0.6..=2.0).show_value(false));
+                ui.add_space(4.0);
+                if ui.add(egui::Button::new(RichText::new(tr("Repor 100%")).size(15.0).color(Color32::WHITE)).fill(SEGMENTED_TRACK).min_size(vec2(300.0, 36.0))).clicked() {
+                    scale = 1.0;
+                }
+                ui.label(RichText::new(tr("Fica guardado só para esta música. Também pode juntar ou afastar dois dedos sobre ela.")).size(12.0).color(DARK_LABEL));
+            });
+        });
+        if scale != before {
+            self.set_song_zoom(scale);
+        }
+        if area.response.clicked_elsewhere() && !ctx.input(|i| i.pointer.interact_pos().is_some_and(|p| btn.contains(p))) {
+            self.zoom_menu = None;
+        }
+    }
+
+    /// Keep a text size for the open song (saved with it); the general size
+    /// stays for the other songs. Back at the general size, the song follows it again.
+    fn set_song_zoom(&mut self, scale: f32) {
+        let general = self.lib.settings.font_scale;
+        let scale = scale.clamp(0.6, 2.0);
+        if let Some(s) = self.current.and_then(|id| self.lib.song_mut(id)) {
+            s.zoom = if (scale - general).abs() < 0.005 { None } else { Some(scale) };
+            self.dirty = true;
         }
     }
 
@@ -1236,7 +1331,7 @@ impl PalcoApp {
                             if ui.add(b).on_hover_text(name).clicked() {
                                 self.selected_section = Some(i);
                                 if !self.s().stage_mode {
-                                    self.present_follow_section(i, false);
+                                    self.present_follow_section(i, 0);
                                 }
                                 // page view: show the page this section is on
                                 if let Some(p) = self.page_starts.iter().rposition(|s| *s <= *y) {
@@ -1452,7 +1547,7 @@ impl PalcoApp {
                         if let Some(i) = hit.filter(|_| p.x < left + content_w * 0.5) {
                             self.selected_section = Some(i);
                             // OpenSong hybrid: a tapped section goes to the projector
-                            self.present_follow_section(i, false);
+                            self.present_follow_section(i, 0);
                         } else if rel < 0.25 {
                             self.set_scroll = Some(self.scroll_offset - self.view_h * self.s().scroll_percentage);
                         } else if rel > 0.75 {
@@ -1539,7 +1634,7 @@ impl PalcoApp {
         if self.s().fit_page {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (song.text.as_str(), col_w as i32, col_h as i32, ncols, serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
+            (song.text.as_str(), song.zoom.map(f32::to_bits), col_w as i32, col_h as i32, ncols, serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
             let key = h.finish();
             mul = match self.fit_cache {
                 Some((k, m)) if k == key => m,
@@ -1672,7 +1767,7 @@ impl PalcoApp {
             CHORD_COLORS[s.chord_color.min(5)].1
         };
         let fam = if s.monospace { FontFamily::Monospace } else { FontFamily::Proportional };
-        let sc = s.font_scale * mul;
+        let sc = song.zoom.unwrap_or(s.font_scale) * mul;
         let mut rows_y: Vec<f32> = Vec::new();
         let lyric_f = FontId::new(21.0 * sc, fam.clone());
         let chord_f = FontId::new(20.0 * sc, fam.clone());
@@ -1774,6 +1869,7 @@ impl PalcoApp {
         }
 
         let mut sections: Vec<(String, f32, f32)> = Vec::new();
+        let mut breaks: Vec<f32> = Vec::new();
         let gap = 0.3 * chord_f.size;
         let inline = s.chord_position == ChordPosition::Inline;
         let (lyrics_only, chords_only) = (s.show_mode == 1, s.show_mode == 2);
@@ -1788,7 +1884,10 @@ impl PalcoApp {
         };
         for block in &parsed.blocks {
             match block {
-                Block::Blank => y += lyric_h * 0.6,
+                Block::Blank => {
+                    breaks.push(y);
+                    y += lyric_h * 0.6
+                }
                 Block::Section(name) => {
                     if let Some(last) = sections.last_mut() {
                         last.2 = y - 4.0;
@@ -1921,7 +2020,7 @@ impl PalcoApp {
             last.2 = y;
         }
         close_tint(&mut ops, &mut tint, y);
-        SongLayout { ops, height: y + 20.0, sections, diagrams, rows: rows_y }
+        SongLayout { ops, height: y + 20.0, sections, diagrams, rows: rows_y, breaks }
     }
 
     // ------------------------------------------------------------ songs menu
@@ -3089,6 +3188,10 @@ impl eframe::App for PalcoApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
         crate::i18n::set_language(self.lib.settings.language);
+        if self.fonts_classic != Some(self.lib.settings.classic_font) {
+            self.fonts_classic = Some(self.lib.settings.classic_font);
+            crate::theme::set_fonts(ctx, self.lib.settings.classic_font);
+        }
         crate::ime::init(ctx);
         let typed = crate::ime::take_events();
         if !typed.is_empty() {
@@ -3109,6 +3212,15 @@ impl eframe::App for PalcoApp {
         if !self.full_screen {
             self.menubar(ctx, now);
             self.view_menu_popup(ctx);
+            self.zoom_menu_popup(ctx);
+        }
+        // pinch with two fingers (or Ctrl + wheel) on the song: text size
+        if self.current.is_some() && self.panel.is_none() && !self.songs_open && !self.drawing {
+            let z = ctx.input(|i| i.zoom_delta());
+            if (z - 1.0).abs() > 0.001 {
+                let now_scale = self.current_song().and_then(|s| s.zoom).unwrap_or(self.lib.settings.font_scale);
+                self.set_song_zoom(now_scale * z);
+            }
         }
         if self.live_bar_visible() {
             self.live_bar(ctx, now);

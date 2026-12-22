@@ -9,59 +9,95 @@
 
 use super::*;
 
-/// Sections of a laid-out song as y ranges: lines before the first section
-/// count as one more section; a song without sections is one block.
-pub(super) fn stage_blocks(l: &SongLayout) -> Vec<(String, f32, f32)> {
-    let mut v: Vec<(String, f32, f32)> = Vec::new();
-    let first_row = l.rows.first().copied();
-    match l.sections.first() {
-        None => {
-            if let Some(y) = first_row {
-                v.push((String::new(), y - 4.0, l.height - 20.0));
+/// Fewest lines in a part made of stanzas without a section name: shorter
+/// stanzas join the next one, so a part never shows just one or two lines.
+const PART_LINES: usize = 4;
+
+/// How a song is split into stage parts, worked out from its text: which
+/// blank lines (counted from the top, as in `SongLayout::breaks`) cut the
+/// lines without a section name, and the (name, first line) of every part.
+/// Named sections always stay whole.
+fn stage_plan(parsed: &Parsed) -> (Vec<usize>, Vec<(String, String)>) {
+    let mut cuts: Vec<usize> = Vec::new();
+    let mut firsts: Vec<(String, String)> = Vec::new();
+    // the part being read: (name, first line, lines)
+    let mut cur: Option<(String, String, usize)> = None;
+    let mut named = false;
+    let mut blank = 0usize;
+    let mut region = 0usize; // cuts made since the unnamed lines began
+    let close = |cur: &mut Option<(String, String, usize)>, named: bool, region: usize, cuts: &mut Vec<usize>, firsts: &mut Vec<(String, String)>| {
+        if let Some(c) = cur.take() {
+            if named {
+                firsts.push((c.0, c.1));
+            } else if c.2 > 0 {
+                if c.2 < PART_LINES && region > 0 {
+                    cuts.pop(); // too short: join the part before
+                } else {
+                    firsts.push((c.0, c.1));
+                }
             }
         }
-        Some((_, y0, _)) => {
-            if let Some(r) = first_row.filter(|r| *r < *y0 - 6.0) {
-                v.push((String::new(), r - 4.0, *y0 - 8.0));
+    };
+    for b in &parsed.blocks {
+        match b {
+            Block::Section(s) => {
+                close(&mut cur, named, region, &mut cuts, &mut firsts);
+                named = true;
+                cur = Some((s.clone(), String::new(), 0));
             }
+            Block::Blank => {
+                if !named && cur.as_ref().is_some_and(|c| c.2 >= PART_LINES) {
+                    let c = cur.take().unwrap_or_default();
+                    firsts.push((c.0, c.1));
+                    cuts.push(blank);
+                    region += 1;
+                }
+                blank += 1;
+            }
+            Block::Line(_) | Block::Comment(_) => {
+                let t: String = match b {
+                    Block::Line(l) => l.segs.iter().map(|(_, t)| t.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "),
+                    Block::Comment(c) => c.trim().to_string(),
+                    _ => String::new(),
+                };
+                let c = cur.get_or_insert_with(Default::default);
+                c.2 += 1;
+                if c.1.is_empty() {
+                    c.1 = t;
+                }
+            }
+        }
+    }
+    close(&mut cur, named, region, &mut cuts, &mut firsts);
+    (cuts, firsts)
+}
+
+/// Parts of a laid-out song as y ranges. Named sections stay whole; lines
+/// without a section name (a song with no names at all, or the lines before
+/// the first name) are split at the blank lines chosen by `stage_plan`, so
+/// every song changes part by part.
+pub(super) fn stage_blocks(l: &SongLayout, cuts: &[usize]) -> Vec<(String, f32, f32)> {
+    let mut v: Vec<(String, f32, f32)> = Vec::new();
+    let stanzas = |v: &mut Vec<(String, f32, f32)>, a: f32, b: f32| {
+        let mut start = a;
+        let ys = cuts.iter().filter_map(|i| l.breaks.get(*i).copied()).filter(|y| *y > a && *y < b).chain(std::iter::once(b));
+        for c in ys {
+            if let Some(r) = l.rows.iter().copied().find(|r| *r >= start && *r < c) {
+                v.push((String::new(), r - 4.0, c));
+            }
+            start = c;
+        }
+    };
+    match l.sections.first() {
+        None => stanzas(&mut v, f32::MIN, l.height - 20.0),
+        Some((_, y0, _)) => {
+            stanzas(&mut v, f32::MIN, *y0 - 8.0);
             for (n, a, b) in &l.sections {
                 v.push((n.clone(), *a - 4.0, *b));
             }
         }
     }
     v
-}
-
-/// First lyric line of every section, in order (for the "next" preview).
-fn first_lines(parsed: &Parsed) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    let mut cur: Option<(String, String)> = None;
-    for b in &parsed.blocks {
-        match b {
-            Block::Section(s) => {
-                if let Some(c) = cur.take() {
-                    out.push(c);
-                }
-                cur = Some((s.clone(), String::new()));
-            }
-            Block::Line(l) => {
-                let t: String = l.segs.iter().map(|(_, t)| t.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
-                if t.is_empty() {
-                    continue;
-                }
-                match &mut cur {
-                    Some((_, f)) if f.is_empty() => *f = t,
-                    None => cur = Some((String::new(), t)),
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some(c) = cur {
-        out.push(c);
-    }
-    out
 }
 
 impl PalcoApp {
@@ -75,8 +111,9 @@ impl PalcoApp {
         let low = self.s().low_light;
 
         // which section, and the text size that makes it fill the area (cached)
+        let (cuts, firsts) = stage_plan(parsed);
         let l1 = self.layout_song(ui, song, parsed, area.width() - 24.0, 1.0);
-        let blocks1 = stage_blocks(&l1);
+        let blocks1 = stage_blocks(&l1, &cuts);
         let n = blocks1.len().max(1);
         self.page_count = n;
         self.page = self.page.min(n - 1);
@@ -84,22 +121,22 @@ impl PalcoApp {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (song.text.as_str(), sec, area.width() as i32, area.height() as i32, serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
+            (song.text.as_str(), song.zoom.map(f32::to_bits), sec, area.width() as i32, area.height() as i32, serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
             h.finish()
         };
         let mul = match self.stage_cache {
             Some((k, m)) if k == key => m,
             _ => {
-                // largest size (0.6×–2.6×) at which this section fits the box
+                // largest size (0.25×–2.6×) at which the whole section fits the box
                 let fits = |m: f32| -> bool {
                     let l = self.layout_song(ui, song, parsed, (area.width() - 24.0) / 1.0, m);
-                    stage_blocks(&l).get(sec).map(|b| b.2 - b.1 <= area.height() - 20.0).unwrap_or(true)
+                    stage_blocks(&l, &cuts).get(sec).map(|b| b.2 - b.1 <= area.height() - 20.0).unwrap_or(true)
                 };
-                let (mut lo, mut hi) = (0.6_f32, 2.6_f32);
+                let (mut lo, mut hi) = (0.25_f32, 2.6_f32);
                 if fits(hi) {
                     lo = hi;
                 } else {
-                    for _ in 0..7 {
+                    for _ in 0..8 {
                         let mid = (lo + hi) / 2.0;
                         if fits(mid) {
                             lo = mid;
@@ -113,7 +150,7 @@ impl PalcoApp {
             }
         };
         let l = self.layout_song(ui, song, parsed, area.width() - 24.0, mul);
-        let blocks = stage_blocks(&l);
+        let blocks = stage_blocks(&l, &cuts);
         self.sections_y = l.sections.clone();
         // section buttons in the bottom bar jump to sections here
         self.page_starts = blocks.iter().map(|b| b.1 + 4.0).collect();
@@ -154,11 +191,16 @@ impl PalcoApp {
             }
         }
         // next section preview (or the next song of the set)
-        let firsts = first_lines(parsed);
         let next_label = match blocks.get(sec + 1) {
             Some((nm, _, _)) => {
-                let line = firsts.iter().find(|(s, _)| s == nm).map(|f| f.1.clone()).unwrap_or_default();
-                Some(if line.is_empty() {
+                let line = if firsts.len() == blocks.len() {
+                    firsts[sec + 1].1.clone()
+                } else {
+                    firsts.iter().find(|(s, _)| s == nm && !nm.is_empty()).map(|f| f.1.clone()).unwrap_or_default()
+                };
+                Some(if line.is_empty() && nm.is_empty() {
+                    crate::tf!("A seguir: {t}", t = format!("{} / {n}", sec + 2))
+                } else if line.is_empty() {
                     crate::tf!("A seguir: {t}", t = nm)
                 } else if nm.is_empty() {
                     crate::tf!("A seguir: {t}", t = line)
@@ -175,9 +217,9 @@ impl PalcoApp {
         }
         // the projector follows the section (hybrid mode); the bottom bar
         // lights the section shown
-        let preamble = blocks.first().map(|b| b.0.is_empty()).unwrap_or(false) && !l.sections.is_empty();
-        self.selected_section = if preamble { sec.checked_sub(1) } else if l.sections.is_empty() { None } else { Some(sec) };
-        self.present_follow_section(sec, preamble);
+        let pre = blocks.len().saturating_sub(l.sections.len());
+        self.selected_section = sec.checked_sub(pre).filter(|_| !l.sections.is_empty());
+        self.present_follow_section(sec, pre);
 
         let resp = ui.interact(full, Id::new("stage_view"), Sense::click());
         if resp.clicked() {
@@ -201,5 +243,44 @@ impl PalcoApp {
         let set = self.lib.sets.get(self.active_set?)?;
         let id = *set.songs.get(self.set_pos + 1)?;
         self.lib.song(id).map(library::song_title)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lay(sections: Vec<(String, f32, f32)>, rows: Vec<f32>, breaks: Vec<f32>) -> SongLayout {
+        SongLayout { ops: Vec::new(), height: 520.0, sections, diagrams: Vec::new(), rows, breaks }
+    }
+
+    #[test]
+    fn a_song_without_names_changes_by_stanza() {
+        let p = song::parse("T\n\n1\n2\n3\n4\n\n5\n6\n7\n8\n\n9\n10\n11\n12");
+        let (cuts, firsts) = stage_plan(&p);
+        assert_eq!(cuts, vec![0, 1]);
+        assert_eq!(firsts.iter().map(|f| f.1.as_str()).collect::<Vec<_>>(), vec!["1", "5", "9"]);
+        let l = lay(Vec::new(), vec![100.0, 110.0, 120.0, 130.0, 200.0, 210.0, 220.0, 230.0, 300.0], vec![160.0, 260.0]);
+        let b = stage_blocks(&l, &cuts);
+        assert_eq!(b.len(), 3);
+        assert_eq!((b[0].1, b[0].2), (96.0, 160.0));
+        assert_eq!((b[2].1, b[2].2), (296.0, 500.0));
+    }
+
+    #[test]
+    fn short_stanzas_join_so_a_part_is_never_one_or_two_lines() {
+        // 2 + 2 + 4 + 1 lines → parts of 4 and 5 lines
+        let p = song::parse("T\nA\n\na\nb\n\nc\nd\n\ne\nf\ng\nh\n\ni");
+        let (cuts, firsts) = stage_plan(&p);
+        assert_eq!(cuts, vec![1]);
+        assert_eq!(firsts.iter().map(|f| f.1.as_str()).collect::<Vec<_>>(), vec!["a", "e"]);
+    }
+
+    #[test]
+    fn named_sections_stay_whole() {
+        let p = song::parse("T\nA\n\nVerso 1\na\n\nb\n\nRefrão\nc");
+        let (cuts, firsts) = stage_plan(&p);
+        assert!(cuts.is_empty());
+        assert_eq!(firsts, vec![("Verso 1".to_string(), "a".to_string()), ("Refrão".to_string(), "c".to_string())]);
     }
 }

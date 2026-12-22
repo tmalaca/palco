@@ -41,6 +41,9 @@ pub struct Song {
     /// Web addresses for the song: a YouTube video, a recording, a site (OpenSong "Links").
     #[serde(default)]
     pub urls: Vec<String>,
+    /// This song's own text size (magnifier or pinch); none = the general size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
 }
 
 /// A file attached to a song.
@@ -213,6 +216,32 @@ fn is_section_label(line: &str) -> bool {
     t.ends_with(':') && t.len() <= 40 && t.len() > 1 && !t.contains('[') && !t.starts_with('{')
 }
 
+/// A section heading written without a colon: "Refrão", "Verse 1",
+/// "[Chorus]", "PONTE", "Primeira Parte" (or the text of `{c: Chorus}`).
+/// `strict` (in the title/artist lines) only takes one word plus a number.
+fn section_heading(t: &str, strict: bool) -> Option<String> {
+    let t = t.trim();
+    if t.starts_with('(') || t.contains('{') {
+        return None;
+    }
+    if t.contains('[') {
+        // only a whole bracketed name that is not a chord: "[Verse 1]"
+        let inner = t.strip_prefix('[')?.strip_suffix(']')?;
+        if inner.contains('[') || inner.contains(']') || parse_chord(inner.trim()).is_some() {
+            return None;
+        }
+    }
+    if is_chord_line(t) {
+        return None;
+    }
+    let name = crate::pdftext::section_name(t)?;
+    let words: Vec<&str> = name.split_whitespace().collect();
+    if strict && !(words.len() == 1 || (words.len() == 2 && words[1].chars().all(|c| c.is_ascii_digit()))) {
+        return None;
+    }
+    Some(name)
+}
+
 pub fn parse(text: &str) -> Parsed {
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut meta = Meta::default();
@@ -230,9 +259,15 @@ pub fn parse(text: &str) -> Parsed {
             let (k, v) = inner.split_once(':').unwrap_or((inner, ""));
             let k = k.trim().to_lowercase();
             match k.as_str() {
-                "c" | "comment" | "ci" | "comment_italic" | "cb" | "comment_box" => {
-                    blocks.push(Block::Comment(v.trim().to_string()))
-                }
+                "c" | "comment" | "ci" | "comment_italic" | "cb" | "comment_box" => match section_heading(v, false) {
+                    // {c: Chorus} is how many ChordPro files mark a section
+                    Some(name) => {
+                        in_header = false;
+                        blocks.push(Block::Section(name));
+                        continue;
+                    }
+                    None => blocks.push(Block::Comment(v.trim().to_string())),
+                },
                 "soc" | "start_of_chorus" => {
                     blocks.push(Block::Section(if v.trim().is_empty() { "Chorus".into() } else { v.trim().into() }))
                 }
@@ -271,6 +306,15 @@ pub fn parse(text: &str) -> Parsed {
             let name = trimmed.trim_end_matches(':').trim().to_string();
             blocks.push(Block::Section(name));
             continue;
+        }
+        // a heading without a colon ("Refrão", "[Verse 1]"); never the title line
+        let title_line = in_header && header_lines == 0 && meta.title.is_empty();
+        if !title_line {
+            if let Some(name) = section_heading(trimmed, in_header && header_lines < 2) {
+                in_header = false;
+                blocks.push(Block::Section(name));
+                continue;
+            }
         }
 
         if in_header && header_lines < 2 && !trimmed.contains('[') {
@@ -936,5 +980,28 @@ mod tests {
         let f = apply_flow(&p).unwrap();
         assert_eq!(f.sections(), vec!["Verse 1", "Chorus", "Verse 2", "Chorus"]);
         assert_eq!(chords_in(&p), vec!["G", "C", "D", "E"]);
+    }
+
+    #[test]
+    fn headings_without_a_colon_are_sections() {
+        let p = parse("Canção\nAlguém\n\nRefrão\n[G]Linha um\n\n[Verse 2]\nLinha dois\n{c: Ponte}\nLinha três\n{c: Mais devagar aqui}\n(Refrão)\n[G] [C]");
+        assert_eq!(p.meta.title, "Canção");
+        assert_eq!(p.meta.artist, "Alguém");
+        assert_eq!(p.sections(), vec!["Refrão", "Verse 2", "Ponte"]);
+        assert!(p.blocks.iter().any(|b| matches!(b, Block::Comment(c) if c == "Mais devagar aqui")));
+        // the title line is never taken as a section
+        assert_eq!(parse("Intro\nletra").meta.title, "Intro");
+        let q = parse("Título\n\nVerso 1\n[G]a\n\nrefrão 1\nb\n\nVerso 2\nc\n\nRefrão 2\nd\n\nPré-Refrão\ne");
+        assert_eq!(q.sections(), vec!["Verso 1", "refrão 1", "Verso 2", "Refrão 2", "Pré-Refrão"]);
+    }
+
+    #[test]
+    fn each_song_keeps_its_own_zoom() {
+        let old: Song = serde_json::from_str(r#"{"id":1,"text":"T"}"#).unwrap();
+        assert_eq!(old.zoom, None);
+        let mut s = old.clone();
+        s.zoom = Some(1.4);
+        let back: Song = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.zoom, Some(1.4));
     }
 }
