@@ -19,6 +19,31 @@ time, with the projector following along), find and replace, CCLI usage report a
 
 Download the Android app (APK) from the Releases page.
 
+## What's new
+
+### 0.2.0
+
+- **Import from other songbook apps**: SongbookPro backups (`.sbp`, `.sbpbackup`) with their
+  sets, band folders, keys, per-set keys and transposition; ChordPro files with several songs;
+  OpenSong songs, sets and `.osb` backups; OnSong files; ZIPs of song files. Several files can be
+  picked at once.
+- **PDF songbooks become songs**: each song in a PDF is found and added in order, with title,
+  artist, key, capo, tempo, sections, lyrics and chords over the right syllables. Scanned PDFs
+  and music notation stay as sheet music.
+- **Set from an import**: when two or more songs come in, the app asks whether to make a set of
+  them in that order, and what to call it.
+- **View-mode button** in the top bar: scroll, pages, stage (one section at a time) or the
+  song's sheet music.
+- **Set in use** shown by name in the bottom bar (tap it to see the set).
+- **Each set keeps its own key**: changing the key while a set is in use changes it in that set
+  only; the song and the other sets keep theirs.
+- "Import files" is also in the Add songs screen.
+
+### 0.1.0
+
+First release: chord charts, sets and folders, transpose and capo, metronome, tuner, sheet
+music, backing tracks, band link, projector, stage mode and four interface languages.
+
 ## Importing
 
 Songs ▸ import (or Utilities ▸ import folder) takes files from other songbook apps and turns
