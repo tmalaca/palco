@@ -780,11 +780,12 @@ impl eframe::App for PalcoApp {
             self.home(ctx,now);
         } else {
             if self.performance(){self.live_controls(ctx,now);}
+            let bottom=ctx.available_rect().bottom();
             self.viewer(ctx, now);
+            self.track_bar(ctx, now, bottom);
             if reading {self.floating_buttons(ctx, now);}
         }
-        self.track_bar(ctx, now);
-        self.present_bar(ctx);
+        if !matches!(mode, desk::Mode::Home) { self.present_bar(ctx); }
         self.rec_bar(ctx, now);
         if self.songs_open {
             self.songs_menu(ctx, now);

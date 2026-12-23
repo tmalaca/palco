@@ -68,6 +68,7 @@ jobs:
           cargo build --locked --release --lib --target x86_64-linux-android --target aarch64-linux-android
           scripts/apk.sh arm64-v8a
           scripts/apk.sh x86_64
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/beta/Palco-arm64-v8a.apk | grep "native-code: 'arm64-v8a'"
       - name: Boot Palco on an isolated emulator
         timeout-minutes: 8
         run: |

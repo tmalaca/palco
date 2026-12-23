@@ -740,7 +740,7 @@ impl PalcoApp {
                         f.path = dir.join(file_name(&f.path)).to_string_lossy().into_owned();
                     }
                     l.settings = self.lib.settings.clone();
-                    l.revisions.clone_from(&self.lib.revisions);
+                    l.take_local_history(&mut self.lib);
                     l.synced_with.clear();
                     l.use_server(&self.conn.cloud_server);
                     let held = sync::versions(&l);
@@ -764,6 +764,7 @@ impl PalcoApp {
                         self.add_cloud_note(crate::tf!("{} mudado(s) aqui e noutro aparelho: ficou a versão deste. A outra está na Reciclagem (músicas) ou num alinhamento com \"(2)\" no nome.", o.conflicts));
                     }
                 }
+                self.desk.inspection = None;
                 // sets may have come, gone or changed places
                 self.paused_set = None;
                 self.set_view = None;

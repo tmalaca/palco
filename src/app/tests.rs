@@ -80,3 +80,42 @@ fn preflight_flags_an_unavailable_attachment_without_editing_the_set() {
     assert!(a.desk.inspection.as_ref().unwrap().1[0].1.contains("part.pdf"));
     assert_eq!(a.lib.sets[0].songs, order);
 }
+
+#[test]
+fn returning_home_clears_edit_and_playback_state() {
+    let mut h = app();
+    let a = h.state_mut();
+    a.metro.running = true;
+    a.sheet.link_mode = true;
+    a.sheet.link_first = Some((0, [0.2, 0.3]));
+    a.go_home();
+    assert!(!a.metro.running);
+    assert!(!a.sheet.link_mode && a.sheet.link_first.is_none());
+}
+
+#[test]
+fn starting_a_loop_restarts_the_bar() {
+    let mut h = app();
+    let a = h.state_mut();
+    a.desk.mode = desk::Mode::Practice;
+    a.desk.repeat = true;
+    a.metro.running = true;
+    a.metro.start = -2.;
+    h.run_steps(2);
+    assert_eq!(h.state().metro.start, h.state().desk.looping.unwrap().0);
+}
+
+#[test]
+fn backing_track_stays_above_exit_controls() {
+    let mut h = app();
+    let a = h.state_mut();
+    let file = serde_json::from_value(serde_json::json!({"path":"track.mp3","name":"track.mp3","kind":"Audio"})).unwrap();
+    a.lib.song_mut(a.current.unwrap()).unwrap().files.push(file);
+    for mode in [desk::Mode::Practice, desk::Mode::Live] {
+        h.state_mut().desk.mode = mode;
+        h.state_mut().desk.exit = true;
+        h.run_steps(4);
+        let track = h.ctx.memory(|m| m.area_rect(Id::new("track_bar"))).unwrap();
+        assert!(track.bottom() < h.ctx.screen_rect().bottom() - 65.);
+    }
+}

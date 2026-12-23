@@ -31,7 +31,7 @@ This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/8
 - Rehearse holds the selected section and repeats a metronome cycle for a chosen number of bars. Adjust the click in 5 BPM steps. This does not stretch an audio recording.
 - Search combines accent-insensitive terms with a key (`#G`) or chord (`[Am]`). The editor keeps up to ten local text revisions per song. Select a version before typing, review it and save to restore.
 - On a trusted Wi-Fi network, scan the leader's QR with an Android camera that supports custom links. Start with Palco closed, then confirm Follow. You can also paste the link in the address field. Band traffic is unauthenticated.
-- The beta uses separate data. Export before reinstalling, especially on Android where test keys can change. Mac builds are ad hoc signed and not notarized. Windows builds are unsigned portable archives.
+- The Android beta is ARM64 only. The beta uses separate data. Export before reinstalling, especially on Android where test keys can change. Mac builds are ad hoc signed and not notarized. Windows builds are unsigned portable archives.
 
 For a headless Mac without Metal access, set `PALCO_CPU=1` when running the checks. The CPU test renderer uses the same clipped triangles and font atlas as the app. CI also runs WGPU on Linux. See [the workflow](.github/workflows/check.yml) for packaging and prerelease drafts.
 

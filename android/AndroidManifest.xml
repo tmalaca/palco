@@ -10,7 +10,7 @@
   <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
   <uses-feature android:name="android.software.midi" android:required="false"/>
   <application android:hasCode="false" android:label="Palco" android:icon="@drawable/icon" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
-    <activity android:name="android.app.NativeActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|uiMode|density|screenLayout|smallestScreenSize" android:launchMode="singleTask">
+    <activity android:name="android.app.NativeActivity" android:exported="true" android:configChanges="navigation|orientation|screenSize|keyboardHidden|keyboard|uiMode|density|screenLayout|smallestScreenSize" android:launchMode="singleTask">
       <meta-data android:name="android.app.lib_name" android:value="palco"/>
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>

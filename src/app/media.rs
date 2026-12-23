@@ -122,6 +122,7 @@ impl PalcoApp {
     /// on a wide screen, half-page turns, link points and bookmarks.
     pub(super) fn sheet_view(&mut self, ui: &mut Ui, song: &Song, now: f64) {
         self.sheet.active = true;
+        if self.performance() { self.sheet.link_mode = false; self.sheet.link_first = None; }
         if self.sheet.song != Some(song.id) {
             // another song: free the old pages
             self.sheet.song = Some(song.id);
@@ -295,6 +296,7 @@ impl PalcoApp {
             painter.rect_filled(r, CornerRadius::same(8), Color32::from_black_alpha(200));
             painter.text(r.center(), Align2::CENTER_CENTER, msg, FontId::proportional(14.0), APP_COLOR);
         }
+        if self.performance() { self.swipe(ui.ctx(), full, now); self.auto.running = false; return; }
         // just right of the page number: the track bar takes the bottom-left corner
         // and the floating buttons the bottom-right
         let menu_rect = Rect::from_min_size(pos2(full.center().x + 50.0, full.bottom() - footer + 2.0), vec2(160.0, footer - 4.0));
@@ -1020,7 +1022,7 @@ impl PalcoApp {
     }
 
     /// Small bar for the backing track, bottom left of the song.
-    pub(super) fn track_bar(&mut self, ctx: &egui::Context, now: f64) {
+    pub(super) fn track_bar(&mut self, ctx: &egui::Context, now: f64, bottom: f32) {
         if self.drawing || self.songs_open || self.panel.is_some() {
             return;
         }
@@ -1028,7 +1030,7 @@ impl PalcoApp {
         let Some(path) = Self::track_of(&song) else { return };
         let name = song.files.iter().find(|f| f.path == path).map(|f| f.name.clone()).unwrap_or_default();
         let screen = safe_rect(ctx);
-        let bottom = screen.bottom() - if self.live_bar_visible() { LIVEBAR_H } else { 0.0 } - 10.0;
+        let bottom = bottom.min(screen.bottom()) - 10.0;
         let beside = if self.pill_visible() { PILL_W + 36.0 } else { 0.0 };
         let size = vec2((screen.width() * 0.5).min(380.0).min(screen.width() - beside), 44.0);
         let rect = Rect::from_min_size(pos2(screen.left() + 10.0, bottom - size.y), size);

@@ -295,6 +295,9 @@ fn merge_songs(local: &mut Library, cloud: &Library, files_dir: &Path, out: &mut
             // the same words with other files (two scans called "scan") are two songs
             let i = by_text.get(&theirs.text).copied().filter(|i| file_names(&local.songs[*i]) == file_names(theirs))?;
             by_text.remove(&theirs.text);
+            for rev in &mut local.revisions {
+                if rev.uid == local.songs[i].uid { rev.uid.clone_from(&theirs.uid); }
+            }
             local.songs[i].uid = theirs.uid.clone();
             out.recognized += 1;
             Some(i)

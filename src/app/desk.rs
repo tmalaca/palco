@@ -74,6 +74,16 @@ impl PalcoApp {
     }
     pub(super) fn go_home(&mut self) {
         self.desk.mode = Mode::Home;
+        self.desk.inspection = None;
+        self.sheet.link_mode = false;
+        self.sheet.link_first = None;
+        self.metro.running = false;
+        self.sync_sound();
+        if let Some(player) = &self.player {
+            player.set_playing(false);
+            self.update_pad(false);
+            self.update_drums(false);
+        }
         self.desk.exit = false;
         self.desk.repeat = false;
         self.desk.looping = None;
@@ -87,53 +97,40 @@ impl PalcoApp {
     }
     fn featured(&self) -> Option<usize> {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        self.desk
-            .selected
-            .as_ref()
-            .and_then(|u| self.lib.sets.iter().position(|s| &s.uid == u))
-            .or_else(|| self.lib.next_concert(&today))
-            .or_else(|| self.lib.set_order(false).into_iter().find(|&i| !self.lib.sets[i].songs.is_empty()))
+        self.lib.featured_set(self.desk.selected.as_deref(), &today)
     }
     pub(super) fn inspect_set(&mut self, i: usize) {
-        let Some(set) = self.lib.sets.get(i) else {
-            return;
-        };
-        let mut rows = Vec::new();
-        for &id in &set.songs {
-            let Some(song) = self.lib.song(id) else {
-                rows.push((tr("Música em falta").into(), String::new()));
-                continue;
-            };
-            let meta = song::parse(&song.text).meta;
-            let mut warnings = Vec::new();
-            if meta.artist == library::PLACEHOLDER_ARTIST {
-                warnings.push(tr("Sem letra").into())
-            }
-            if let Some(key) = meta.key {
-                let shift = set.keys.get(&id).copied().unwrap_or(song.transpose);
-                warnings.push(song::transpose_key(&key, shift, Enharmonic::Auto));
-            } else {
-                warnings.push(tr("Sem tom").into())
-            }
-            if meta.duration.is_none() {
-                warnings.push(tr("Sem duração").into())
-            }
-            let mut missing = Vec::new();
-            for f in &song.files {
-                if !std::fs::metadata(&f.path).is_ok_and(|m| m.is_file() && m.len() > 0) || std::fs::File::open(&f.path).is_err() {
-                    missing.push(f.name.clone());
+        let Some(set) = self.lib.sets.get(i) else { return };
+        let uid = set.uid.clone();
+        let rows = self
+            .lib
+            .preflight(i, |path| {
+                std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) && std::fs::File::open(path).is_ok()
+            })
+            .into_iter()
+            .map(|row| {
+                let Some(row) = row else {
+                    return (tr("Música em falta").into(), String::new());
+                };
+                let mut warnings = Vec::new();
+                if row.placeholder {
+                    warnings.push(tr("Sem letra").into());
                 }
-            }
-            if !missing.is_empty() {
-                warnings.push(format!("{} · {}", tr("Ficheiros em falta"), missing.join(", ")))
-            } else if !song.files.is_empty() {
-                warnings.push(tr("Ficheiros disponíveis").into())
-            }
-            rows.push((meta.title, warnings.join("  ·  ")))
-        }
-        self.desk.selected = Some(set.uid.clone());
-        self.desk.inspection = Some((set.uid.clone(), rows));
+                warnings.push(row.key.unwrap_or_else(|| tr("Sem tom").into()));
+                if row.no_duration {
+                    warnings.push(tr("Sem duração").into());
+                }
+                if !row.missing.is_empty() {
+                    warnings.push(format!("{} · {}", tr("Ficheiros em falta"), row.missing.join(", ")))
+                } else if row.attached {
+                    warnings.push(tr("Ficheiros disponíveis").into())
+                }
+                (row.title, warnings.join("  ·  "))
+            })
+            .collect();
         self.go_home();
+        self.desk.selected = Some(uid.clone());
+        self.desk.inspection = Some((uid, rows));
     }
     fn enter_set(&mut self, i: usize, mode: Mode, now: f64) {
         let Some(&id) = self.lib.sets.get(i).and_then(|s| s.songs.first()) else {
@@ -380,9 +377,10 @@ impl PalcoApp {
                         );
                     });
                     if self.desk.repeat && self.metro.running {
-                        let (start, page) = *self.desk.looping.get_or_insert((now, self.page));
+                        let (mut start, page) = self.desk.looping.unwrap_or((now, self.page));
                         let span = 60. * self.desk.bars.max(1) as f64 * self.metro.beats_per_bar as f64 / self.metro.bpm.max(1.) as f64;
-                        if page != self.page || now - start >= span {
+                        if self.desk.looping.is_none() || page != self.page || now - start >= span {
+                            start = now;
                             self.desk.looping = Some((now, self.page));
                             self.set_scroll = Some(0.);
                             self.metro.start = now;

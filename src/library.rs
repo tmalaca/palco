@@ -403,7 +403,6 @@ impl Library {
             let here = Path::new(&f.path).file_name().map(|n| files_dir.join(n)).filter(|p| p.is_file());
             f.path = here.unwrap_or_else(|| files_dir.join(crate::sync::file_name(&f.path))).to_string_lossy().into_owned();
         }
-        backup.revisions = std::mem::take(&mut self.revisions);
         backup.settings.copy_login(&self.settings);
         let gone: std::collections::HashSet<String> = self.deleted.iter().map(|t| t.uid.clone()).collect();
         // the cloud's version that this device had seen
@@ -415,6 +414,7 @@ impl Library {
                 *uid = crate::sync::new_uid();
             }
         }
+        backup.take_local_history(self);
         backup.deleted = std::mem::take(&mut self.deleted);
         backup.synced_with = std::mem::take(&mut self.synced_with);
         backup.next_id = backup.next_id.max(self.next_id);

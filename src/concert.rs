@@ -9,7 +9,43 @@ pub struct Revision {
     pub at: u64,
 }
 
+pub(crate) struct Readiness {
+    pub title: String,
+    pub key: Option<String>,
+    pub placeholder: bool,
+    pub no_duration: bool,
+    pub attached: bool,
+    pub missing: Vec<String>,
+}
+
 impl Library {
+    pub(crate) fn featured_set(&self, selected: Option<&str>, today: &str) -> Option<usize> {
+        selected
+            .and_then(|uid| self.sets.iter().position(|s| s.uid == uid && !s.folder && !s.songs.is_empty()))
+            .or_else(|| self.next_concert(today))
+            .or_else(|| self.set_order(false).into_iter().find(|&i| !self.sets[i].songs.is_empty()))
+    }
+
+    pub(crate) fn preflight(&self, i: usize, available: impl Fn(&str) -> bool) -> Vec<Option<Readiness>> {
+        let Some(set) = self.sets.get(i) else { return Vec::new() };
+        set.songs
+            .iter()
+            .map(|&id| {
+                let song = self.song(id)?;
+                let meta = crate::song::parse(&song.text).meta;
+                let shift = set.keys.get(&id).copied().unwrap_or(song.transpose);
+                Some(Readiness {
+                    title: meta.title,
+                    key: meta.key.map(|k| crate::song::transpose_key(&k, shift, crate::song::Enharmonic::Auto)),
+                    placeholder: meta.artist == crate::library::PLACEHOLDER_ARTIST,
+                    no_duration: meta.duration.is_none(),
+                    attached: !song.files.is_empty(),
+                    missing: song.files.iter().filter(|f| !available(&f.path)).map(|f| f.name.clone()).collect(),
+                })
+            })
+            .collect()
+    }
+
     pub fn next_concert(&self, today: &str) -> Option<usize> {
         self.sets
             .iter()
@@ -19,6 +55,12 @@ impl Library {
             })
             .min_by_key(|(_, s)| (&s.date, !s.pinned))
             .map(|(i, _)| i)
+    }
+    /// Keep only this device's history for songs still present after replacement.
+    pub(crate) fn take_local_history(&mut self, local: &mut Self) {
+        let active: std::collections::HashSet<_> = self.songs.iter().map(|s| s.uid.as_str()).collect();
+        self.revisions = std::mem::take(&mut local.revisions);
+        self.revisions.retain(|v| active.contains(v.uid.as_str()));
     }
     pub(crate) fn remember_edit(&mut self, i: usize) {
         let s = &self.songs[i];
@@ -84,6 +126,34 @@ pub fn matches_song(text: &str, query: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recognized_songs_keep_their_revisions_until_deleted() {
+        let mut local = Library::default();
+        let id = local.add_song("Test".into());
+        local.remember_edit(0);
+        let mut cloud = Library::default();
+        cloud.add_song("Test".into());
+        crate::sync::merge(&mut local, &cloud, std::path::Path::new(""));
+        assert_eq!(local.revisions[0].uid, cloud.songs[0].uid);
+        let mut restored = local.clone();
+        restored.restore_from(Library::default(), std::path::Path::new(""));
+        assert!(restored.revisions.is_empty());
+        local.delete_song(id);
+        assert!(local.revisions.is_empty());
+    }
+    #[test]
+    fn preflight_uses_local_availability_and_distinguishes_unset_metadata() {
+        let mut l = Library::default();
+        let id = l.add_song("Test\nArtist\n".into());
+        let i = l.push_set("Set", false, vec![id, 42_313]);
+        let file = serde_json::from_value(serde_json::json!({"path":"path","name":"part.pdf","kind":"Pdf"})).unwrap();
+        l.song_mut(id).unwrap().files.push(file);
+        assert_eq!(l.featured_set(None, "2026-01-01"), Some(i));
+        let result = l.preflight(i, |_| false);
+        assert!(matches!(result[0].as_ref(),Some(r) if r.key.is_none() && r.no_duration && r.missing == ["part.pdf"]));
+        assert!(result[1].is_none());
+        assert!(l.preflight(i, |_| true)[0].as_ref().unwrap().missing.is_empty());
+    }
     #[test]
     fn upcoming_skips_past_dates_and_folders() {
         let mut l = Library::default();
