@@ -13,6 +13,7 @@ Add a line whenever something non-obvious costs time.
 | Starting `PalcoApp` in a test without `export_dir` writes to the person's Documents | Always give `Launch` both folders |
 | `eframe::App::on_exit` takes an argument on desktop (glow) and none on Android (wgpu); desktop checks do not notice | Type-check the Android target after touching `impl eframe::App` |
 | Drawings are stored in page coordinates: a taller header or section name moves the words away from them | Keep the row heights of `layout_song` (it advances by the old sizes, whatever size it draws) |
+| The app is running on Android (`pidof` answers) but the screen is black: `egui-wgpu` drops the frame when the surface changes and asks for no other | Keep the periodic repaint in `update`; judge a start by its picture, as the emulator step in CI does |
 | Translucent colours look different on Android and desktop (and in the screenshots of the tests) | Mix with `lerp_color` and paint opaque |
 | `FontFamily::Name` panics when it is not registered, as in a test with a bare `egui::Context` | Call `theme::set_fonts` first; use `theme::bold` and `theme::title`, never the name |
 | Cutting text by bytes (`&s[..400]`) panics inside an accented letter, and a panic in a worker thread leaves the screen waiting | Cut at `is_char_boundary`; treat a disconnected channel as an error (`Job::poll`) |
