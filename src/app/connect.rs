@@ -781,7 +781,10 @@ impl PalcoApp {
                 if self.current_song().is_none() {
                     self.current = None;
                     if let Some(id) = self.lib.songs.first().map(|s| s.id) {
+                        // a sync does not take the person away from the home screen
+                        let mode = self.desk.mode;
                         self.open_song(id, now);
+                        self.desk.mode = mode;
                     }
                 }
                 // on disk before anything is sent: once the cloud has our version, the other

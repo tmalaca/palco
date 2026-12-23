@@ -178,21 +178,42 @@ fn a_loop_boundary_keeps_the_metronome_clock() {
 #[test]
 fn tapping_twice_in_the_same_place_does_not_leave_the_stage() {
     use egui_kittest::kittest::Queryable;
-    for (mode, label) in [(desk::Mode::Live, "Em palco"), (desk::Mode::Practice, "Fim")] {
-        let mut h = app();
-        h.state_mut().desk.mode = mode;
-        h.run_steps(3);
-        let b = h.get_by_label(tr(label)).raw_bounds().unwrap();
-        let at = pos2((b.x0 + b.x1) as f32 / 2., (b.y0 + b.y1) as f32 / 2.);
-        for tap in 0..2 {
-            for pressed in [true, false] {
-                h.input_mut().events.push(egui::Event::PointerMoved(at));
-                h.input_mut().events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
-                h.run_steps(1);
+    for language in 0..crate::i18n::LANGUAGES.len() {
+        for (mode, label) in [(desk::Mode::Live, "Em palco"), (desk::Mode::Practice, "Fim")] {
+            for place in [0.01, 0.5, 0.99] {
+                let mut h = app();
+                h.state_mut().lib.settings.language = language;
+                crate::i18n::set_language(language);
+                h.state_mut().desk.mode = mode;
+                h.run_steps(3);
+                let b = h.get_by_label(tr(label)).raw_bounds().unwrap();
+                let at = pos2((b.x0 + (b.x1 - b.x0) * place) as f32, (b.y0 + b.y1) as f32 / 2.);
+                for tap in 0..2 {
+                    for pressed in [true, false] {
+                        h.input_mut().events.push(egui::Event::PointerMoved(at));
+                        h.input_mut().events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+                        h.run_steps(1);
+                    }
+                    h.run_steps(2);
+                    assert!(tap == 1 || h.state().desk.exit, "the first tap asks");
+                }
+                assert!(h.state().desk.mode == mode, "{} at {place}", crate::i18n::LANGUAGES[language]);
             }
-            h.run_steps(2);
-            assert!(tap == 1 || h.state().desk.exit, "the first tap asks");
         }
-        assert!(h.state().desk.mode == mode);
     }
+}
+
+#[test]
+fn a_stray_pedal_does_not_restart_the_loop() {
+    let mut h = app();
+    let a = h.state_mut();
+    a.desk.mode = desk::Mode::Practice;
+    a.desk.repeat = true;
+    a.desk.bars = 64;
+    a.metro.running = true;
+    h.run_steps(2);
+    let before = (h.state().desk.looping, h.state().metro.epoch);
+    h.state_mut().turn_page(1, 0.);
+    h.run_steps(2);
+    assert_eq!((h.state().desk.looping, h.state().metro.epoch), before);
 }

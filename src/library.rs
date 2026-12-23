@@ -161,8 +161,9 @@ pub struct Settings {
     pub metronome_timeout: u32,
     // save a copy of the library every week (SongbookPro "Auto backup")
     pub auto_backup: bool,
-    // reopen the set that was playing (MobileSheets "Resume Viewing Song or Setlist at Startup")
+    // open on the last song instead of the home screen
     pub start_in_song: bool,
+    // reopen the set that was playing (MobileSheets "Resume Viewing Song or Setlist at Startup")
     pub resume_set: bool,
     // show the next song of the set at the bottom (SongbookPro "Next song (Compact)")
     pub show_next_song: bool,

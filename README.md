@@ -29,15 +29,15 @@ This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/8
 - Home shows the next dated set or a selected set. Prepare checks keys, durations and local attachment availability. Tap the amber mark in the reader to return. You can also start on your last song.
 - Go on stage hides editing controls. Use the arrows or pedals to move through sections. Tap On stage and confirm Exit to leave. This view shows words and chords only: drawings and sticky notes stay in the normal view.
 - Rehearse holds the selected section and repeats a metronome cycle for a chosen number of bars. Adjust the click in 5 BPM steps. This does not stretch an audio recording.
-- Search combines accent-insensitive terms with a key (`#G`) or chord (`[Am]`). The editor keeps up to ten local text revisions per song. Select a version before typing, review it and save to restore.
-- On a trusted Wi-Fi network, scan the leader's QR with an Android camera that supports custom links. Start with Palco closed, then confirm Follow. You can also paste the link in the address field. Band traffic is unauthenticated.
+- Search combines accent-insensitive terms with a key (`#G`) or chord (`[Am]`). The editor keeps up to ten text revisions per song on this device. They are left out of cloud sync and exports, but Android's own backup of the app includes them. Select a version before typing, review it and save to restore.
+- On a trusted Wi-Fi network, scan the leader's QR with an Android camera that supports custom links. Start with Palco closed, then confirm Follow. You can also paste the link in the address field. Band traffic is neither authenticated nor encrypted.
 - The Android beta is ARM64 only. The beta uses separate data. Export before reinstalling, especially on Android where test keys can change. Mac builds are ad hoc signed and not notarized. Windows builds are unsigned portable archives.
 
 For a headless Mac without Metal access, set `PALCO_CPU=1` when running the checks. The CPU test renderer uses the same clipped triangles and font atlas as the app. CI also runs WGPU on Linux. See [the workflow](.github/workflows/check.yml) for packaging and prerelease drafts.
 
 ## What's new
 
-### Unreleased
+### Also in the 0.4.0 beta
 
 - **New look, lit like a stage**: a dark page with amber chords, bold titles and a soft light in the colour of the song's key. Keys that are neighbours on the circle of fifths get neighbouring colours, also on the key tiles of the song list. The light page is still in Style ▸ Display (turn "Low light mode" off); new installations start dark, existing ones keep their choice.
 - **Nothing covers the words**: the four round buttons moved into the bottom bar, or into a small pill with its own strip of the page.

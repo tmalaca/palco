@@ -647,10 +647,10 @@ impl PalcoApp {
             if up || prev {
                 self.turn_page(-1, now);
             }
-            if home {
+            if home && !self.holding_section() {
                 self.page = 0;
             }
-            if end {
+            if end && !self.holding_section() {
                 self.page = self.page_count.saturating_sub(1);
             }
             if m {

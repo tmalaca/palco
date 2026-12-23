@@ -73,6 +73,10 @@ impl PalcoApp {
     pub(super) fn performance(&self) -> bool {
         matches!(self.desk.mode, Mode::Practice | Mode::Live)
     }
+    /// Rehearsing one section: turning pages does nothing until the person stops repeating.
+    pub(super) fn holding_section(&self) -> bool {
+        self.desk.mode == Mode::Practice && self.desk.repeat
+    }
     pub(super) fn go_home(&mut self) {
         self.desk.mode = Mode::Home;
         self.desk.inspection = None;
@@ -400,16 +404,18 @@ impl PalcoApp {
                 }
                 ui.horizontal_wrapped(|ui| {
                     if self.desk.exit {
-                        // Where the button that asks was: a double tap must not leave.
+                        // Exit goes to the far side: a double tap on the button that asks must not leave.
                         if action(ui, tr("Cancelar"), false) {
                             self.desk.exit = false;
                         }
-                        if action(ui, tr("Sair"), true) {
-                            if practice && self.metro.running {
-                                self.toggle_metronome(now)
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if action(ui, tr("Sair"), true) {
+                                if practice && self.metro.running {
+                                    self.toggle_metronome(now)
+                                }
+                                self.go_home();
                             }
-                            self.go_home();
-                        }
+                        });
                     } else {
                         if action(ui, if practice { tr("Fim") } else { tr("Em palco") }, false) {
                             self.desk.exit = true;

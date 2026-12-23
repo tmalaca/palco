@@ -34,6 +34,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>NSMicrophoneUsageDescription</key><string>Palco uses your microphone for tuning and rehearsal recordings.</string>
 </dict></plist>
 PLIST
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
+cp assets/fonts/*LICENSE* "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

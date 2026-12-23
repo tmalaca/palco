@@ -790,9 +790,9 @@ impl PalcoApp {
         };
         search_field(ui, &mut self.set_search, &hint);
         ui.add_space(6.0);
-        let q = self.set_search.trim().to_lowercase();
+        let q = self.set_search.trim().to_string();
         let matches = |lib: &Library, id: u64| -> bool {
-            q.is_empty() || lib.song(id).map(|s| s.text.to_lowercase().contains(&q)).unwrap_or(false)
+            q.is_empty() || lib.song(id).is_some_and(|s| crate::concert::matches_song(&s.text, &q))
         };
         let row_for = |lib: &Library, id: u64, selected: bool, number: Option<usize>| -> Option<Row> {
             let s = lib.song(id)?;

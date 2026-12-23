@@ -171,7 +171,7 @@ impl PalcoApp {
     /// Go one page forward or back; past the last/first page, to the
     /// next/previous song.
     pub(super) fn turn_page(&mut self, dir: i32, now: f64) {
-        if self.desk.mode==desk::Mode::Practice && self.desk.repeat { self.desk.looping=None; return; }
+        if self.holding_section() { return; }
         if self.sheet.active {
             self.sheet_turn(dir, now);
             return;
