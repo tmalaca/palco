@@ -177,7 +177,7 @@ mod tests {
         let mut cloud = Library::default();
         cloud.add_song("Test".into());
         crate::sync::merge(&mut local, &cloud, std::path::Path::new(""));
-        assert_eq!(local.revisions[0].uid, cloud.songs[0].uid);
+        assert_eq!(local.revisions[0].uid, local.songs[0].uid);
         let mut restored = local.clone();
         restored.restore_from(Library::default(), std::path::Path::new(""));
         assert!(restored.revisions.is_empty());

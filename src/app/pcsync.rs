@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 type Files = HashMap<String, PathBuf>;
@@ -23,6 +23,7 @@ pub(crate) struct Request {
 
 /// The computer while it answers: dropped, it stops.
 struct Server {
+    code: Arc<Mutex<String>>,
     stop: Arc<AtomicBool>,
     wrong: Arc<AtomicU32>,
     requests: Receiver<Request>,
@@ -73,6 +74,8 @@ fn start_server(port: u16, device: String, name: String, code: String, ctx: egui
     let (tx, requests) = channel();
     let (stop, wrong) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
     let (stopped, tries) = (stop.clone(), wrong.clone());
+    let code = Arc::new(Mutex::new(code));
+    let right = code.clone();
     std::thread::spawn(move || {
         while !stopped.load(Ordering::Relaxed) && tries.load(Ordering::Relaxed) < lan::MAX_WRONG {
             let Ok((mut sock, _)) = listener.accept() else {
@@ -89,7 +92,7 @@ fn start_server(port: u16, device: String, name: String, code: String, ctx: egui
                 ctx.request_repaint();
                 arx.recv_timeout(Duration::from_secs(60)).ok()
             };
-            match lan::serve(&mut sock, &device, &files_dir, |c| c == code, ask) {
+            match lan::serve(&mut sock, &device, &files_dir, |c| right.lock().is_ok_and(|code| c == *code), ask) {
                 Ok(Door::WrongCode) => {
                     tries.fetch_add(1, Ordering::Relaxed);
                     ctx.request_repaint();
@@ -110,7 +113,7 @@ fn start_server(port: u16, device: String, name: String, code: String, ctx: egui
             std::thread::sleep(Duration::from_secs(2));
         }
     });
-    Ok(Server { stop, wrong, requests })
+    Ok(Server { code, stop, wrong, requests })
 }
 
 /// Tablet: send the library, take the joined one and the missing files.
@@ -209,16 +212,25 @@ impl PalcoApp {
         };
     }
 
+    /// Who had the old code has to ask again.
+    fn sync_change_code(&mut self) {
+        self.lib.settings.lan_code = new_code();
+        self.dirty = true;
+        if let Some(mut code) = self.sync.server.as_ref().and_then(|s| s.code.lock().ok()) {
+            code.clone_from(&self.lib.settings.lan_code);
+        }
+    }
+
     /// Join what another device sent, with a copy kept first if songs change or go. On disk
     /// before anybody is told. `answered`: the computer it came from, and what had been sent.
     fn join_device(&mut self, other: &Library, base: &Base, answered: Option<(String, &Base)>, now: f64) -> Result<crate::sync::Outcome, String> {
-        let (mut joined, out) = lan::join(&self.lib, other, base, answered.as_ref().map(|a| a.1), &self.files_dir());
+        let (mut joined, out, held) = lan::join(&self.lib, other, base, answered.as_ref().map(|a| a.1), &self.files_dir());
         if out.updated + out.removed > 0 {
             self.keep_copy("palco-antes-de-sincronizar.json").map_err(|e| crate::tf!("Nada foi trocado: não consegui guardar antes a biblioteca atual ({e})"))?;
         }
         if let Some((computer, _)) = answered {
             // what the computer holds; what was edited here meanwhile it has not seen
-            joined.lan_bases.insert(computer, Base::of(other));
+            joined.lan_bases.insert(computer, held);
         }
         self.replace_joined(joined, now);
         self.save_now().map_err(|e| crate::tf!("Não consegui guardar a biblioteca: {e}"))?;
@@ -290,7 +302,13 @@ impl PalcoApp {
         if self.sync.server.is_some() {
             let code = self.lib.settings.lan_code.clone();
             card(ui, |ui| {
-                ui.label(RichText::new(crate::tf!("Código: {code}")).size(26.0).strong().color(APP_COLOR));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(crate::tf!("Código: {code}")).size(26.0).strong().color(APP_COLOR));
+                    if ui.button(tr("Mudar o código")).clicked() {
+                        self.sync_change_code();
+                    }
+                });
+                ui.label(RichText::new(tr("Quem tiver o código pode ler, mudar e apagar músicas. Continua ligado quando voltar a abrir a app: desligue noutras redes.")).size(12.0).color(APP_COLOR));
                 ui.label(crate::tf!("Endereço: {ip}"));
                 ui.label(RichText::new(tr("No tablet: Utilitários ▸ Computador e tablet, escolha este aparelho e escreva o código.")).size(12.0).color(DARK_LABEL));
             });

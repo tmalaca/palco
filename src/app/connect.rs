@@ -729,6 +729,7 @@ impl PalcoApp {
                         f.path = dir.join(file_name(&f.path)).to_string_lossy().into_owned();
                     }
                     l.settings = self.lib.settings.clone();
+                    crate::names::align(&mut self.lib, &mut l, false);
                     l.lan_bases = self.lib.lan_bases.clone();
                     l.take_local_history(&mut self.lib);
                     l.synced_with.clear();

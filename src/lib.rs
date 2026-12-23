@@ -11,6 +11,7 @@ pub mod library;
 pub mod light;
 pub mod login;
 mod motion;
+pub mod names;
 pub mod pages;
 pub mod drums;
 mod examples;

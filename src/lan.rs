@@ -43,7 +43,7 @@ impl Base {
 
 /// What is sent: songs, sets and deletions, nothing of this device's own.
 pub fn outgoing(lib: &Library) -> Library {
-    let mut out = Library { songs: lib.songs.clone(), sets: lib.sets.clone(), deleted: lib.deleted.clone(), ..Default::default() };
+    let mut out = Library { songs: lib.songs.clone(), sets: lib.sets.clone(), deleted: lib.deleted.clone(), renamed: lib.renamed.clone(), ..Default::default() };
     for s in &mut out.songs {
         s.synced = None;
         s.zoom = None;
@@ -78,10 +78,15 @@ fn cover(lib: &mut Library, seen: &Base) {
 /// Join `theirs` into a copy of `mine`. `base`: what both had after their last sync;
 /// `answered`: what this device had sent, when `theirs` is the answer to it. The answer
 /// already decided the conflicts, so it wins, and a version of ours that lost goes to the
-/// recycle bin.
-pub fn join(mine: &Library, theirs: &Library, base: &Base, answered: Option<&Base>, files_dir: &Path) -> (Library, Outcome) {
+/// recycle bin. Also returns what `theirs` holds, by the names now in use.
+pub fn join(mine: &Library, theirs: &Library, base: &Base, answered: Option<&Base>, files_dir: &Path) -> (Library, Outcome, Base) {
     let mut joined = mine.clone();
     let mut other = theirs.clone();
+    let aligned = crate::names::align(&mut joined, &mut other, true);
+    let base = &aligned.base(base, &joined.renamed);
+    let answered = answered.map(|a| aligned.base(a, &joined.renamed));
+    let answered = answered.as_ref();
+    let (mine, held) = (&joined.clone(), Base::of(&other));
     // `synced` speaks of the cloud: lent to this merge, then put back
     let cloud = Base {
         songs: mine.songs.iter().filter_map(|s| Some((s.uid.clone(), s.synced?))).collect(),
@@ -92,10 +97,6 @@ pub fn join(mine: &Library, theirs: &Library, base: &Base, answered: Option<&Bas
     for seen in std::iter::once(base).chain(answered) {
         cover(&mut joined, seen);
         cover(&mut other, seen);
-    }
-    if answered.is_none() {
-        // the computer keeps its names, or each tablet would give the song another one
-        sync::adopt_identities(&mut other, mine);
     }
     set_seen(&mut joined, base);
     set_seen(&mut other, answered.unwrap_or(base));
@@ -113,9 +114,17 @@ pub fn join(mine: &Library, theirs: &Library, base: &Base, answered: Option<&Bas
         }
     }
     set_seen(&mut joined, &cloud);
-    // what went away here, or changed name, also goes from the cloud as it was last seen
+    // the words that were replaced stay among the song's versions
+    for s in &mine.songs {
+        if let Some(i) = joined.songs.iter().position(|j| j.uid == s.uid && j.text != s.text) {
+            let now = std::mem::replace(&mut joined.songs[i].text, s.text.clone());
+            joined.remember_edit(i);
+            joined.songs[i].text = now;
+        }
+    }
+    // what went away here also goes from the cloud as it was last seen
     cover(&mut joined, &cloud);
-    (joined, out)
+    (joined, Outcome { recognized: aligned.recognized, ..out }, held)
 }
 
 /// The attached files this device really has, by name.
@@ -305,8 +314,7 @@ mod tests {
     }
 
     fn take(tab: &mut Device, (sent, answer): (Base, Library)) {
-        tab.lib = join(&tab.lib, &answer, &tab.base, Some(&sent), Path::new("/tab")).0;
-        tab.base = Base::of(&answer);
+        (tab.lib, _, tab.base) = join(&tab.lib, &answer, &tab.base, Some(&sent), Path::new("/tab"));
     }
 
     fn meet(pc: &mut Device, tab: &mut Device) {
@@ -327,6 +335,25 @@ mod tests {
         edit(&mut pc, "A pc", "A pc 2");
         meet(&mut pc, &mut tab);
         assert_eq!(texts(&tab.lib), ["A pc 2", "B tablet"]);
+    }
+
+    #[test]
+    fn the_first_meeting_settles_on_the_computers_version() {
+        let (mut pc, mut tab) = (device(&["A"]), device(&["A"]));
+        pc.lib.songs[0].notes = "capo 2".into();
+        for _ in 0..3 {
+            meet(&mut pc, &mut tab);
+            assert_eq!((pc.lib.songs[0].notes.as_str(), tab.lib.songs[0].notes.as_str()), ("capo 2", "capo 2"));
+        }
+    }
+
+    #[test]
+    fn words_replaced_by_another_device_stay_among_the_versions() {
+        let (mut pc, mut tab) = (device(&["A"]), device(&[]));
+        meet(&mut pc, &mut tab);
+        edit(&mut tab, "A", "A2");
+        meet(&mut pc, &mut tab);
+        assert_eq!((pc.lib.revisions.len(), pc.lib.revisions[0].text.as_str()), (1, "A"));
     }
 
     /// "Sync" with the cloud: join, then send.

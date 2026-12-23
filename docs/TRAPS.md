@@ -20,3 +20,4 @@ Add a line whenever something non-obvious costs time.
 | Packaging with `cargo-apk` (its settings are still in `Cargo.toml`) leaves out the band invitation | Use `scripts/apk.sh` and `android/AndroidManifest.xml`. The backup rule stays as in ADR 0002 |
 | The layout golden changes language when PALCO_LANG is set | Keep the measured English labels in the coordinate test. Render translated screens separately |
 | Headless Chrome still needs a macOS Mach service and the emulator needs a hypervisor | Keep site screenshots and the disposable emulator on hosted Linux when the Mac sandbox refuses access |
+| Treating a song's old identity as deleted, when two devices turn out to have the same song, empties the sets that name it | Record what it became in `Library::renamed` (`src/names.rs`). After touching sync, run `wifi_and_cloud_together_settle` with more seeds |

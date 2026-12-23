@@ -14,7 +14,7 @@ const LIB_ENTRY: &str = "palco-biblioteca.json";
 /// how many files could not be read.
 pub fn backup_zip(lib: &Library) -> Result<(Vec<u8>, usize), String> {
     let lib = lib.without_secrets();
-    let mut missing = 0;
+    let mut missing = std::collections::HashSet::new();
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut z = zip::ZipWriter::new(&mut buf);
@@ -25,13 +25,15 @@ pub fn backup_zip(lib: &Library) -> Result<(Vec<u8>, usize), String> {
         for s in lib.songs.iter().chain(lib.trash.iter().map(|t| &t.song)) {
             for f in &s.files {
                 let name = crate::sync::file_name(&f.path);
-                if !done.insert(name.clone()) {
+                if done.contains(&name) {
                     continue;
                 }
                 let Ok(b) = std::fs::read(&f.path) else {
-                    missing += 1;
+                    missing.insert(name);
                     continue;
                 };
+                missing.remove(&name);
+                done.insert(name.clone());
                 // pictures and sound are already compressed
                 let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
                 z.start_file(format!("anexos/{name}"), stored).map_err(|e| e.to_string())?;
@@ -40,7 +42,7 @@ pub fn backup_zip(lib: &Library) -> Result<(Vec<u8>, usize), String> {
         }
         z.finish().map_err(|e| e.to_string())?;
     }
-    Ok((buf.into_inner(), missing))
+    Ok((buf.into_inner(), missing.len()))
 }
 
 /// Is this a Palco backup? Then its library (attached files not yet unpacked).

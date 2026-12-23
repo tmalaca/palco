@@ -162,7 +162,7 @@ Whisper large-v3-turbo (words, run with whisper.cpp). Everything then works offl
 [yt-dlp](https://github.com/yt-dlp/yt-dlp), if it is installed on the computer (YouTube also needs Deno or Node).
 Palco downloads no programs. Only use recordings you have the right to use.
 
-    ./target/release/palco --analyse song.mp3 [models folder] [language]   # chart without the window
+    ./target/release/palco --analyse song.mp3 [models folder] [language]   # chart without the window, once the models are there
 
 `--features gpu` runs the Studio on the graphics card (Vulkan and WebGPU). It needs the Vulkan SDK, and is
 neither tested here nor in the packages.

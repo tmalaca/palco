@@ -345,6 +345,9 @@ pub struct Library {
     pub profiles: Vec<(String, Settings)>,
     /// Deleted songs and sets, so that syncing does not bring them back.
     pub deleted: Vec<crate::sync::Tombstone>,
+    /// What songs known by two identities are called now (see `names`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub renamed: crate::names::Renamed,
     /// The cloud folder that every `synced` speaks of.
     pub synced_with: String,
     /// What was last seen in each computer this device syncs with (by its code).
@@ -420,6 +423,7 @@ impl Library {
     /// undoing it. Attached files are looked for in `files_dir`, whatever the backup says.
     pub fn restore_from(&mut self, mut backup: Library, files_dir: &Path) {
         backup.upgrade();
+        crate::names::align(self, &mut backup, false);
         for f in backup.songs.iter_mut().chain(backup.trash.iter_mut().map(|t| &mut t.song)).flat_map(|s| &mut s.files) {
             // older versions gave longer names than `file_name` does: one that is here stays
             let here = Path::new(&f.path).file_name().map(|n| files_dir.join(n)).filter(|p| p.is_file());
@@ -451,6 +455,7 @@ impl Library {
     /// gone is added again. Returns the song's id.
     pub fn save_edit(&mut self, id: u64, uid: &str, base: &str, text: String) -> u64 {
         // the same song may have another id by now, and the id another song
+        let uid = crate::names::current(&self.renamed, uid);
         let found = self.songs.iter().position(|s| s.uid == uid).or_else(|| self.songs.iter().position(|s| s.id == id && s.text == base));
         let Some(i) = found else { return self.add_song(text) };
         if self.songs[i].text != base && self.songs[i].text != text {
