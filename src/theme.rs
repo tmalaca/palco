@@ -132,3 +132,42 @@ pub fn apply(ctx: &egui::Context) {
     .into();
     ctx.set_style(style);
 }
+
+/// The app's icon, drawn here (no image file): a white eighth note on a
+/// rounded square in the app colour. RGBA, `n`×`n`.
+pub fn app_icon(n: u32) -> Vec<u8> {
+    fn seg(p: (f32, f32), a: (f32, f32), b: (f32, f32), r: f32) -> f32 {
+        let (pa, ba) = ((p.0 - a.0, p.1 - a.1), (b.0 - a.0, b.1 - a.1));
+        let h = ((pa.0 * ba.0 + pa.1 * ba.1) / (ba.0 * ba.0 + ba.1 * ba.1)).clamp(0.0, 1.0);
+        ((pa.0 - ba.0 * h).powi(2) + (pa.1 - ba.1 * h).powi(2)).sqrt() - r
+    }
+    let s = n as f32 / 256.0;
+    let mut px = vec![0u8; (n * n * 4) as usize];
+    for y in 0..n {
+        for x in 0..n {
+            let p = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
+            // rounded square
+            let (qx, qy) = ((p.0 - 128.0).abs() - 120.0 + 52.0, (p.1 - 128.0).abs() - 120.0 + 52.0);
+            let bg = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - 52.0;
+            // note head: a tilted ellipse
+            let (dx, dy) = (p.0 - 104.0, p.1 - 186.0);
+            let (c, si) = ((-0.4f32).cos(), (-0.4f32).sin());
+            let (ex, ey) = ((dx * c + dy * si) / 40.0, (-dx * si + dy * c) / 28.0);
+            let head = ((ex * ex + ey * ey).sqrt() - 1.0) * 28.0;
+            let stem = seg(p, (137.0, 186.0), (137.0, 44.0), 8.0);
+            let flag = seg(p, (137.0, 46.0), (184.0, 92.0), 9.0).min(seg(p, (184.0, 92.0), (176.0, 138.0), 9.0));
+            let note = head.min(stem).min(flag);
+            let cover = |d: f32| (0.5 - d * s).clamp(0.0, 1.0);
+            let (a_bg, a_note) = (cover(bg), cover(note));
+            // a soft light from the top
+            let t = p.1 / 256.0;
+            let base = [APP_COLOR.r() as f32 * (1.08 - 0.25 * t), APP_COLOR.g() as f32 * (1.08 - 0.25 * t), APP_COLOR.b() as f32 * (1.08 - 0.25 * t)];
+            let i = ((y * n + x) * 4) as usize;
+            for k in 0..3 {
+                px[i + k] = (base[k].min(255.0) * (1.0 - a_note) + 255.0 * a_note) as u8;
+            }
+            px[i + 3] = (a_bg * 255.0) as u8;
+        }
+    }
+    px
+}

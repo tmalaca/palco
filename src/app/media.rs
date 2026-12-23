@@ -420,7 +420,7 @@ impl PalcoApp {
         }
     }
 
-    fn files_dir(&self) -> PathBuf {
+    pub(super) fn files_dir(&self) -> PathBuf {
         self.files_dir.clone().unwrap_or_else(|| std::env::temp_dir().join("palco-anexos"))
     }
 

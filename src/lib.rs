@@ -14,6 +14,10 @@ pub mod i18n;
 pub mod importer;
 pub mod pdfout;
 pub mod pdftext;
+pub mod studio;
+pub mod sync;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod studio_engine;
 pub mod player;
 pub mod sheet;
 pub mod song;

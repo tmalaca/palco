@@ -197,6 +197,14 @@ pub struct Settings {
     pub metronome_sound: usize,
     // tuner instrument (index into audio::TUNINGS; 0 chromatic)
     pub tuner_instrument: usize,
+    // computer and tablet sync: this device's code, the computer's pairing code,
+    // serve other devices (computer), last computer and code used (tablet), sync on start
+    pub sync_device: String,
+    pub sync_pin: String,
+    pub sync_serve: bool,
+    pub sync_last: String,
+    pub sync_last_pin: String,
+    pub sync_auto: bool,
 }
 
 impl Default for Settings {
@@ -269,6 +277,12 @@ impl Default for Settings {
             language: 0,
             metronome_sound: 0,
             tuner_instrument: 0,
+            sync_device: String::new(),
+            sync_pin: String::new(),
+            sync_serve: cfg!(not(any(target_os = "android", target_os = "ios"))),
+            sync_last: String::new(),
+            sync_last_pin: String::new(),
+            sync_auto: false,
         }
     }
 }
@@ -307,6 +321,8 @@ pub struct Library {
     pub last_backup: u64,
     /// Named copies of the settings (OpenSong "Profiles"), e.g. one per musician.
     pub profiles: Vec<(String, Settings)>,
+    /// Fingerprints of the last sync with each other device (by its code).
+    pub sync_bases: std::collections::BTreeMap<String, crate::sync::Base>,
 }
 
 pub fn unix_now() -> u64 {
@@ -358,7 +374,7 @@ impl Library {
     pub fn add_song(&mut self, text: String) -> u64 {
         self.next_id += 1;
         let id = self.next_id;
-        self.songs.push(Song { id, text, favorite: false, notes: String::new(), transpose: 0, drawings: Vec::new(), rating: 0, files: Vec::new(), sheet: false, bookmarks: Vec::new(), links: Vec::new(), urls: Vec::new(), zoom: None });
+        self.songs.push(Song { id, text, favorite: false, notes: String::new(), transpose: 0, drawings: Vec::new(), rating: 0, files: Vec::new(), sheet: false, bookmarks: Vec::new(), links: Vec::new(), urls: Vec::new(), zoom: None, uid: crate::sync::new_uid() });
         id
     }
 

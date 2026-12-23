@@ -44,6 +44,9 @@ pub struct Song {
     /// This song's own text size (magnifier or pinch); none = the general size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<f32>,
+    /// Permanent code that stays the same on every device (for syncing).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uid: String,
 }
 
 /// A file attached to a song.

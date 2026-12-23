@@ -5,8 +5,11 @@ mod connect;
 mod extras;
 mod media;
 mod panels;
+mod pcsync;
 mod present;
 mod stage;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod studio;
 mod tools;
 
 use crate::i18n::tr;
@@ -53,6 +56,8 @@ pub(crate) enum Panel {
     Midi,
     /// copy of the library on a WebDAV server (Nextcloud...)
     Cloud,
+    /// computer and tablet: same library over the WiFi, and control
+    Sync,
     /// find and replace in every song
     Replace,
     /// songs played, most first (CCLI report)
@@ -214,6 +219,9 @@ pub struct PalcoApp {
     zoom_menu: Option<Rect>,
     /// the typeface in use (classic or not), to change it when the setting does
     fonts_classic: Option<bool>,
+    /// Estúdio IA (computer)
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    studio: studio::StudioState,
     next_token: i64,
     desktop_pick: Option<media::PickFor>,
     /// songs just read from files with several songs, and the name offered for their set
@@ -235,6 +243,7 @@ pub struct PalcoApp {
     /// where attached files are kept
     files_dir: Option<PathBuf>,
     pub(crate) conn: connect::ConnState,
+    pub(crate) sync: pcsync::SyncState,
     pub(crate) present: present::PresentState,
     pub(crate) tools: tools::ToolsState,
     /// Tag being typed in the star (organizer) panel.
@@ -342,6 +351,8 @@ impl PalcoApp {
             view_menu: None,
             zoom_menu: None,
             fonts_classic: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            studio: Default::default(),
             next_token: 0,
             desktop_pick: None,
             pdf_set: None,
@@ -359,6 +370,7 @@ impl PalcoApp {
             battery_at: None,
             files_dir: if shot { Some(std::env::temp_dir().join("palco-shot-anexos")) } else { launch.data_dir.clone().map(|d| d.join("anexos")) },
             conn: Default::default(),
+            sync: Default::default(),
             present: Default::default(),
             tools: Default::default(),
             page: 0,
@@ -505,6 +517,7 @@ impl PalcoApp {
             }
             Some("midi") => app.panel = Some(Panel::Midi),
             Some("cloud") => app.panel = Some(Panel::Cloud),
+            Some("sync") => app.panel = Some(Panel::Sync),
             // page view checks (screenshot only, never saved)
             Some("page2") if shot => app.page = 1,
             Some("fitpage") if shot => app.lib.settings.fit_page = true,
@@ -545,6 +558,23 @@ impl PalcoApp {
             // the view-mode menu open (placed under its button on the first frame)
             Some("viewmenu") => app.view_menu = Some(Rect::NOTHING),
             Some("zoommenu") => app.zoom_menu = Some(Rect::NOTHING),
+            // Estúdio IA: the start screen, or a finished analysis from a dump
+            // made by the engine ("studiodump:<folder>|<recording>")
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Some("studio") => app.open_studio(None),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Some(o) if o.starts_with("studiodump:") => {
+                let rest = &o["studiodump:".len()..];
+                let (dir, rec) = rest.split_once('|').unwrap_or((rest, ""));
+                let dir = std::path::PathBuf::from(dir);
+                let raw = |n: &str| std::fs::read(dir.join(n)).unwrap_or_default().chunks(4).filter(|c| c.len() == 4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<f32>>();
+                let words: Vec<crate::studio::Word> = serde_json::from_slice(&std::fs::read(dir.join("words.json")).unwrap_or_default()).unwrap_or_default();
+                let (mix, voice) = (raw("mix.f32"), raw("voice.f32"));
+                app.open_studio((!rec.is_empty()).then(|| std::path::PathBuf::from(rec)));
+                if !mix.is_empty() {
+                    app.studio_show(crate::studio::analyse(&mix, Some(&voice), 44_100, words));
+                }
+            }
             Some("stage") | Some("stage2") => {
                 app.lib.settings.stage_mode = true;
                 app.lib.settings.section_colors = true;
@@ -3200,6 +3230,7 @@ impl eframe::App for PalcoApp {
         self.inject_pending_text(ctx);
         extras::LEFT_HANDED.store(self.lib.settings.left_handed, std::sync::atomic::Ordering::Relaxed);
         self.keyboard(ctx, now);
+        self.pcsync_tick(ctx, now);
         // Keep clear of the phone's/tablet's system bars.
         let screen = ctx.screen_rect();
         let safe = safe_rect(ctx);
@@ -3213,6 +3244,24 @@ impl eframe::App for PalcoApp {
             self.menubar(ctx, now);
             self.view_menu_popup(ctx);
             self.zoom_menu_popup(ctx);
+        }
+        // Estúdio IA takes the whole window (computer)
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if self.studio.open {
+            self.studio_view(ctx, now);
+            self.panels(ctx, now);
+            self.overlays(ctx, now);
+            self.save_if_dirty();
+            self.handle_screenshot(ctx);
+            return;
+        }
+        // an audio file dropped on the window opens it in the Studio
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+            if let Some(p) = dropped.into_iter().find(|p| crate::sheet::kind_of(p) == crate::sheet::FileKind::Audio) {
+                self.open_studio(Some(p));
+            }
         }
         // pinch with two fingers (or Ctrl + wheel) on the song: text size
         if self.current.is_some() && self.panel.is_none() && !self.songs_open && !self.drawing {

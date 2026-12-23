@@ -63,6 +63,7 @@ impl PalcoApp {
             Panel::Band => tr("Ligar à banda"),
             Panel::Midi => "MIDI",
             Panel::Cloud => tr("Nuvem (WebDAV)"),
+            Panel::Sync => tr("Computador e tablet"),
             Panel::Replace => tr("Procurar e substituir"),
             Panel::Usage => tr("Mais tocadas"),
             Panel::Profiles => tr("Perfis"),
@@ -76,6 +77,7 @@ impl PalcoApp {
             Panel::Band => self.band_panel(ui, now),
             Panel::Midi => self.midi_panel(ui, now),
             Panel::Cloud => self.cloud_panel(ui, now),
+            Panel::Sync => self.sync_panel(ui, now),
             Panel::Replace => self.replace_panel(ui, now),
             Panel::Usage => self.usage_panel(ui, now),
             Panel::Profiles => self.profiles_panel(ui, now),
@@ -409,6 +411,10 @@ impl PalcoApp {
         if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
             self.start_pick(super::media::PickFor::NewSongs);
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if menu_row(ui, tr("Estúdio IA: criar a partir de uma gravação (MP3, WAV)"), "›").clicked() {
+            self.open_studio(None);
+        }
         if menu_row(ui, tr("Ficheiros desta música (partitura, áudio)"), "›").clicked() {
             self.panel = Some(Panel::Attachments);
         }
@@ -463,6 +469,7 @@ impl PalcoApp {
             self.dirty = true;
         }
         for (label, p) in [
+            (tr("Computador e tablet (sincronizar e controlar)"), Panel::Sync),
             (tr("Ligar à banda (líder e seguidores)"), Panel::Band),
             ("MIDI", Panel::Midi),
             (tr("Nuvem (WebDAV / Nextcloud)"), Panel::Cloud),
@@ -1031,6 +1038,11 @@ impl PalcoApp {
         }
         if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
             self.start_pick(super::media::PickFor::NewSongs);
+            return;
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if menu_row(ui, tr("Estúdio IA: criar a partir de uma gravação (MP3, WAV)"), "›").clicked() {
+            self.open_studio(None);
             return;
         }
         group_label(ui, tr("Colar texto"));

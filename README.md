@@ -10,16 +10,26 @@ screens and grows into a two-pane style on tablets and desktops.
 
 Also: sheet music (PDF and images) with half-page turns and repeat links, backing tracks, pad,
 drum machine, rehearsal recorder, band link over WiFi (leader and followers), MIDI pedals,
-WebDAV cloud sync, a lyrics projector for a TV or second screen, stage mode (one section at a
+WebDAV cloud sync, computer–tablet sync over WiFi, an AI Studio on the computer (recording → chord chart), a lyrics projector for a TV or second screen, stage mode (one section at a
 time, with the projector following along), find and replace, CCLI usage report and settings profiles.
 
 | Song | Library | Stage mode | Settings (French) |
 |---|---|---|---|
 | ![song](screenshots/song.png) | ![library](screenshots/library.png) | ![stage](screenshots/stage-mode.png) | ![settings](screenshots/settings-french.png) |
 
-Download the Android app (APK) from the Releases page.
+Download the Android app (APK) and the Linux computer version (`palco-<version>-linux-x86_64.tar.gz`: unpack, run `./install.sh`) from the Releases page. A Windows version is planned.
 
 ## What's new
+
+### 0.4.0
+
+- **Computer version (Linux; Windows to follow)**: the same app opens in a wide window on the PC, with a menu entry and icon (`packaging/linux/make-package.sh` builds the package).
+- **AI Studio (computer)**: give it an MP3/WAV (drop it on the window) or paste a link (YouTube and other sites, through yt-dlp). It separates the voice from the instruments, writes down the words, finds tempo, key, time and chords, and guesses the parts. Then it asks whether its chorus is right and you mark verses, chorus, bridge, solo… by dragging over the waveform with the mouse. "Create the song" adds the chord chart with the recording attached (and, if wanted, a copy without the voice for playing along).
+- **AI Studio on the graphics card**: the voice separation and the lyrics run on the computer's graphics card (NVIDIA, AMD or Intel) when there is one — a 3-minute song now takes about 20 seconds instead of nearly four minutes. Without a card it still works on the processor.
+- **AI Studio, better chords and faster**: chords land on the syllable where they change and every line starts with its chord; the analysis skips the instrumental stretches (about a third faster, and fewer invented words).
+- **AI Studio, lyrics from the video**: with a YouTube link, lyrics written in the video's description are found and used (you can check or clear them).
+- **AI Studio, right lyrics**: paste the lyrics you have and the app lays each word where it was sung, keeps your lines, finds chorus, pre-chorus and bridge from the stanzas, and puts the chords above.
+- **Computer and tablet** (Utilities): the same songs, sets and attachments on both over the WiFi, no cloud — pair once with a 4-digit code. A change on one side reaches the other, a deleted song goes to the recycle bin on both, and if both changed the same song both versions are kept. One device can also control the other (same song, page and position).
 
 ### 0.3.0
 
@@ -120,6 +130,33 @@ changing a Java file run `android/build-dex.sh` (needs Java and the Eclipse comp
 The tuner needs the microphone permission (declared in the manifest; allow it in the
 phone's app settings if it is not asked for).
 
+## Computer: AI Studio and sync
+
+The AI Studio runs only on the computer. On first use it downloads two models into
+`~/.local/share/Palco/modelos` (about 640 MB): MDX-Net "Voc_FT" (voice separation, run with ONNX Runtime)
+and Whisper large-v3-turbo (words, run with whisper.cpp). Everything then works offline.
+Links are fetched with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and, for YouTube, [Deno](https://deno.com) (both downloaded on first use); only use
+recordings you have the right to use.
+
+    ./target/release/palco --analyse song.mp3 [models folder] [language]   # chart without the window
+
+Sync between devices: the computer listens on TCP port 48732 and announces itself on UDP 48730
+(the same beacon port as the band link). The tablet sends its library; the computer merges it with
+what both had at the last sync (three-way) and both keep the result.
+
+Graphics card: the default build runs Whisper on the graphics card through Vulkan and the voice
+separation through ONNX Runtime's WebGPU provider (Dawn, BSD-3-Clause; `libwebgpu_dawn.so` /
+`webgpu_dawn.dll` must sit next to the program). Both fall back to the processor; `PALCO_GPU=off`
+forces it, `PALCO_TIMES=1` prints how long each stage takes. Building it needs the Vulkan SDK (`VULKAN_SDK`) and
+libclang (`LIBCLANG_PATH`) for the whisper.cpp bindings; `cargo build --release --no-default-features`
+builds without it. Recent SDKs' `glslc` refuse one of whisper.cpp's shaders when optimising; compile
+that shader without `-O`, drop the repeated `OpExecutionMode … RoundingModeRTE` and run `spirv-opt -O`.
+
+Linux package: `packaging/linux/make-package.sh` → `dist/palco-<version>-linux-x86_64.tar.gz`
+(program, graphics-card library, icon, menu entry, `install.sh` for the user's own folder). The script builds
+whisper.cpp for any PC with AVX2 (`GGML_NATIVE=OFF`) in its own target folder. A Windows build needs a Windows
+machine or the MinGW cross linker (not set up here).
+
 ## Linux sound
 
 The desktop build needs the ALSA development package (`sudo apt install libasound2-dev pkg-config`
@@ -135,4 +172,5 @@ Live check of the internet import (needs network): `cargo test --lib live_ -- --
 
 ## Credits
 
+- AI Studio, downloaded when first used (not part of this repository): [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with [Dawn](https://dawn.googlesource.com/dawn) for the graphics card (BSD-3-Clause, shipped with the computer version); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT); [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense); [Deno](https://github.com/denoland/deno) (MIT).
 - [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).

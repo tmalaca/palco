@@ -288,7 +288,7 @@ pub fn open_source(path: &Path, out_rate: u32) -> Result<(Source, f32), String> 
 
 impl Source {
     /// Decode the next packet into stereo frames at the output rate; None at the end.
-    fn next(&mut self, out: &mut Vec<[f32; 2]>) -> Option<()> {
+    pub(crate) fn next(&mut self, out: &mut Vec<[f32; 2]>) -> Option<()> {
         use symphonia::core::audio::SampleBuffer;
         use symphonia::core::errors::Error;
         loop {

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Palco
+GenericName=Songbook
+Comment=Chord charts, sets and an AI studio that turns a recording into a chart
+Comment[pt]=Cifras, alinhamentos e um estúdio IA que transforma uma gravação numa cifra
+Exec=palco
+Icon=palco
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=chords;lyrics;songbook;setlist;chordpro;
+StartupWMClass=palco

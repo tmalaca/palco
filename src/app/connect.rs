@@ -44,6 +44,8 @@ pub(crate) struct ConnState {
     inbox: Option<Receiver<BandState>>,
     follower_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub leaders: Arc<Mutex<Vec<(String, String, f64)>>>,
+    /// computers offering to sync (name, address, last heard)
+    pub sync_servers: Arc<Mutex<Vec<(String, String, f64)>>>,
     beacon_listen: bool,
     pub ip_text: String,
     pub take_songs: bool,
@@ -156,8 +158,8 @@ fn start_follower(addr: String, stop: Arc<std::sync::atomic::AtomicBool>) -> Rec
     rx
 }
 
-/// Listen for leaders' announcements.
-fn listen_beacons(list: Arc<Mutex<Vec<(String, String, f64)>>>) {
+/// Listen for leaders' and sync computers' announcements.
+fn listen_beacons(leaders: Arc<Mutex<Vec<(String, String, f64)>>>, syncs: Arc<Mutex<Vec<(String, String, f64)>>>) {
     std::thread::spawn(move || {
         let Ok(sock) = UdpSocket::bind(("0.0.0.0", BEACON_PORT)) else { return };
         let start = std::time::Instant::now();
@@ -165,9 +167,11 @@ fn listen_beacons(list: Arc<Mutex<Vec<(String, String, f64)>>>) {
         while let Ok((n, from)) = sock.recv_from(&mut buf) {
             let msg = String::from_utf8_lossy(&buf[..n]).to_string();
             let mut it = msg.splitn(3, ' ');
-            if it.next() != Some("PALCO1") {
-                continue;
-            }
+            let list = match it.next() {
+                Some("PALCO1") => &leaders,
+                Some(crate::sync::BEACON) => &syncs,
+                _ => continue,
+            };
             let port = it.next().unwrap_or("48731");
             let name = it.next().unwrap_or(tr("Líder")).to_string();
             let addr = format!("{}:{port}", from.ip());
@@ -469,6 +473,55 @@ impl PalcoApp {
         }
     }
 
+    /// Start hearing the other devices' announcements (once).
+    pub(super) fn listen_for_devices(&mut self) {
+        if !self.conn.beacon_listen {
+            self.conn.beacon_listen = true;
+            listen_beacons(self.conn.leaders.clone(), self.conn.sync_servers.clone());
+        }
+    }
+
+    /// Become the leader: the other devices show what this one shows.
+    pub(super) fn band_lead(&mut self, now: f64) {
+        if self.conn.role != 0 {
+            return;
+        }
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let clients = Arc::new(Mutex::new(Vec::new()));
+        let name = if self.lib.settings.band_name.is_empty() { "Palco".to_string() } else { self.lib.settings.band_name.clone() };
+        match start_leader(name, stop.clone(), clients.clone()) {
+            Ok(()) => {
+                self.conn.role = 1;
+                self.conn.leader_stop = Some(stop);
+                self.conn.leader_clients = Some(clients);
+                self.conn.last_sent = None;
+            }
+            Err(e) => self.toast(e, now),
+        }
+    }
+
+    /// Follow the leader at `addr`.
+    pub(super) fn band_follow(&mut self, addr: String) {
+        if self.conn.role != 0 {
+            self.band_stop();
+        }
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.conn.inbox = Some(start_follower(addr.clone(), stop.clone()));
+        self.conn.follower_stop = Some(stop);
+        self.conn.role = 2;
+        self.conn.status = crate::tf!("A ligar a {addr}…");
+    }
+
+    /// Stop leading or following.
+    pub(super) fn band_stop(&mut self) {
+        for s in [self.conn.leader_stop.take(), self.conn.follower_stop.take()].into_iter().flatten() {
+            s.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.conn.leader_clients = None;
+        self.conn.inbox = None;
+        self.conn.role = 0;
+    }
+
     fn follow(&mut self, st: BandState, now: f64) {
         self.conn.status = crate::tf!("A seguir {}", if st.from.is_empty() { tr("o líder") } else { &st.from });
         if let Some((at, m)) = &st.msg {
@@ -530,24 +583,10 @@ impl PalcoApp {
         match self.conn.role {
             0 => {
                 if primary_button(ui, tr("Ser o líder (os outros seguem este)"), APP_COLOR) {
-                    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                    let clients = Arc::new(Mutex::new(Vec::new()));
-                    let name = if self.lib.settings.band_name.is_empty() { "Palco".to_string() } else { self.lib.settings.band_name.clone() };
-                    match start_leader(name, stop.clone(), clients.clone()) {
-                        Ok(()) => {
-                            self.conn.role = 1;
-                            self.conn.leader_stop = Some(stop);
-                            self.conn.leader_clients = Some(clients);
-                            self.conn.last_sent = None;
-                        }
-                        Err(e) => self.toast(e, now),
-                    }
+                    self.band_lead(now);
                 }
                 group_label(ui, tr("Seguir um líder"));
-                if !self.conn.beacon_listen {
-                    self.conn.beacon_listen = true;
-                    listen_beacons(self.conn.leaders.clone());
-                }
+                self.listen_for_devices();
                 let leaders = self.conn.leaders.lock().map(|l| l.clone()).unwrap_or_default();
                 let mut pick = None;
                 for (name, addr, _) in &leaders {
@@ -566,11 +605,7 @@ impl PalcoApp {
                 });
                 ui.checkbox(&mut self.conn.take_songs, tr("Receber as músicas que este aparelho não tem"));
                 if let Some(addr) = pick {
-                    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                    self.conn.inbox = Some(start_follower(addr.clone(), stop.clone()));
-                    self.conn.follower_stop = Some(stop);
-                    self.conn.role = 2;
-                    self.conn.status = crate::tf!("A ligar a {addr}…");
+                    self.band_follow(addr);
                 }
             }
             1 => {
@@ -580,11 +615,7 @@ impl PalcoApp {
                     ui.label(crate::tf!("{} aparelho(s) a seguir", self.conn.followers));
                 });
                 if primary_button(ui, tr("Parar de liderar"), SECONDARY) {
-                    if let Some(s) = self.conn.leader_stop.take() {
-                        s.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    self.conn.leader_clients = None;
-                    self.conn.role = 0;
+                    self.band_stop();
                 }
             }
             _ => {
@@ -593,11 +624,7 @@ impl PalcoApp {
                     ui.label(&self.conn.status);
                 });
                 if primary_button(ui, tr("Deixar de seguir"), SECONDARY) {
-                    if let Some(s) = self.conn.follower_stop.take() {
-                        s.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    self.conn.inbox = None;
-                    self.conn.role = 0;
+                    self.band_stop();
                 }
             }
         }

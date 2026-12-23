@@ -1,6 +1,6 @@
 [package]
 name = "palco"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
 license = "MIT"
@@ -13,6 +13,14 @@ crate-type = ["rlib", "cdylib"]
 [[bin]]
 name = "palco"
 path = "src/main.rs"
+
+[features]
+default = ["gpu"]
+# AI Studio on the computer's graphics card (NVIDIA, AMD, Intel): words through
+# Vulkan, voice separation through WebGPU (the program then needs the
+# libwebgpu_dawn library next to it); falls back to the processor when there is none. Building it needs
+# the Vulkan SDK (VULKAN_SDK set); build with --no-default-features without it.
+gpu = ["whisper-rs/vulkan", "ort/webgpu"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -31,11 +39,20 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Backing tracks: MP3, WAV, OGG, FLAC, AAC/M4A decoded in pure Rust.
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis", "flac", "aac", "isomp4"] }
+# Studio: spectra for tempo, chords and parts (pure Rust).
+rustfft = "6"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # MIDI pedals and keyboards on computers and iPhone/iPad (Android uses its own MIDI service).
 midir = "0.11"
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+
+# Studio on computers: voice separation (ONNX Runtime) and sung words (whisper.cpp),
+# native file dialogs.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+whisper-rs = "0.16"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls"] }
+rfd = "0.18"
 
 # Android draws with wgpu (Vulkan, or OpenGL ES as fallback), like egui's own Android example.
 [target.'cfg(target_os = "android")'.dependencies]
