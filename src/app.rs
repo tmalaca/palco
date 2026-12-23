@@ -749,6 +749,10 @@ impl PalcoApp {
 impl eframe::App for PalcoApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
+        // A frame drawn while Android resizes the surface is dropped and nobody asks for
+        // another: a still screen would stay black until touched.
+        #[cfg(target_os = "android")]
+        ctx.request_repaint_after(std::time::Duration::from_millis(500));
         crate::i18n::set_language(self.lib.settings.language);
         crate::motion::set_reduced(self.lib.settings.reduce_motion);
         if self.fonts_classic != Some(self.lib.settings.classic_font) {

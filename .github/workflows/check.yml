@@ -97,14 +97,21 @@ jobs:
           done
           adb shell input keyevent 82
           adb install dist/beta/Palco-x86_64.apk
+          # running is not enough: a black screen makes a picture of some 20 kB
+          drawn() {
+            for try in $(seq 15); do
+              sleep 2
+              adb exec-out screencap -p > "$1"
+              if [ "$(stat -c %s "$1")" -gt 60000 ]; then echo "$1 drawn on try $try"; return; fi
+            done
+            echo "$1 stayed empty"; return 1
+          }
           adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
-          sleep 12
-          adb exec-out screencap -p > android.png
+          drawn android.png
           adb shell pidof com.tmalaca.palco
           adb shell am force-stop com.tmalaca.palco
           adb shell am start -W -a android.intent.action.VIEW -d palco://join/192.168.10.3 com.tmalaca.palco
-          sleep 5
-          adb exec-out screencap -p > invitation.png
+          drawn invitation.png
           adb shell pidof com.tmalaca.palco
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
