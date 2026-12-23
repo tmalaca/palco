@@ -1,7 +1,8 @@
 //! Studio engine (computer only): reads the recording, separates the voice
 //! with an MDX-Net model (ONNX Runtime), writes down the sung words with
 //! Whisper (whisper.cpp), then hands everything to `studio::analyse`.
-//! The two models are downloaded once into the app's folder.
+//! The chords come from the ChordMini model (MIT). The models are
+//! downloaded once into the app's folder.
 
 use crate::i18n::tr;
 use crate::studio::{self, Analysis, Word};
@@ -16,9 +17,11 @@ use std::sync::Arc;
 pub const RATE: u32 = 44_100;
 
 /// The models: (file name, where to get it, about how many MB).
-pub const MODELS: [(&str, &str, u32); 2] = [
+pub const MODELS: [(&str, &str, u32); 3] = [
     ("UVR-MDX-NET-Voc_FT.onnx", "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Voc_FT.onnx", 67),
     ("ggml-large-v3-turbo-q5_0.bin", "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin", 574),
+    // ChordMini's BTC chord model (MIT, github.com/ptnghia-j/ChordMini), turned into ONNX
+    ("chordmini-btc.onnx", "https://github.com/cp1975-byte/palco/releases/download/models-1/chordmini-btc.onnx", 13),
 ];
 
 pub fn models_dir(data_dir: &Path) -> PathBuf {
@@ -606,6 +609,39 @@ pub fn transcribe(model: &Path, audio16k: &[f32], language: Option<&str>, relist
     Ok(words)
 }
 
+// ------------------------------------------------------------ chords (ChordMini)
+
+/// ChordMini's chord model: 108 frames of `studio::cqt_features` in, each
+/// frame's chances for 170 chords out, folded into ours.
+pub fn chord_frames(path: &Path, mix: &[f32], rate: u32, threads: usize) -> Result<studio::FrameChords, String> {
+    const T: usize = 108;
+    const B: usize = studio::CQT_BINS;
+    let feats = studio::cqt_features(mix, rate);
+    let n = feats.len();
+    if n == 0 {
+        return Ok(studio::FrameChords { dt: studio::CQT_DT, probs: Vec::new() });
+    }
+    let env = ort::init().with_name("palco-chords").build().map_err(|e| e.to_string())?;
+    let mut builder = ort::session::Session::builder(&env).map_err(|e| e.to_string())?.with_intra_threads(threads).map_err(|e| e.to_string())?;
+    let mut session = builder.commit_from_file(path).map_err(|e| e.to_string())?;
+    let mut probs = Vec::with_capacity(n);
+    // a few windows at a time (the last one padded with silence)
+    for chunk in feats.chunks(T * 8) {
+        let windows = chunk.len().div_ceil(T);
+        let mut input = vec![0f32; windows * T * B];
+        for (i, row) in chunk.iter().enumerate() {
+            input[i * B..(i + 1) * B].copy_from_slice(row);
+        }
+        let tensor = ort::value::TensorRef::from_array_view(([windows, T, B], &input[..])).map_err(|e| e.to_string())?;
+        let outputs = session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
+        let (_, out) = outputs[0].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
+        for i in 0..chunk.len() {
+            probs.push(studio::chordmini_states(&out[i * 170..(i + 1) * 170]));
+        }
+    }
+    Ok(studio::FrameChords { dt: studio::CQT_DT, probs })
+}
+
 // ------------------------------------------------------------ the whole job
 
 pub struct Options {
@@ -694,7 +730,13 @@ fn run(path: &Path, opts: &Options, cancel: &Arc<AtomicBool>, tx: &Sender<Msg>) 
         let _ = std::fs::write(dir.join("words.json"), serde_json::to_vec(&words).unwrap_or_default());
     }
     step("A procurar os acordes, o tempo e o refrão…", 0.92);
-    let a = studio::analyse(&mix, Some(&voice), RATE, words);
+    let chords_model = opts.models.join(MODELS[2].0);
+    let frames = if chords_model.is_file() {
+        chord_frames(&chords_model, &mix, RATE, threads).map_err(|e| eprintln!("chord model: {e}")).ok()
+    } else {
+        None
+    };
+    let a = studio::analyse_with(&mix, Some(&voice), RATE, words, frames.as_ref());
     if times {
         eprintln!("\n[{:6.1} s] done", t0.elapsed().as_secs_f32());
     }

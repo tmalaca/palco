@@ -27,6 +27,8 @@ pub enum Icon {
     ViewSheet,
     /// magnifier: text size
     Zoom,
+    /// a wrench: edit the song
+    Edit,
 }
 
 #[derive(Clone)]
@@ -198,6 +200,20 @@ pub fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, col: Color32) {
             p.line_segment([pos2(c.x, c.y - 5.0), pos2(c.x, c.y + 6.0)], st);
         }
         Icon::Star => draw_star(p, c, 10.5, col, false),
+        Icon::Edit => {
+            // a wrench: a handle, and an open ring at its top-right end
+            p.line_segment([pos2(c.x - 8.5, c.y + 8.5), pos2(c.x + 1.5, c.y - 1.5)], Stroke::new(4.2_f32, col));
+            p.circle_filled(pos2(c.x - 8.5, c.y + 8.5), 2.1, col);
+            let head = pos2(c.x + 4.5, c.y - 4.5);
+            let gap = std::f32::consts::FRAC_PI_4 * -1.0; // the jaw opens towards the top-right
+            let pts: Vec<Pos2> = (0..=24)
+                .map(|k| {
+                    let a = gap + 0.55 + k as f32 / 24.0 * (std::f32::consts::TAU - 1.1);
+                    pos2(head.x + 5.2 * a.cos(), head.y + 5.2 * a.sin())
+                })
+                .collect();
+            p.add(Shape::line(pts, Stroke::new(3.4_f32, col)));
+        }
         Icon::Message => {
             p.rect_stroke(Rect::from_center_size(pos2(c.x, c.y - 2.0), vec2(20.0, 14.0)), CornerRadius::same(5), st, egui::StrokeKind::Middle);
             p.add(Shape::convex_polygon(vec![pos2(c.x - 5.0, c.y + 4.0), pos2(c.x + 1.0, c.y + 4.0), pos2(c.x - 6.0, c.y + 10.0)], col, Stroke::NONE));

@@ -143,7 +143,7 @@ Ordenado	Sorted	Trié	Ordenado
 Toque nas músicas da pasta "{p}" pela ordem que quer. Toque outra vez para tirar.	Tap the songs of the folder "{p}" in the order you want. Tap again to remove.	Touchez les chansons du dossier « {p} » dans l'ordre voulu. Touchez à nouveau pour retirer.	Toque las canciones de la carpeta «{p}» en el orden que quiera. Toque otra vez para quitar.
 Toque nas músicas pela ordem que quer. Toque outra vez para tirar.	Tap the songs in the order you want. Tap again to remove.	Touchez les chansons dans l'ordre voulu. Touchez à nouveau pour retirer.	Toque las canciones en el orden que quiera. Toque otra vez para quitar.
  · {} (+{m} sem duração)	 · {} (+{m} without duration)	 · {} (+{m} sans durée)	 · {} (+{m} sin duración)
-{} músicas{time} · arraste as riscas à direita para mudar a ordem · toque sem largar para mais opções	{} songs{time} · drag the lines on the right to reorder · touch and hold for more options	{} chansons{time} · faites glisser les traits à droite pour réordonner · appui long pour plus d'options	{} canciones{time} · arrastre las rayas de la derecha para reordenar · mantenga pulsado para más opciones
+{} músicas{time} · arraste as riscas à direita para mudar a ordem	{} songs{time} · drag the lines on the right to reorder	{} chansons{time} · faites glisser les traits à droite pour réordonner	{} canciones{time} · arrastre las rayas de la derecha para reordenar
 Pesquisar em "{p}"	Search in "{p}"	Rechercher dans « {p} »	Buscar en «{p}»
 Pesquisar na biblioteca	Search the library	Rechercher dans la bibliothèque	Buscar en la biblioteca
 Pesquisar nesta pasta	Search this folder	Rechercher dans ce dossier	Buscar en esta carpeta
@@ -899,3 +899,27 @@ Uma cópia completa (músicas, alinhamentos, partituras e faixas) num só fichei
 Restaurar de um ficheiro (Google Drive, Dropbox…)	Restore from a file (Google Drive, Dropbox…)	Restaurer depuis un fichier (Google Drive, Dropbox…)	Restaurar desde un archivo (Google Drive, Dropbox…)
 Guardar cópia de segurança	Save backup	Enregistrer la sauvegarde	Guardar copia de seguridad
 Não foi possível ler a cópia	The backup could not be read	La sauvegarde n'a pas pu être lue	No se pudo leer la copia
+Confira onde ficou cada acorde: arraste-o com o rato para a sílaba onde muda. Pode ouvir a gravação enquanto acerta.	Check where each chord landed: drag it with the mouse to the syllable where it changes. You can listen to the recording while you fix them.	Vérifiez où chaque accord est tombé : faites-le glisser à la souris sur la syllabe où il change. Vous pouvez écouter l'enregistrement pendant ce temps.	Compruebe dónde quedó cada acorde: arrástrelo con el ratón a la sílaba donde cambia. Puede escuchar la grabación mientras lo corrige.
+Está certo, criar a música	It's right, create the song	C'est bon, créer la chanson	Está bien, crear la canción
+Voltar	Back	Retour	Volver
+Parar	Stop	Arrêter	Parar
+Arraste um acorde para o mudar de sítio. Toque numa letra para pôr um acorde, ou num acorde para o apagar ou trocar.	Drag a chord to move it. Touch a letter to put a chord there, or a chord to delete or change it.	Faites glisser un accord pour le déplacer. Touchez une lettre pour y mettre un accord, ou un accord pour le supprimer ou le changer.	Arrastre un acorde para moverlo. Toque una letra para poner un acorde, o un acorde para borrarlo o cambiarlo.
+Acorde {c}:	Chord {c}:	Accord {c} :	Acorde {c}:
+ou trocar por:	or change to:	ou changer pour :	o cambiar por:
+Pôr um acorde aqui:	Put a chord here:	Mettre un accord ici :	Poner un acorde aquí:
+outro, ex.: Bm7	another, e.g. Bm7	autre, ex. : Bm7	otro, ej.: Bm7
+Escrever o texto	Edit the text	Modifier le texte	Editar el texto
+Mover acordes com o dedo	Move chords with your finger	Déplacer les accords du doigt	Mover acordes con el dedo
+Arraste cada acorde para a sílaba certa	Drag each chord to the right syllable	Faites glisser chaque accord sur la bonne syllabe	Arrastre cada acorde a la sílaba correcta
+Arraste um acorde com o rato para o mudar de sítio. Clique numa letra para pôr um acorde, ou num acorde para o apagar ou trocar.	Drag a chord with the mouse to move it. Click a letter to put a chord there, or a chord to delete or change it.	Faites glisser un accord à la souris pour le déplacer. Cliquez sur une lettre pour y mettre un accord, ou sur un accord pour le supprimer ou le changer.	Arrastre un acorde con el ratón para moverlo. Haga clic en una letra para poner un acorde, o en un acorde para borrarlo o cambiarlo.
+Mover acordes com o rato	Move chords with the mouse	Déplacer les accords à la souris	Mover acordes con el ratón
+Pasta:	Folder:	Dossier :	Carpeta:
+Já está em "{name}"	Already in "{name}"	Déjà dans « {name} »	Ya está en "{name}"
+Adicionada a "{name}" como n.º {n}	Added to "{name}" as no. {n}	Ajoutée à « {name} » en n° {n}	Añadida a "{name}" como n.º {n}
+Mantenha o dedo numa música para mais opções (editar, favorita, pasta, alinhamento…).	Hold your finger on a song for more options (edit, favourite, folder, set…).	Gardez le doigt sur une chanson pour plus d'options (modifier, favori, dossier, liste…).	Mantenga el dedo en una canción para más opciones (editar, favorita, carpeta, lista…).
+Clique com o botão direito numa música para mais opções (editar, favorita, pasta, alinhamento…).	Right-click a song for more options (edit, favourite, folder, set…).	Clic droit sur une chanson pour plus d'options (modifier, favori, dossier, liste…).	Haga clic derecho en una canción para más opciones (editar, favorita, carpeta, lista…).
+Enviar para o Cifra Club	Send to Cifra Club	Envoyer à Cifra Club	Enviar a Cifra Club
+Copia a cifra com os acordes por cima da letra e abre a página do Cifra Club onde se enviam cifras: cole-a lá.	Copies the chart with the chords above the lyrics and opens Cifra Club's page for sending charts: paste it there.	Copie la grille avec les accords au-dessus des paroles et ouvre la page de Cifra Club pour envoyer des grilles : collez-la là.	Copia el cifrado con los acordes sobre la letra y abre la página de Cifra Club para enviar cifrados: péguelo allí.
+Cifra copiada. No Cifra Club, entre na sua conta e cole-a no campo da cifra.	Chart copied. On Cifra Club, sign in and paste it in the chart box.	Grille copiée. Sur Cifra Club, connectez-vous et collez-la dans la case de la grille.	Cifrado copiado. En Cifra Club, inicie sesión y péguelo en el campo del cifrado.
+Um separa a voz dos instrumentos, outro escreve a letra e outro reconhece os acordes. São cerca de {mb} MB, só uma vez; depois tudo funciona sem internet, neste computador.	One separates the voice from the instruments, another writes the lyrics and another recognises the chords. About {mb} MB, only once; after that everything works offline, on this computer.	L'un sépare la voix des instruments, un autre écrit les paroles et un autre reconnaît les accords. Environ {mb} Mo, une seule fois ; ensuite tout fonctionne sans internet, sur cet ordinateur.	Uno separa la voz de los instrumentos, otro escribe la letra y otro reconoce los acordes. Unos {mb} MB, solo una vez; después todo funciona sin internet, en este ordenador.
+Versão {v}	Version {v}	Version {v}	Versión {v}

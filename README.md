@@ -10,7 +10,7 @@ screens and grows into a two-pane style on tablets and desktops.
 
 Also: sheet music (PDF and images) with half-page turns and repeat links, backing tracks, pad,
 drum machine, rehearsal recorder, band link over WiFi (leader and followers), MIDI pedals,
-WebDAV cloud sync, computer–tablet sync over WiFi, an AI Studio on the computer (recording → chord chart), a lyrics projector for a TV or second screen, stage mode (one section at a
+WebDAV cloud sync, computer–tablet sync over WiFi, an AI Studio on the computer (recording → chord chart, with the chords checked by dragging them), a lyrics projector for a TV or second screen, stage mode (one section at a
 time, with the projector following along), find and replace, CCLI usage report and settings profiles.
 
 | Song | Library | Stage mode | Settings (French) |
@@ -20,6 +20,33 @@ time, with the projector following along), find and replace, CCLI usage report a
 Download from the Releases page: the Android app (APK); for Linux the `.deb` (Ubuntu, Debian, Mint, Pop!_OS), `.rpm` (Fedora, openSUSE), `.AppImage` (any distribution: make it executable and open it), the Arch package or the `.tar.gz` (unpack, run `./install.sh`) — distributions from 2024 on; for Windows the `-setup.exe` installer.
 
 ## What's new
+
+### 0.5.5
+
+- **Version in About**: the About screen shows the version of Palco you have.
+
+### 0.5.4
+
+- **Better chords in the AI Studio**: the chords now come from the [ChordMini](https://github.com/ptnghia-j/ChordMini) chord recognition model (MIT), run on the computer. Repeated choruses get the same chords far more often than before, and you still check where each one goes by dragging it.
+- **Edit button on the song**: a wrench icon in the top bar opens the song you are looking at in the editor.
+- **More options everywhere**: a short line under the song lists says to hold a song (or right-click it) for more options, and the songs inside sets and folders now have them too: edit, favourite, add to another set or folder.
+- **Send to Cifra Club**: Share ▸ "Send to Cifra Club" copies the chart with the chords above the lyrics and opens Cifra Club's page for sending charts, to paste it there (the site has no way for apps to send charts directly).
+- **Songs from folders into sets**: when adding songs to a set you can pick them folder by folder, and a song inside a folder can be added to a set from its menu (long press or right click).
+
+### 0.5.3
+
+- **Fix the chords by dragging them**: the AI Studio guesses the chords again, and before the song is created it shows each chord in a box above the lyrics: drag it with the mouse to the right syllable, click a letter to add a chord, or click a chord to delete or change it. The song editor has the same view ("Move chords with the mouse" on the computer, with your finger on phones and tablets).
+
+### 0.5.2
+
+- **AI Studio writes the lyrics only**: it no longer guesses the chords (the guesses were not good enough); it still separates the voice, writes the lyrics, finds the parts and the tempo, and you add the chords in the editor.
+
+### 0.5.1
+
+- **Chords on the exact syllable**: the AI Studio now hears where each sung syllable starts in the separated voice, and puts each chord change on the syllable being sung at that moment, also in the middle of a word ("choco[G]latinho").
+- **Better chords in the AI Studio**: the beat is found more reliably (songs with 3+3+2 accents no longer get two thirds of their tempo), and the parts that come back (a chorus) are compared with each other, so every chorus gets the same chords.
+- **A chord is written only where it changes**: a chord still sounding from the end of a line is not written again at the start of the next.
+- **Fixes**: the Windows installer is built with newer tools; the example songs in the tests are invented.
 
 ### 0.5.0
 
@@ -142,9 +169,11 @@ phone's app settings if it is not asked for).
 
 ## Computer: AI Studio and sync
 
-The AI Studio runs only on the computer. On first use it downloads two models into
-`~/.local/share/Palco/modelos` (about 640 MB): MDX-Net "Voc_FT" (voice separation, run with ONNX Runtime)
-and Whisper large-v3-turbo (words, run with whisper.cpp). Everything then works offline.
+The AI Studio runs only on the computer. On first use it downloads three models into
+`~/.local/share/Palco/modelos` (about 650 MB): MDX-Net "Voc_FT" (voice separation, run with ONNX Runtime),
+Whisper large-v3-turbo (words, run with whisper.cpp) and ChordMini's BTC chord model
+([ChordMini](https://github.com/ptnghia-j/ChordMini), MIT, turned into ONNX and kept on this project's
+releases; its input, a constant-Q spectrum like librosa's, is worked out in Rust). Everything then works offline.
 Links are fetched with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and, for YouTube, [Deno](https://deno.com) (both downloaded on first use); only use
 recordings you have the right to use.
 

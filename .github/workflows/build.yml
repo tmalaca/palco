@@ -1,6 +1,7 @@
 # Checks every change, and builds the Windows installer and the Linux packages.
 # Started by hand (Actions ▸ build ▸ Run workflow) or by a version tag (v1.2.3);
-# a tag also attaches the files to that release.
+# a tag attaches the files to that release, and a hand start can attach the
+# Windows installer to the release it names.
 name: build
 
 on:
@@ -9,6 +10,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Attach the Windows installer to this release (for example v0.5.0); empty = don't"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -32,7 +38,7 @@ jobs:
 
   windows:
     if: github.event_name != 'pull_request'
-    runs-on: windows-2022
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -44,6 +50,11 @@ jobs:
           cache: true
           stripdown: true
       - uses: Swatinem/rust-cache@v2
+      # the ONNX Runtime library is built with the newest Visual C++, so the
+      # runner's C++ tools must be at least as new (shown here for the log)
+      - name: C++ tools
+        shell: pwsh
+        run: Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue | Select-Object FullName
       - name: Build
         shell: pwsh
         run: |
@@ -70,9 +81,10 @@ jobs:
           name: palco-windows
           path: dist/*.exe
       - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release || github.ref_name }}
           files: dist/*.exe
 
   linux:

@@ -1,5 +1,5 @@
 ; Palco for Windows: the installer (Inno Setup 6). Built by .github/workflows/build.yml:
-;   iscc /DVersion=0.5.0 /DSource=<folder with palco.exe and its DLLs> packaging\windows\palco.iss
+;   iscc /DVersion=0.5.5 /DSource=<folder with palco.exe and its DLLs> packaging\windows\palco.iss
 ; Installs for the current user (no administrator password), with a Start menu entry,
 ; an optional desktop icon and an uninstaller. The songs stay in %APPDATA%\Palco.
 

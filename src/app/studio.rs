@@ -57,6 +57,9 @@ pub(crate) struct StudioState {
     lyrics_used: bool,
     /// the lyrics came from the video's description
     lyrics_from_video: bool,
+    /// the chart being checked before it is created: the person drags the
+    /// chords onto the right syllables
+    placing: Option<String>,
 }
 
 fn models_dir() -> PathBuf {
@@ -364,9 +367,7 @@ impl PalcoApp {
     }
 
     /// The finished song: chart text into the library, the recording attached.
-    fn studio_create(&mut self, now: f64) {
-        let Some(a) = self.studio.result.clone() else { return };
-        let text = studio::chart(&a, &self.studio.title, &self.studio.artist, |p| tr(p.name()).to_string());
+    fn studio_create(&mut self, now: f64, text: String) {
         let id = self.lib.add_song(text);
         let dir = self.files_dir();
         if let Some(src) = self.studio.path.clone() {
@@ -494,7 +495,7 @@ impl PalcoApp {
                 card(ui, |ui| {
                     let mb: u32 = missing.iter().map(|m| m.2).sum();
                     ui.label(RichText::new(tr("Primeiro é preciso descarregar os modelos de IA")).size(16.0).strong().color(Color32::WHITE));
-                    ui.label(RichText::new(crate::tf!("Um separa a voz dos instrumentos e o outro escreve a letra. São cerca de {mb} MB, só uma vez; depois tudo funciona sem internet, neste computador.")).color(DARK_LABEL));
+                    ui.label(RichText::new(crate::tf!("Um separa a voz dos instrumentos, outro escreve a letra e outro reconhece os acordes. São cerca de {mb} MB, só uma vez; depois tudo funciona sem internet, neste computador.")).color(DARK_LABEL));
                     if self.studio.download.is_some() {
                         ui.add(egui::ProgressBar::new(self.studio.dl_progress).show_percentage());
                         if ui.button(tr("Cancelar")).clicked() {
@@ -535,7 +536,55 @@ impl PalcoApp {
         });
     }
 
+    /// Go to the chord check with the chart as it is now.
+    pub(super) fn studio_check_chords(&mut self) {
+        if let Some(a) = &self.studio.result {
+            self.studio.placing = Some(studio::chart(a, &self.studio.title, &self.studio.artist, |p| tr(p.name()).to_string()));
+        }
+    }
+
+    /// Before the song is made: the chart with each chord in a box to drag
+    /// (finger or mouse) onto the syllable where it really changes.
+    fn studio_placing(&mut self, ui: &mut Ui, now: f64) {
+        let Some(mut text) = self.studio.placing.take() else { return };
+        Frame::default().fill(Color32::from_rgb(0x2B, 0x26, 0x18)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(tr("Confira onde ficou cada acorde: arraste-o com o rato para a sílaba onde muda. Pode ouvir a gravação enquanto acerta.")).size(15.0).color(Color32::from_rgb(0xFF, 0xE0, 0xA0)));
+        });
+        ui.add_space(6.0);
+        let mut done = false;
+        let mut back = false;
+        ui.horizontal(|ui| {
+            if primary_button(ui, tr("Está certo, criar a música"), APP_COLOR) {
+                done = true;
+            }
+            if ui.add(egui::Button::new(tr("Voltar")).min_size(vec2(110.0, 34.0))).clicked() {
+                back = true;
+            }
+            let playing = self.studio.player.as_ref().is_some_and(|p| p.playing());
+            if ui.add(egui::Button::new(if playing { tr("Parar") } else { tr("Ouvir") }).min_size(vec2(110.0, 34.0))).clicked() {
+                self.studio_play(None);
+            }
+        });
+        ui.add_space(6.0);
+        egui::ScrollArea::both().id_salt("studio_placing").auto_shrink([false, false]).show(ui, |ui| {
+            Frame::default().fill(Color32::from_rgb(0xF4, 0xF4, 0xF4)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                super::chordmove::editor(ui, "studio", &mut text, false);
+            });
+        });
+        if done {
+            self.studio_create(now, text);
+        } else if !back {
+            self.studio.placing = Some(text);
+        }
+    }
+
     fn studio_review(&mut self, ui: &mut Ui, now: f64) {
+        if self.studio.placing.is_some() {
+            self.studio_placing(ui, now);
+            return;
+        }
         let Some(mut a) = self.studio.result.take() else { return };
         let dur = a.duration.max(0.1);
         // facts and names
@@ -751,9 +800,14 @@ impl PalcoApp {
         let mut keep = true;
         ui.horizontal(|ui| {
             if primary_button(ui, tr("Criar a música"), APP_COLOR) {
-                self.studio.result = Some(a.clone());
-                self.studio_create(now);
-                keep = false;
+                // with chords: first the check of where they fall
+                if a.chords.is_empty() {
+                    self.studio_create(now, text.clone());
+                    keep = false;
+                } else {
+                    self.studio_stop_sound();
+                    self.studio.placing = Some(text.clone());
+                }
             }
             if ui.add(egui::Button::new(tr("Analisar outra gravação")).min_size(vec2(170.0, 34.0))).clicked() {
                 self.studio_stop_sound();

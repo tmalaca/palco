@@ -2,6 +2,7 @@
 //! The menubar panels live in `app/panels.rs`.
 
 mod backup;
+mod chordmove;
 mod connect;
 mod extras;
 mod media;
@@ -143,6 +144,8 @@ pub struct PalcoApp {
     set_view: Option<usize>,
     new_set_name: String,
     editor_text: String,
+    /// the editor shows the chords as boxes to drag instead of the text
+    editor_drag: bool,
     editor_song: Option<u64>,
     import_text: String,
     import_convert: bool,
@@ -210,6 +213,8 @@ pub struct PalcoApp {
     ime_on: bool,
     /// Set/folder screen: picking songs to add, and its search text.
     set_pick: bool,
+    /// while picking songs for a set: only those of this folder
+    pick_folder: Option<String>,
     set_search: String,
     /// Order of a set before "Ordenar"/"Baralhar", so it can be undone.
     set_undo: Option<(usize, Vec<u64>)>,
@@ -369,6 +374,7 @@ impl PalcoApp {
             set_view: None,
             new_set_name: String::new(),
             editor_text: String::new(),
+            editor_drag: false,
             editor_song: None,
             import_text: String::new(),
             import_convert: true,
@@ -394,6 +400,7 @@ impl PalcoApp {
             accent_seen: -10.0,
             ime_on: false,
             set_pick: false,
+            pick_folder: None,
             set_search: String::new(),
             set_undo: None,
             placeholder_name: String::new(),
@@ -516,6 +523,16 @@ impl PalcoApp {
                 app.songs_open = true;
                 app.songs_tab = 4;
             }
+            // picking songs for a set, from a folder
+            Some("setpick") => {
+                if let Some(i) = app.lib.sets.iter().position(|s| !s.folder && s.parent.is_none()) {
+                    app.songs_open = true;
+                    app.songs_tab = 1;
+                    app.set_view = Some(i);
+                    app.set_pick = true;
+                    app.pick_folder = app.lib.sets.iter().find(|s| s.folder && !s.songs.is_empty()).map(|s| s.name.clone());
+                }
+            }
             Some("artist") => {
                 app.songs_open = true;
                 app.lib_filter = app.lib.groups().artists.first().map(|(a, _)| LibFilter::Artist(a.clone()));
@@ -581,6 +598,7 @@ impl PalcoApp {
             Some("page2") if shot => app.page = 1,
             Some("fitpage") if shot => app.lib.settings.fit_page = true,
             Some("share") => app.panel = Some(Panel::Share),
+            Some("about") => app.panel = Some(Panel::About),
             Some("playback") => app.panel = Some(Panel::Playback),
             Some("pedals") => app.panel = Some(Panel::Pedals),
             Some("settings") => app.panel = Some(Panel::Utilities),
@@ -631,7 +649,13 @@ impl PalcoApp {
                 let (mix, voice) = (raw("mix.f32"), raw("voice.f32"));
                 app.open_studio((!rec.is_empty()).then(|| std::path::PathBuf::from(rec)));
                 if !mix.is_empty() {
-                    app.studio_show(crate::studio::analyse(&mix, Some(&voice), 44_100, words));
+                    // PALCO_CHORD_MODEL=<onnx>: the chords from the ChordMini model
+                    let frames = std::env::var_os("PALCO_CHORD_MODEL").and_then(|m| crate::studio_engine::chord_frames(std::path::Path::new(&m), &mix, 44_100, 4).map_err(|e| eprintln!("chord model: {e}")).ok());
+                    app.studio_show(crate::studio::analyse_with(&mix, Some(&voice), 44_100, words, frames.as_ref()));
+                    // PALCO_STUDIO_PLACE: straight to the chord check
+                    if std::env::var_os("PALCO_STUDIO_PLACE").is_some() {
+                        app.studio_check_chords();
+                    }
                 }
             }
             Some("stage") | Some("stage2") => {
@@ -653,9 +677,10 @@ impl PalcoApp {
             Some("restore") => app.panel = Some(Panel::Restore),
             Some("web") => app.panel = Some(Panel::WebImport),
             Some("drawing") => app.drawing = true,
-            Some("editor") => {
+            Some("editor") | Some("editordrag") => {
                 let c = app.current;
                 app.begin_edit(c);
+                app.editor_drag = launch.open.as_deref() == Some("editordrag");
             }
             Some("practice") => {
                 if let Some(id) = app.lib.songs.iter().find(|s| s.text.starts_with("Canção")).map(|s| s.id) {
@@ -1077,6 +1102,10 @@ impl PalcoApp {
                 }
                 // Trailing, right to left: Settings, Style, Annotations, Attachments, Organizer, Messages
                 let mut trailing = vec![(Icon::Settings, Panel::Utilities), (Icon::Sliders, Panel::Style)];
+                // edit the song that is open
+                if self.current.is_some() {
+                    trailing.push((Icon::Edit, Panel::Editor));
+                }
                 if wide {
                     trailing.push((Icon::Annotate, Panel::Annotations));
                     trailing.push((Icon::Attach, Panel::Attachments));
@@ -1254,14 +1283,23 @@ impl PalcoApp {
     }
 
     fn menubar_button(&mut self, ui: &mut Ui, r: Rect, icon: Icon, panel: Panel) {
-        let resp = ui.interact(r, Id::new(("mb", icon as u8)), Sense::click());
+        let mut resp = ui.interact(r, Id::new(("mb", icon as u8)), Sense::click());
+        if panel == Panel::Editor {
+            resp = resp.on_hover_text(tr("Editar música"));
+        }
         let active = self.panel == Some(panel);
         if resp.hovered() || active {
             ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(if active { 26 } else { 14 }));
         }
         draw_icon(ui.painter(), icon, r.center(), if active { APP_COLOR } else { MENUBAR_FG });
         if resp.clicked() {
-            self.panel = if active { None } else { Some(panel) };
+            if panel == Panel::Editor && !active {
+                // the editor opens with the open song's text
+                let c = self.current;
+                self.begin_edit(c);
+            } else {
+                self.panel = if active { None } else { Some(panel) };
+            }
             if safe_rect(ui.ctx()).width() < WIDE {
                 self.songs_open = false;
             }
@@ -2494,6 +2532,7 @@ impl PalcoApp {
         let sr = ui.available_rect_before_wrap().shrink2(vec2(10.0, 0.0));
         let mut sui = ui.new_child(UiBuilder::new().max_rect(sr).layout(Layout::top_down(Align::Min)));
         search_field(&mut sui, &mut self.search, tr("Pesquisar músicas"));
+        sui.label(RichText::new(more_options_hint()).size(12.0).color(DARK_LABEL));
         let sh = sui.min_rect().height();
         ui.add_space(sh + 8.0);
         let q = self.search.trim().to_lowercase();
@@ -2906,7 +2945,7 @@ impl PalcoApp {
                 (t, 0) => format!(" · {}", song::format_duration(t)),
                 (t, m) => crate::tf!(" · {} (+{m} sem duração)", song::format_duration(t)),
             };
-            crate::tf!("{} músicas{time} · arraste as riscas à direita para mudar a ordem · toque sem largar para mais opções", self.lib.sets[si].songs.len())
+            crate::tf!("{} músicas{time} · arraste as riscas à direita para mudar a ordem", self.lib.sets[si].songs.len())
         };
         ui.label(RichText::new(info).size(12.5).color(DARK_LABEL));
         let hint = if self.set_pick {
@@ -2918,6 +2957,9 @@ impl PalcoApp {
             if set.folder { tr("Pesquisar nesta pasta").to_string() } else { tr("Pesquisar neste alinhamento").to_string() }
         };
         search_field(ui, &mut self.set_search, &hint);
+        if !self.set_pick {
+            ui.label(RichText::new(more_options_hint()).size(12.0).color(DARK_LABEL));
+        }
         ui.add_space(6.0);
         let q = self.set_search.trim().to_lowercase();
         let matches = |lib: &Library, id: u64| -> bool {
@@ -2935,8 +2977,40 @@ impl PalcoApp {
         ui.spacing_mut().item_spacing.y = 0.0;
 
         if self.set_pick {
+            // songs kept in folders: pick from one folder at a time
+            let folders: Vec<String> = if pool_name.is_none() && !set.folder {
+                self.lib.sets.iter().filter(|s| s.folder && !s.songs.is_empty()).map(|s| s.name.clone()).collect()
+            } else {
+                Vec::new()
+            };
+            if self.pick_folder.as_ref().is_some_and(|f| !folders.contains(f)) {
+                self.pick_folder = None;
+            }
+            if !folders.is_empty() {
+                Frame::NONE.inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(tr("Pasta:")).color(LIST_SUB));
+                        // light chips on the light list
+                        let chip = |ui: &mut Ui, on: bool, text: &str| {
+                            ui.add(egui::Button::new(RichText::new(text).color(if on { Color32::WHITE } else { Color32::from_gray(40) })).fill(if on { Color32::from_rgb(0x00, 0x8C, 0x7E) } else { Color32::from_gray(0xE2) }).min_size(vec2(0.0, 30.0))).clicked()
+                        };
+                        if chip(ui, self.pick_folder.is_none(), tr("Todas as músicas")) {
+                            self.pick_folder = None;
+                        }
+                        for f in &folders {
+                            if chip(ui, self.pick_folder.as_deref() == Some(f.as_str()), f) {
+                                self.pick_folder = Some(f.clone());
+                            }
+                        }
+                    });
+                });
+            }
+            let in_folder: Option<Vec<u64>> = self.pick_folder.as_ref().and_then(|f| self.lib.sets.iter().find(|s| s.folder && &s.name == f)).map(|s| s.songs.clone());
             // picker: tap to add at the end, tap again to take out
-            let pool: Vec<u64> = self.lib.pick_pool(si).into_iter().filter(|id| matches(&self.lib, *id)).collect();
+            let pool: Vec<u64> = match in_folder {
+                Some(ids) => ids.into_iter().filter(|id| matches(&self.lib, *id)).collect(),
+                None => self.lib.pick_pool(si).into_iter().filter(|id| matches(&self.lib, *id)).collect(),
+            };
             let mut toggle: Option<u64> = None;
             ScrollArea::vertical().id_salt("set_pick").auto_shrink([false, false]).show(ui, |ui| {
                 for id in &pool {
@@ -2970,6 +3044,13 @@ impl PalcoApp {
         let numbers = self.s().set_show_numbers || set.folder;
         let mut open: Option<usize> = None;
         let mut action: Option<(usize, u8)> = None;
+        // other sets and folders a song here can be added to: (index, name)
+        let other_sets: Vec<(usize, String)> = self.lib.sets.iter().enumerate().filter(|(j, s)| !s.folder && *j != si).map(|(j, s)| (j, s.name.clone())).collect();
+        let other_folders: Vec<(usize, String)> = self.lib.sets.iter().enumerate().filter(|(j, s)| s.folder && *j != si).map(|(j, s)| (j, s.name.clone())).collect();
+        let mut add_to: Option<(u64, usize)> = None;
+        // edit, or mark as favourite, a song of this list
+        let mut edit_id: Option<u64> = None;
+        let mut fav_id: Option<u64> = None;
         let mut moved = None;
         let mut child_open: Option<usize> = None;
         let children: Vec<(usize, String, usize)> = if set.folder {
@@ -2997,6 +3078,15 @@ impl PalcoApp {
                     open = Some(i);
                 }
                 resp.context_menu(|ui| {
+                    if ui.button(tr("Editar")).clicked() {
+                        edit_id = Some(set.songs[i]);
+                        ui.close_menu();
+                    }
+                    let fav = self.lib.song(set.songs[i]).is_some_and(|s| s.favorite);
+                    if ui.button(if fav { tr("Remover dos favoritos") } else { tr("Adicionar aos favoritos") }).clicked() {
+                        fav_id = Some(set.songs[i]);
+                        ui.close_menu();
+                    }
                     if !set.folder {
                         let own = set.keys.contains_key(&set.songs[i]);
                         ui.menu_button(if own { tr("Tom neste alinhamento (próprio)") } else { tr("Tom neste alinhamento") }, |ui| {
@@ -3014,6 +3104,28 @@ impl PalcoApp {
                             }
                         });
                     }
+                    ui.menu_button(tr("Adicionar ao alinhamento"), |ui| {
+                        for (j, name) in &other_sets {
+                            if ui.button(name).clicked() {
+                                add_to = Some((set.songs[i], *j));
+                                ui.close_menu();
+                            }
+                        }
+                        if other_sets.is_empty() {
+                            ui.label(tr("Ainda não há alinhamentos"));
+                        }
+                    });
+                    ui.menu_button(tr("Adicionar à pasta"), |ui| {
+                        for (j, name) in &other_folders {
+                            if ui.button(name).clicked() {
+                                add_to = Some((set.songs[i], *j));
+                                ui.close_menu();
+                            }
+                        }
+                        if other_folders.is_empty() {
+                            ui.label(tr("Ainda não há pastas"));
+                        }
+                    });
                     if ui.button(tr("Para o início")).clicked() {
                         action = Some((i, 1));
                         ui.close_menu();
@@ -3082,6 +3194,30 @@ impl PalcoApp {
             self.open_song(set.songs[i], now);
             if !wide {
                 *close = true;
+            }
+        }
+        if let Some(id) = edit_id {
+            self.begin_edit(Some(id));
+            if safe_rect(ui.ctx()).width() < WIDE {
+                self.songs_open = false;
+            }
+            return;
+        }
+        if let Some(id) = fav_id {
+            if let Some(s) = self.lib.song_mut(id) {
+                s.favorite = !s.favorite;
+            }
+            self.dirty = true;
+        }
+        if let Some((id, j)) = add_to {
+            let name = self.lib.sets[j].name.clone();
+            if self.lib.sets[j].songs.contains(&id) {
+                self.toast(crate::tf!("Já está em \"{name}\""), now);
+            } else {
+                self.lib.sets[j].songs.push(id);
+                self.dirty = true;
+                let n = self.lib.sets[j].songs.len();
+                self.toast(crate::tf!("Adicionada a \"{name}\" como n.º {n}"), now);
             }
         }
         if let Some((i, a)) = action {
@@ -3466,5 +3602,14 @@ mod tests {
         assert!(ok, "{msg}");
         assert_eq!(l.songs.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The small line under the song lists: where the other options are.
+fn more_options_hint() -> &'static str {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        tr("Mantenha o dedo numa música para mais opções (editar, favorita, pasta, alinhamento…).")
+    } else {
+        tr("Clique com o botão direito numa música para mais opções (editar, favorita, pasta, alinhamento…).")
     }
 }

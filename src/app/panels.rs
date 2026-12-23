@@ -31,6 +31,7 @@ impl PalcoApp {
             .and_then(|i| self.lib.song(i))
             .map(|s| s.text.clone())
             .unwrap_or_else(|| tr(library::NEW_SONG_TEMPLATE).to_string());
+        self.editor_drag = false;
         self.panel = Some(Panel::Editor);
     }
 
@@ -102,6 +103,8 @@ impl PalcoApp {
             Panel::WebImport => self.web_panel(ui, now),
             Panel::About => {
                 ui.label(RichText::new("Palco").size(26.0).strong());
+                ui.label(RichText::new(crate::tf!("Versão {v}", v = env!("CARGO_PKG_VERSION"))).size(15.0).color(DARK_LABEL));
+                ui.add_space(4.0);
                 ui.label(tr("Caderno de músicas para músicos: cifras, alinhamentos, transposição, capo, metrónomo e rolagem automática."));
                 ui.add_space(8.0);
                 ui.label(RichText::new(tr("As músicas ficam guardadas neste aparelho.")).color(DARK_LABEL));
@@ -140,8 +143,22 @@ impl PalcoApp {
             ui.ctx().copy_text(song::to_plain_lyrics(&song.text));
             copied = Some(tr("Letra copiada"));
         }
+        // chord sites take charts only through their own page: copy it in
+        // their layout and open that page, to paste it there
+        let mut cifra_club = false;
+        if menu_row(ui, tr("Enviar para o Cifra Club"), "›").on_hover_text(tr("Copia a cifra com os acordes por cima da letra e abre a página do Cifra Club onde se enviam cifras: cole-a lá.")).clicked() {
+            ui.ctx().copy_text(song::to_chords_over_lyrics(&song.text));
+            cifra_club = true;
+        }
         if let Some(c) = copied {
             self.toast(c, now);
+        }
+        if cifra_club {
+            let url = "https://www.cifraclub.com.br/enviar/";
+            if !crate::ime::open_url(url) && !self.shot_mode {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+            self.toast(tr("Cifra copiada. No Cifra Club, entre na sua conta e cole-a no campo da cifra."), now);
         }
         group_label(ui, tr("Exportar ficheiro"));
         let mut saved: Option<String> = None;
@@ -994,8 +1011,21 @@ impl PalcoApp {
             if ui.button(tr("Converter acordes por cima")).on_hover_text(tr("Passa acordes escritos na linha de cima para dentro da letra")).clicked() {
                 self.editor_text = song::convert_chords_over_lyrics(&self.editor_text);
             }
+            let label = if self.editor_drag { tr("Escrever o texto") } else if cfg!(any(target_os = "android", target_os = "ios")) { tr("Mover acordes com o dedo") } else { tr("Mover acordes com o rato") };
+            if ui.button(label).on_hover_text(tr("Arraste cada acorde para a sílaba certa")).clicked() {
+                self.editor_drag = !self.editor_drag;
+            }
         });
-        ui.add(egui::TextEdit::multiline(&mut self.editor_text).font(FontId::monospace(15.0)).desired_width(f32::INFINITY).desired_rows(22).code_editor());
+        if self.editor_drag {
+            egui::ScrollArea::both().id_salt("editor_drag").max_height(ui.available_height() - 110.0).show(ui, |ui| {
+                Frame::default().fill(Color32::from_rgb(0xF4, 0xF4, 0xF4)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    super::chordmove::editor(ui, "editor", &mut self.editor_text, false);
+                });
+            });
+        } else {
+            ui.add(egui::TextEdit::multiline(&mut self.editor_text).font(FontId::monospace(15.0)).desired_width(f32::INFINITY).desired_rows(22).code_editor());
+        }
         ui.label(
             RichText::new(tr("1.ª linha: título · 2.ª linha: artista · \"Key: G\", \"Tempo: 90\", \"Time: 4/4\", \"Capo: 2\", \"Duration: 3:30\" · secções terminam com \":\" · acordes entre [ ] · * negrito, / itálico, &red: cor, >yellow: realce"))
                 .size(12.0)
