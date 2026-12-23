@@ -347,7 +347,7 @@ pub struct Library {
     pub deleted: Vec<crate::sync::Tombstone>,
     /// The cloud folder that every `synced` speaks of.
     pub synced_with: String,
-    /// Fingerprints of the last sync with each other device (by its code).
+    /// What was last seen in each computer this device syncs with (by its code).
     pub lan_bases: std::collections::BTreeMap<String, crate::lan::Base>,
 }
 
@@ -636,6 +636,16 @@ impl Library {
         g.keys = keys.into_iter().collect();
         g.tags = tags.into_values().collect();
         g
+    }
+
+    /// Attach a copy called `name`: `src` stays where the person has it.
+    pub fn attach_copy(&mut self, id: u64, src: &Path, name: &str, dir: &Path) -> Result<crate::sheet::FileKind, String> {
+        let ext = src.extension().and_then(|e| e.to_str()).unwrap_or_default();
+        let tmp = std::env::temp_dir().join(format!("palco-in-{}.{ext}", safe_file_name(name)));
+        std::fs::copy(src, &tmp).map_err(|e| e.to_string())?;
+        let done = self.attach(id, &tmp, dir);
+        let _ = std::fs::remove_file(&tmp); // still there only if it could not be used
+        done
     }
 
     /// Copy a file into the app's folder and attach it to a song
@@ -1239,5 +1249,19 @@ mod tests {
         let json = serde_json::to_string(&lib).unwrap();
         let back: Library = serde_json::from_str(&json).unwrap();
         assert_eq!(back.sets[0].keys.get(&a), Some(&2));
+    }
+
+    #[test]
+    fn attaching_a_copy_leaves_the_original_and_takes_any_title() {
+        let d = std::env::temp_dir().join(format!("palco-test-copy-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&d).unwrap();
+        let take = d.join("take.wav");
+        std::fs::write(&take, "som").unwrap();
+        let mut lib = Library::default();
+        let id = lib.add_song("Uma".into());
+        lib.attach_copy(id, &take, "AC/DC sem voz", &d.join("anexos")).unwrap();
+        assert!(take.exists());
+        assert_eq!(std::fs::read(&lib.songs[0].files[0].path).unwrap(), b"som");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

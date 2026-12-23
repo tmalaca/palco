@@ -10,7 +10,7 @@ impl PalcoApp {
         let Some(path) = file else { return (Library::seeded(), None, None) };
         let backup = export_dir.map(|d| d.join(BACKUP_FILE));
         // older versions wrote the cloud password in them
-        for name in [BACKUP_FILE, "palco-antes-de-restaurar.json", "palco-antes-da-nuvem.json"] {
+        for name in [BACKUP_FILE, "palco-antes-de-restaurar.json", "palco-antes-da-nuvem.json", "palco-antes-de-sincronizar.json"] {
             if let Some(Err(e)) = export_dir.map(|d| crate::storage::clean_backup(&d.join(name))) {
                 eprintln!("could not clean {name}: {e}");
             }

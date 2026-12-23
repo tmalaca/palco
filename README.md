@@ -154,32 +154,21 @@ phone's app settings if it is not asked for).
 
 ## Computer: AI Studio and sync
 
-The AI Studio runs only on the computer. On first use it downloads two models into
-`~/.local/share/Palco/modelos` (about 640 MB): MDX-Net "Voc_FT" (voice separation, run with ONNX Runtime)
-and Whisper large-v3-turbo (words, run with whisper.cpp). Everything then works offline.
-Links are fetched with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and, for YouTube, [Deno](https://deno.com) (both downloaded on first use); only use
-recordings you have the right to use.
+The AI Studio is in the Mac and Windows packages. To build it, add `--features studio`: it needs cmake,
+a C++ compiler and libclang (`LIBCLANG_PATH`). On first use it downloads two models (about 640 MB), checked by
+SHA-256, into `modelos` in the app's data folder: MDX-Net "Voc_FT" (voice separation, run with ONNX Runtime) and
+Whisper large-v3-turbo (words, run with whisper.cpp). Everything then works offline, on the processor.
+`PALCO_TIMES=1` prints how long each stage takes. Links are fetched with
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), if it is installed on the computer (YouTube also needs Deno or Node).
+Palco downloads no programs. Only use recordings you have the right to use.
 
     ./target/release/palco --analyse song.mp3 [models folder] [language]   # chart without the window
 
-Sync between devices: the computer listens on TCP port 48732 and announces itself on UDP 48730
-(the same beacon port as the band link). The tablet sends its library; the computer merges it with
-what both had at the last sync (three-way) and both keep the result.
+`--features gpu` runs the Studio on the graphics card (Vulkan and WebGPU). It needs the Vulkan SDK, and is
+neither tested here nor in the packages.
 
-Graphics card: the default build runs Whisper on the graphics card through Vulkan and the voice
-separation through ONNX Runtime's WebGPU provider (Dawn, BSD-3-Clause; `libwebgpu_dawn.so` /
-`webgpu_dawn.dll` must sit next to the program). Both fall back to the processor; `PALCO_GPU=off`
-forces it, `PALCO_TIMES=1` prints how long each stage takes. Building it needs the Vulkan SDK (`VULKAN_SDK`) and
-libclang (`LIBCLANG_PATH`) for the whisper.cpp bindings; `cargo build --release --no-default-features`
-builds without it. Recent SDKs' `glslc` refuse one of whisper.cpp's shaders when optimising; compile
-that shader without `-O`, drop the repeated `OpExecutionMode … RoundingModeRTE` and run `spirv-opt -O`.
-
-Linux package: `packaging/linux/make-package.sh` → `dist/palco-<version>-linux-x86_64.tar.gz`
-(program, graphics-card library, icon, menu entry, `install.sh` for the user's own folder). The script builds
-whisper.cpp for any PC with AVX2 (`GGML_NATIVE=OFF`) in its own target folder.
-`packaging/linux/make-packages.sh` makes all the Linux packages (.deb, .rpm, .AppImage, Arch, .tar.gz).
-Windows: `.github/workflows/build.yml` builds `palco.exe` on GitHub's Windows machines and the installer
-with Inno Setup (`packaging/windows/palco.iss`); it also runs the tests on every push.
+Sync between devices: when the person turns it on, the computer listens on TCP port 48735 and announces itself on
+UDP 48730 (the same beacon port as the band link). The rules are in [ADR 0004](docs/agents/adr/0004-devices-join-by-the-cloud-rules.md).
 
 ## Linux sound
 
@@ -196,7 +185,7 @@ Live check of the internet import (needs network): `cargo test --lib live_ -- --
 
 ## Credits
 
-- AI Studio, downloaded when first used (not part of this repository): [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with [Dawn](https://dawn.googlesource.com/dawn) for the graphics card (BSD-3-Clause, shipped with the computer version); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT); [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense); [Deno](https://github.com/denoland/deno) (MIT).
+- AI Studio: [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT).
 - Backups from other apps are read with [SQLite](https://sqlite.org) (public domain) through [rusqlite](https://github.com/rusqlite/rusqlite) (MIT).
 - [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).
 - [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) typeface by The Bricolage Grotesque Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/BricolageGrotesque-LICENSE.txt`).

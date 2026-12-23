@@ -731,7 +731,15 @@ fn js_runtime() -> Option<String> {
 
 /// A program the person installed. The app never downloads programs to run.
 fn which(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))).find(|f| f.is_file()))
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // an app opened from Finder does not get the folders of Homebrew
+    let more = if cfg!(target_os = "macos") { &["/opt/homebrew/bin", "/usr/local/bin"][..] } else { &[] };
+    find_program(name, std::env::split_paths(&path).chain(more.iter().map(PathBuf::from)))
+}
+
+fn find_program(name: &str, folders: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    // only whole paths: never a program lying in the current folder
+    folders.filter(|d| d.is_absolute()).map(|d| d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))).find(|f| f.is_file())
 }
 
 /// Fetch the sound of a web video (YouTube and many other sites) into `out_dir`.
@@ -845,6 +853,16 @@ mod voiced_tests {
 #[cfg(test)]
 mod link_tests {
     use super::*;
+
+    #[test]
+    fn programs_are_looked_for_in_whole_paths_only() {
+        let d = std::env::temp_dir().join(format!("palco-which-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(format!("tool{}", std::env::consts::EXE_SUFFIX)), "").unwrap();
+        assert!(find_program("tool", ["/none".into(), d.clone()].into_iter()).is_some());
+        assert!(find_program("Cargo.toml", [PathBuf::from(".")].into_iter()).is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn links_are_recognised() {

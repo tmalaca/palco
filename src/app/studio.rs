@@ -378,20 +378,24 @@ impl PalcoApp {
         let text = studio::chart(&a, &self.studio.title, &self.studio.artist, |p| tr(p.name()).to_string());
         let id = self.lib.add_song(text);
         let dir = self.files_dir();
-        if let Some(src) = self.studio.path.clone() {
-            let _ = self.lib.attach(id, &src, &dir);
+        let title = if self.studio.title.trim().is_empty() { "Palco" } else { self.studio.title.trim() };
+        let whole = self.studio.path.as_ref().map(|p| (p.clone(), p.file_stem().and_then(|n| n.to_str()).unwrap_or(title).to_string()));
+        let band = self.studio.band_file.as_ref().map(|p| (p.clone(), format!("{title} {}", tr("sem voz"))));
+        let mut problem = None;
+        for (src, name) in whole.into_iter().chain(band) {
+            problem = self.lib.attach_copy(id, &src, &name, &dir).err().or(problem);
         }
         if let Some(band) = self.studio.band_file.take() {
-            let named = std::env::temp_dir().join(format!("{} ({}).wav", if self.studio.title.trim().is_empty() { "Palco" } else { self.studio.title.trim() }, tr("sem voz")));
-            if std::fs::rename(&band, &named).is_ok() || std::fs::copy(&band, &named).is_ok() {
-                let _ = self.lib.attach(id, &named, &dir);
-            }
+            let _ = std::fs::remove_file(band); // the engine's own temporary file
         }
         self.dirty = true;
         self.studio_stop_sound();
         self.studio = StudioState::default();
         self.open_song(id, now);
-        self.toast(tr("Música criada a partir da gravação"), now);
+        match problem {
+            Some(e) => self.toast(crate::tf!("Erro: {e}"), now),
+            None => self.toast(tr("Música criada a partir da gravação"), now),
+        }
     }
 
     // ------------------------------------------------------------ screen

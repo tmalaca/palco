@@ -90,7 +90,7 @@ jobs:
         run: |
           "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-snapshot -no-boot-anim -memory 3072 -gpu swiftshader_indirect -no-metrics > emulator.log 2>&1 &
           emulator=$!
-          trap 'adb logcat -d > logcat.txt || true; kill $emulator || true' EXIT
+          trap 'timeout 30 adb logcat -d > logcat.txt || true; kill $emulator || true' EXIT
           until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
             kill -0 $emulator || { cat emulator.log; exit 1; }
             sleep 2

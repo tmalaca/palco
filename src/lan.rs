@@ -24,7 +24,9 @@ const MAX_LIBRARY: usize = 128 << 20;
 const MAX_FILE: u64 = 2 << 30;
 const MAX_FILES: usize = 20_000;
 
-/// Fingerprints, by uid, of what both devices had after their last sync.
+/// Fingerprints, by uid, of what both devices had after their last sync. Only the tablet
+/// keeps it, once it has the answer on disk: the computer cannot know whether its answer
+/// arrived, and a base ahead of the tablet would make an old copy look like a new edit.
 #[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Base {
@@ -74,6 +76,17 @@ pub fn join(mine: &Library, theirs: &Library, base: &Base, answered: Option<&Bas
         songs: mine.songs.iter().filter_map(|s| Some((s.uid.clone(), s.synced?))).collect(),
         sets: mine.sets.iter().filter_map(|s| Some((s.uid.clone(), s.synced?))).collect(),
     };
+    // a deletion here covers what the other device was last known to have, even if the song
+    // was edited before it went; and the other way round
+    for grave in joined.deleted.iter_mut().chain(&mut other.deleted) {
+        for seen in std::iter::once(base).chain(answered) {
+            for v in seen.songs.get(&grave.uid).into_iter().chain(seen.sets.get(&grave.uid)) {
+                if !grave.versions.contains(v) {
+                    grave.versions.insert(0, *v);
+                }
+            }
+        }
+    }
     set_seen(&mut joined, base);
     set_seen(&mut other, answered.unwrap_or(base));
     let before = answered.map(|_| Base::of(mine));
@@ -114,7 +127,8 @@ pub struct Knock {
 /// Computer → tablet.
 #[derive(Serialize, Deserialize, Default, PartialEq, Debug)]
 pub enum Door {
-    Open,
+    /// with the computer's own permanent code
+    Open(String),
     #[default]
     WrongCode,
     OtherVersion,
@@ -124,9 +138,9 @@ pub enum Door {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Hello {
-    /// the tablet's own permanent code, and its name
-    pub device: String,
     pub name: String,
+    /// what both had after their last sync, as this tablet knows it
+    pub base: Base,
     pub lib: Library,
     pub have: Vec<String>,
 }
@@ -135,7 +149,6 @@ pub struct Hello {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Reply {
-    pub device: String,
     pub name: String,
     pub lib: Library,
     pub need: Vec<String>,
@@ -215,15 +228,15 @@ fn read_files(r: &mut impl Read, dir: &Path, names: &[String]) -> std::io::Resul
 }
 
 /// Computer's side of a visit. `check` judges the code; `answer` joins the libraries.
-pub fn serve<S: Read + Write>(s: &mut S, dir: &Path, check: impl FnOnce(&str) -> bool, answer: impl FnOnce(Hello) -> Option<(Reply, HashMap<String, PathBuf>)>) -> std::io::Result<Door> {
+pub fn serve<S: Read + Write>(s: &mut S, device: &str, dir: &Path, check: impl FnOnce(&str) -> bool, answer: impl FnOnce(Hello) -> Option<(Reply, HashMap<String, PathBuf>)>) -> std::io::Result<Door> {
     let knock: Knock = read(s, MAX_KNOCK)?;
     let door = match knock.version {
-        VERSION if check(knock.code.trim()) => Door::Open,
+        VERSION if check(knock.code.trim()) => Door::Open(device.into()),
         VERSION => Door::WrongCode,
         _ => Door::OtherVersion,
     };
     send(s, &door)?;
-    if door == Door::Open {
+    if matches!(door, Door::Open(_)) {
         let hello: Hello = read(s, MAX_LIBRARY)?;
         let (reply, files) = answer(hello).ok_or_else(|| std::io::Error::other("closed"))?;
         send(s, &reply)?;
@@ -233,22 +246,26 @@ pub fn serve<S: Read + Write>(s: &mut S, dir: &Path, check: impl FnOnce(&str) ->
     Ok(door)
 }
 
-/// Tablet's side. A door that did not open comes back as `Err(Ok(door))`.
-pub fn visit<S: Read + Write>(s: &mut S, code: &str, hello: &Hello, files: &HashMap<String, PathBuf>, dir: &Path) -> Result<Reply, Result<Door, std::io::Error>> {
+/// Tablet's side: the computer's permanent code and its answer. `bases`: what was last seen
+/// in each computer. A door that did not open comes back as `Err(Ok(door))`.
+pub fn visit<S: Read + Write>(s: &mut S, code: &str, mut hello: Hello, bases: &BTreeMap<String, Base>, files: &HashMap<String, PathBuf>, dir: &Path) -> Result<(String, Reply), Result<Door, std::io::Error>> {
     let io = Err;
     send(s, &Knock { version: VERSION, code: code.trim().into() }).map_err(io)?;
     let door: Door = read(s, MAX_KNOCK).map_err(io)?;
-    if door != Door::Open {
-        return Err(Ok(door));
-    }
-    send(s, hello).map_err(io)?;
+    let device = match door {
+        Door::Open(d) if (1..=64).contains(&d.len()) => d,
+        Door::Open(_) => return Err(Err(std::io::ErrorKind::InvalidData.into())),
+        closed => return Err(Ok(closed)),
+    };
+    hello.base = bases.get(&device).cloned().unwrap_or_default();
+    send(s, &hello).map_err(io)?;
     let reply: Reply = read(s, MAX_LIBRARY).map_err(io)?;
     read_files(s, dir, &reply.sending).map_err(io)?;
     // only what the songs have, whatever is asked for
     let ours = file_names(&hello.lib);
     let asked: HashMap<String, PathBuf> = files.iter().filter(|(n, _)| ours.contains(*n)).map(|(n, p)| (n.clone(), p.clone())).collect();
     send_files(s, &reply.need, &asked).map_err(io)?;
-    Ok(reply)
+    Ok((device, reply))
 }
 
 #[cfg(test)]
@@ -269,16 +286,72 @@ mod tests {
         Device { lib, base: Base::default() }
     }
 
+    /// The computer joins what the tablet sent; the answer may never arrive.
+    fn ask(pc: &mut Device, tab: &Device) -> (Base, Library) {
+        pc.lib = join(&pc.lib, &outgoing(&tab.lib), &tab.base, None, Path::new("/pc")).0;
+        (Base::of(&tab.lib), outgoing(&pc.lib))
+    }
+
+    fn take(tab: &mut Device, (sent, answer): (Base, Library)) {
+        tab.lib = join(&tab.lib, &answer, &tab.base, Some(&sent), Path::new("/tab")).0;
+        tab.base = Base::of(&answer);
+    }
+
     fn meet(pc: &mut Device, tab: &mut Device) {
-        let sent = Base::of(&tab.lib);
-        let (joined, _) = join(&pc.lib, &outgoing(&tab.lib), &pc.base, None, Path::new("/pc"));
-        pc.lib = joined;
-        pc.base = Base::of(&pc.lib);
-        let (joined, _) = join(&tab.lib, &outgoing(&pc.lib), &tab.base, Some(&sent), Path::new("/tab"));
-        tab.lib = joined;
-        tab.base = Base::of(&tab.lib);
+        let answer = ask(pc, tab);
+        take(tab, answer);
         assert_eq!(texts(&pc.lib), texts(&tab.lib));
-        assert_eq!(pc.base, tab.base);
+        assert_eq!(Base::of(&pc.lib), Base::of(&tab.lib));
+    }
+
+    #[test]
+    fn an_answer_that_never_arrives_undoes_nothing() {
+        let (mut pc, mut tab) = (device(&["A", "B"]), device(&[]));
+        meet(&mut pc, &mut tab);
+        edit(&mut pc, "A", "A pc");
+        edit(&mut tab, "B", "B tablet");
+        let _lost = ask(&mut pc, &tab);
+        assert_eq!(texts(&tab.lib), ["A", "B tablet"]);
+        edit(&mut pc, "A pc", "A pc 2");
+        meet(&mut pc, &mut tab);
+        assert_eq!(texts(&tab.lib), ["A pc 2", "B tablet"]);
+    }
+
+    #[test]
+    fn what_was_edited_and_then_deleted_stays_deleted() {
+        for on_the_computer in [true, false] {
+            let (mut pc, mut tab) = (device(&["A", "B"]), device(&[]));
+            let mut set = SongSet::new("Domingo");
+            set.songs = vec![pc.lib.songs[0].id, pc.lib.songs[1].id];
+            pc.lib.sets.push(set);
+            meet(&mut pc, &mut tab);
+            let d = if on_the_computer { &mut pc } else { &mut tab };
+            edit(d, "A", "A2");
+            let id = d.lib.songs.iter().find(|s| s.text == "A2").unwrap().id;
+            d.lib.delete_song(id);
+            d.lib.rename_set(0, "Outro".into());
+            d.lib.remove_set(0);
+            meet(&mut pc, &mut tab);
+            assert_eq!(texts(&pc.lib), ["B"]);
+            assert!(pc.lib.sets.is_empty() && tab.lib.sets.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_third_device_gets_the_same() {
+        let (mut pc, mut a, mut b) = (device(&["A", "B"]), device(&[]), device(&["C"]));
+        meet(&mut pc, &mut a);
+        meet(&mut pc, &mut b);
+        edit(&mut b, "A", "A b");
+        let id = a.lib.songs.iter().find(|s| s.text == "B").unwrap().id;
+        a.lib.delete_song(id);
+        for _ in 0..2 {
+            meet(&mut pc, &mut a);
+            meet(&mut pc, &mut b);
+        }
+        meet(&mut pc, &mut a);
+        assert_eq!(texts(&a.lib), ["A b", "C"]);
+        assert_eq!(texts(&b.lib), ["A b", "C"]);
     }
 
     fn texts(l: &Library) -> Vec<String> {
@@ -331,13 +404,9 @@ mod tests {
         let (mut pc, mut tab) = (device(&["A"]), device(&[]));
         meet(&mut pc, &mut tab);
         edit(&mut tab, "A", "A2");
-        let (sent, on_the_way) = (Base::of(&tab.lib), outgoing(&tab.lib));
+        let answer = ask(&mut pc, &tab);
         edit(&mut tab, "A2", "A3");
-        pc.lib = join(&pc.lib, &on_the_way, &pc.base, None, Path::new("/pc")).0;
-        pc.base = Base::of(&pc.lib);
-        let answer = outgoing(&pc.lib);
-        tab.lib = join(&tab.lib, &answer, &tab.base, Some(&sent), Path::new("/tab")).0;
-        tab.base = Base::of(&answer);
+        take(&mut tab, answer);
         assert_eq!((texts(&pc.lib), texts(&tab.lib)), (vec!["A2".into()], vec!["A3".into()]));
         meet(&mut pc, &mut tab);
         assert_eq!(texts(&pc.lib), ["A3"]);
@@ -386,10 +455,10 @@ mod tests {
         let at = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let mut s = listener.accept().unwrap().0;
-            serve(&mut s, Path::new("/none"), |c| c == "123456", |_| panic!("no library may be read")).unwrap()
+            serve(&mut s, "pc", Path::new("/none"), |c| c == "123456", |_| panic!("no library may be read")).unwrap()
         });
         let mut s = TcpStream::connect(at).unwrap();
-        let got = visit(&mut s, "000000", &Hello::default(), &HashMap::new(), Path::new("/none"));
+        let got = visit(&mut s, "000000", Hello::default(), &BTreeMap::new(), &HashMap::new(), Path::new("/none"));
         assert!(matches!(got, Err(Ok(Door::WrongCode))));
         assert_eq!(server.join().unwrap(), Door::WrongCode);
     }

@@ -6,7 +6,7 @@ use super::connect::local_ip;
 use super::panels::primary_button;
 use super::*;
 use crate::lan::{self, Base, Door, Hello, Reply};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
@@ -38,7 +38,7 @@ impl Drop for Server {
 struct Visit {
     addr: String,
     sent: Base,
-    answer: Receiver<Result<Reply, String>>,
+    answer: Receiver<Result<(String, Reply), String>>,
 }
 
 #[derive(Default)]
@@ -67,7 +67,7 @@ fn new_code() -> String {
 }
 
 /// Computer: answer tablets, one at a time, and announce itself every 2 s.
-fn start_server(port: u16, name: String, code: String, ctx: egui::Context, files_dir: PathBuf) -> Result<Server, String> {
+fn start_server(port: u16, device: String, name: String, code: String, ctx: egui::Context, files_dir: PathBuf) -> Result<Server, String> {
     let listener = TcpListener::bind(("0.0.0.0", port)).map_err(|e| crate::tf!("porta {port} ocupada: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let (tx, requests) = channel();
@@ -89,12 +89,12 @@ fn start_server(port: u16, name: String, code: String, ctx: egui::Context, files
                 ctx.request_repaint();
                 arx.recv_timeout(Duration::from_secs(60)).ok()
             };
-            match lan::serve(&mut sock, &files_dir, |c| c == code, ask) {
+            match lan::serve(&mut sock, &device, &files_dir, |c| c == code, ask) {
                 Ok(Door::WrongCode) => {
                     tries.fetch_add(1, Ordering::Relaxed);
                     ctx.request_repaint();
                 }
-                Ok(Door::Open) => tries.store(0, Ordering::Relaxed),
+                Ok(Door::Open(_)) => tries.store(0, Ordering::Relaxed),
                 Ok(Door::OtherVersion) => {}
                 Err(e) => eprintln!("sync: {e}"),
             }
@@ -114,17 +114,17 @@ fn start_server(port: u16, name: String, code: String, ctx: egui::Context, files
 }
 
 /// Tablet: send the library, take the joined one and the missing files.
-fn start_client(addr: String, code: String, hello: Hello, files: Files, dir: PathBuf, ctx: egui::Context) -> Receiver<Result<Reply, String>> {
+fn start_client(addr: String, code: String, hello: Hello, bases: BTreeMap<String, Base>, files: Files, dir: PathBuf, ctx: egui::Context) -> Receiver<Result<(String, Reply), String>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let run = || -> Result<Reply, String> {
+        let run = || -> Result<(String, Reply), String> {
             let target = if addr.contains(':') { addr.clone() } else { format!("{addr}:{}", lan::PORT) };
             let a = target.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or_else(|| tr("endereço inválido").to_string())?;
             let mut s = TcpStream::connect_timeout(&a, Duration::from_secs(5)).map_err(|_| crate::tf!("não foi possível ligar a {target}"))?;
             s.set_read_timeout(Some(Duration::from_secs(90))).map_err(|e| e.to_string())?;
             s.set_write_timeout(Some(Duration::from_secs(90))).map_err(|e| e.to_string())?;
             let _ = s.set_nodelay(true);
-            lan::visit(&mut s, &code, &hello, &files, &dir).map_err(|e| match e {
+            lan::visit(&mut s, &code, hello, &bases, &files, &dir).map_err(|e| match e {
                 Ok(Door::OtherVersion) => tr("as duas apps têm versões diferentes; atualize as duas").into(),
                 Ok(_) => tr("código errado").into(),
                 Err(e) => e.to_string(),
@@ -168,7 +168,7 @@ impl PalcoApp {
         });
         if let (Some(r), Some(v)) = (done, self.sync.visit.as_ref().map(|v| (v.addr.clone(), v.sent.clone()))) {
             self.sync.visit = None;
-            match r.and_then(|reply| self.sync_finish(reply, &v.0, &v.1, now)) {
+            match r.and_then(|(device, reply)| self.sync_finish(device, reply, &v.0, &v.1, now)) {
                 Ok(()) => {}
                 Err(e) => self.sync_failed(e, now),
             }
@@ -199,7 +199,8 @@ impl PalcoApp {
         }
         let code = self.lib.settings.lan_code.clone();
         self.sync.server_error.clear();
-        self.sync.server = match start_server(lan::PORT, device_name(&self.lib), code, ctx.clone(), self.files_dir()) {
+        let device = self.lan_device();
+        self.sync.server = match start_server(lan::PORT, device, device_name(&self.lib), code, ctx.clone(), self.files_dir()) {
             Ok(s) => Some(s),
             Err(e) => {
                 self.sync.server_error = e;
@@ -209,19 +210,16 @@ impl PalcoApp {
     }
 
     /// Join what another device sent, with a copy kept first if songs change or go. On disk
-    /// before anybody is told.
-    fn join_device(&mut self, other: &Library, device: &str, answered: Option<&Base>, now: f64) -> Result<crate::sync::Outcome, String> {
-        if device.is_empty() || device.len() > 64 {
-            return Err(tr("resposta inválida").into());
-        }
-        let base = self.lib.lan_bases.get(device).cloned().unwrap_or_default();
-        let (mut joined, out) = lan::join(&self.lib, other, &base, answered, &self.files_dir());
+    /// before anybody is told. `answered`: the computer it came from, and what had been sent.
+    fn join_device(&mut self, other: &Library, base: &Base, answered: Option<(String, &Base)>, now: f64) -> Result<crate::sync::Outcome, String> {
+        let (mut joined, out) = lan::join(&self.lib, other, base, answered.as_ref().map(|a| a.1), &self.files_dir());
         if out.updated + out.removed > 0 {
             self.keep_copy("palco-antes-de-sincronizar.json").map_err(|e| crate::tf!("Nada foi trocado: não consegui guardar antes a biblioteca atual ({e})"))?;
         }
-        // the computer's answer is what it holds; what was edited here meanwhile it has not seen
-        let both = Base::of(if answered.is_some() { other } else { &joined });
-        joined.lan_bases.insert(device.into(), both);
+        if let Some((computer, _)) = answered {
+            // what the computer holds; what was edited here meanwhile it has not seen
+            joined.lan_bases.insert(computer, Base::of(other));
+        }
         self.replace_joined(joined, now);
         self.save_now().map_err(|e| crate::tf!("Não consegui guardar a biblioteca: {e}"))?;
         Ok(out)
@@ -229,7 +227,7 @@ impl PalcoApp {
 
     /// Computer side: join a tablet's library with this one.
     fn sync_answer(&mut self, h: Hello, now: f64) -> Result<(Reply, Files), String> {
-        self.join_device(&h.lib, &h.device, None, now)?;
+        self.join_device(&h.lib, &h.base, None, now)?;
         let files = lan::local_files(&self.lib);
         let theirs: std::collections::HashSet<String> = h.have.into_iter().collect();
         let names = lan::file_names(&self.lib);
@@ -239,7 +237,7 @@ impl PalcoApp {
         let when = library::format_date_time(library::unix_now());
         self.sync.status = crate::tf!("Sincronizado com {who} — {when}");
         self.toast(self.sync.status.clone(), now);
-        Ok((Reply { device: self.lan_device(), name: device_name(&self.lib), lib: lan::outgoing(&self.lib), need, sending }, files))
+        Ok((Reply { name: device_name(&self.lib), lib: lan::outgoing(&self.lib), need, sending }, files))
     }
 
     /// Tablet side: ask the computer at `addr` to sync.
@@ -248,14 +246,15 @@ impl PalcoApp {
             return;
         }
         let files = lan::local_files(&self.lib);
-        let hello = Hello { device: self.lan_device(), name: device_name(&self.lib), lib: lan::outgoing(&self.lib), have: files.keys().cloned().collect() };
+        let hello = Hello { name: device_name(&self.lib), base: Base::default(), lib: lan::outgoing(&self.lib), have: files.keys().cloned().collect() };
         self.sync.status = crate::tf!("A sincronizar com {addr}…");
-        let answer = start_client(addr.clone(), self.sync.code_text.clone(), hello, files, self.files_dir(), ctx.clone());
+        let answer = start_client(addr.clone(), self.sync.code_text.clone(), hello, self.lib.lan_bases.clone(), files, self.files_dir(), ctx.clone());
         self.sync.visit = Some(Visit { addr, sent: Base::of(&self.lib), answer });
     }
 
-    fn sync_finish(&mut self, reply: Reply, addr: &str, sent: &Base, now: f64) -> Result<(), String> {
-        let o = self.join_device(&reply.lib, &reply.device, Some(sent), now)?;
+    fn sync_finish(&mut self, computer: String, reply: Reply, addr: &str, sent: &Base, now: f64) -> Result<(), String> {
+        let base = self.lib.lan_bases.get(&computer).cloned().unwrap_or_default();
+        let o = self.join_device(&reply.lib, &base, Some((computer, sent)), now)?;
         self.lib.settings.lan_last = addr.into();
         self.dirty = true;
         let who: String = reply.name.chars().take(40).collect();
@@ -402,7 +401,7 @@ mod tests {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let files = pc.state().files_dir();
         pc.state_mut().sync.started = true;
-        pc.state_mut().sync.server = Some(start_server(port, "PC".into(), "123456".into(), ctx.clone(), files).unwrap());
+        pc.state_mut().sync.server = Some(start_server(port, "pc".into(), "PC".into(), "123456".into(), ctx.clone(), files).unwrap());
         tab.state_mut().sync.started = true;
         tab.state_mut().sync.code_text = "123456".into();
         tab.state_mut().sync_now(&ctx, format!("127.0.0.1:{port}"));
@@ -417,6 +416,7 @@ mod tests {
         for h in [&pc, &tab] {
             assert_eq!(h.state().lib.songs.len(), 2, "{} / {}", pc.state().sync.status, tab.state().sync.status);
         }
+        assert!(pc.state().lib.lan_bases.is_empty() && tab.state().lib.lan_bases.contains_key("pc"));
         assert_eq!(std::fs::read(root.join("tab/anexos/pc.pdf")).unwrap(), b"pc");
         // the tablet's file is still on its way when the tablet has its answer
         let there = root.join("pc/anexos/tab.mp3");

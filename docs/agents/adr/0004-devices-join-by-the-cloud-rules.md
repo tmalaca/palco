@@ -7,7 +7,7 @@
 2. Keep both engines. Two sets of rules for one library: a song deleted by one comes back by the other.
 3. Join by `crate::sync` everywhere, and remember per device only what was last seen there.
 
-**Decision.** Option 3. `crate::lan` lends each device's `Base` to `sync::merge` as `synced`, then puts the cloud's back. The computer decides conflicts and the tablet takes its answer; the version that lost goes to the recycle bin on both. The code has 6 digits and is asked before anything big is read; five wrong ones turn answering off. Answering is off until the person asks for it, and nothing syncs by itself at start-up. The code and the bases never leave the device (`without_secrets`).
+**Decision.** Option 3. `crate::lan` lends each device's `Base` to `sync::merge` as `synced`, then puts the cloud's back. Only the tablet keeps a base, sent with each request and moved on once the answer is on its disk, so a sync cut in the middle undoes nothing. A deletion also covers the version in the base. The computer decides conflicts and the tablet takes its answer; the version that lost goes to the recycle bin on both. The code has 6 digits and is asked before anything big is read; five wrong ones turn answering off. Answering is off until the person asks for it, and nothing syncs by itself at start-up. The code and the bases never leave the device (`without_secrets`).
 
 **Trade-offs.** It does not talk to the original app. Nothing is encrypted, so the code and the songs can be read by whoever listens on that network; the screen says so. Encryption would need a key exchange, for instance by QR like the band's invitation.
 
