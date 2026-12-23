@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
@@ -33,6 +34,10 @@ fn main() -> eframe::Result<()> {
         .with_title("Palco")
         .with_inner_size(size)
         .with_min_inner_size([320.0, 480.0]);
+    if let Ok(logo) = image::load_from_memory(include_bytes!("../site/icon.png")) {
+        let icon=logo.thumbnail(128,128).to_rgba8();
+        viewport=viewport.with_icon(eframe::egui::IconData{width:icon.width(),height:icon.height(),rgba:icon.into_raw()});
+    }
     if screenshot.is_some() {
         viewport = viewport.with_active(false);
         #[cfg(target_os = "windows")]
@@ -51,6 +56,6 @@ fn main() -> eframe::Result<()> {
         }));
     }
 
-    let data_dir = dirs::data_dir().map(|d| d.join("Palco"));
+    let data_dir = dirs::data_dir().map(|d| d.join("com.tmalaca.palco"));
     palco::run(options, palco::Launch { data_dir, export_dir: None, login_file: None, screenshot, open })
 }

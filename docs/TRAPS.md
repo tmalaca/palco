@@ -17,3 +17,5 @@ Add a line whenever something non-obvious costs time.
 | `FontFamily::Name` panics when it is not registered, as in a test with a bare `egui::Context` | Call `theme::set_fonts` first; use `theme::bold` and `theme::title`, never the name |
 | Cutting text by bytes (`&s[..400]`) panics inside an accented letter, and a panic in a worker thread leaves the screen waiting | Cut at `is_char_boundary`; treat a disconnected channel as an error (`Job::poll`) |
 | `cargo-apk` has no `allowBackup` | See ADR 0002 |
+| The layout golden changes language when PALCO_LANG is set | Keep the measured English labels in the coordinate test. Render translated screens separately |
+| Headless Chrome still needs a macOS Mach service and the emulator needs a hypervisor | Keep site screenshots and the disposable emulator on hosted Linux when the Mac sandbox refuses access |

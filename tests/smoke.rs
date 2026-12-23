@@ -1,13 +1,15 @@
 //! Draws the main screens off-screen (no window) to catch crashes and blank screens.
 //! `PALCO_SHOTS=<dir>` also saves each one as a PNG to look at or compare.
 
+mod support;
 use eframe::egui::vec2;
 use egui_kittest::Harness;
 use palco::{app::PalcoApp, library::Library, Launch};
 use std::path::{Path, PathBuf};
 
 /// No screen here may use the microphone, MIDI or the network.
-const SCREENS: [&str; 26] = [
+const SCREENS: [&str; 30] = [
+    "home","check","live","rehearse",
     "", "songs", "sets", "folder", "groups", "artist", "settings", "style", "chords", "profiles", "cloud", "trash", "history", "replace", "stage",
     "stage2", "paper", "paperstage", "noset", "stagenoset", "classic", "scroll", "editor", "page2", "viewmenu", "zoommenu",
 ];
@@ -23,7 +25,8 @@ fn save_shot(img: &image::RgbaImage, name: &str) {
 fn every_screen_draws(name: &str, size: [f32; 2], half: usize) {
     for open in SCREENS.into_iter().skip(half).step_by(2) {
         let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: Some(open.to_string()) };
-        let mut h = Harness::builder().with_size(vec2(size[0], size[1])).wgpu().build_eframe(|cc| PalcoApp::new(cc, launch));
+        let b = Harness::builder().with_size(vec2(size[0], size[1]));
+        let mut h = renderer(b).build_eframe(|cc| PalcoApp::new(cc, launch));
         h.run_steps(10);
         let img = h.render().expect("drawn off-screen");
         let first = *img.get_pixel(0, 0);
@@ -44,18 +47,18 @@ fn screens_on_a_tablet_2() {
 
 #[test]
 fn screens_on_a_phone_1() {
-    every_screen_draws("phone", [430.0, 900.0], 0);
+    every_screen_draws("phone", [390.0, 844.0], 0);
 }
 
 #[test]
 fn screens_on_a_phone_2() {
-    every_screen_draws("phone", [430.0, 900.0], 1);
+    every_screen_draws("phone", [390.0, 844.0], 1);
 }
 
 /// Start the app for real on `dir` (its data and its exports), never on the person's folders.
 fn start(dir: &Path, shot: &str) {
     let launch = Launch { data_dir: Some(dir.join("dados")), export_dir: Some(dir.join("copias")), login_file: None, screenshot: None, open: None };
-    let mut h = Harness::builder().with_size(vec2(430.0, 900.0)).wgpu().build_eframe(|cc| PalcoApp::new(cc, launch));
+    let mut h = renderer(Harness::builder().with_size(vec2(430.0, 900.0))).build_eframe(|cc| PalcoApp::new(cc, launch));
     h.run_steps(10);
     save_shot(&h.render().expect("drawn off-screen"), shot);
 }
@@ -89,4 +92,8 @@ fn an_unreadable_library_is_never_written_over() {
     start(&d, "phone-unreadable");
     assert!(d.join("dados/library.json").is_dir());
     assert!(!d.join("copias").exists(), "no backup of the examples");
+}
+
+fn renderer(b: egui_kittest::HarnessBuilder<PalcoApp>) -> egui_kittest::HarnessBuilder<PalcoApp> {
+    if std::env::var_os("PALCO_CPU").is_some() { b.renderer(support::Cpu::default()) } else { b.wgpu() }
 }

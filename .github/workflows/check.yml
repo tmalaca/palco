@@ -6,9 +6,130 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.100.0 --profile minimal --component clippy && rustup default 1.100.0
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev mesa-vulkan-drivers
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy && rustup default 1.100.1
+      - name: Render the beta site at phone and desktop sizes
+        run: |
+          mkdir -p shots
+          for size in 390,844 1440,1080; do
+            google-chrome --headless --disable-gpu --no-first-run --hide-scrollbars --window-size="$size" --screenshot="shots/site-$size.png" "file://$PWD/site/index.html"
+          done
       - run: scripts/check.sh
+        env:
+          WGPU_BACKEND: vulkan
+          PALCO_SHOTS: shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: shots/*.png
+          retention-days: 7
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked --bin palco
+      - run: Compress-Archive -Path target/release/palco.exe,LICENSE,README.md,assets/fonts/*LICENSE* -DestinationPath Palco-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: Palco-Windows-x64.zip
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Android test image
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "system-images;android-34;google_apis;x86_64" "emulator"
+          echo no | avdmanager create avd --name test --package "system-images;android-34;google_apis;x86_64"
+          sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
+      - name: Build native libraries and test APKs
+        run: |
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export CC_x86_64_linux_android=x86_64-linux-android26-clang AR_x86_64_linux_android=llvm-ar
+          export CC_aarch64_linux_android=aarch64-linux-android26-clang AR_aarch64_linux_android=llvm-ar
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          rustup target add x86_64-linux-android aarch64-linux-android
+          cargo build --locked --release --lib --target x86_64-linux-android --target aarch64-linux-android
+          scripts/apk.sh arm64-v8a
+          scripts/apk.sh x86_64
+      - name: Boot Palco on an isolated emulator
+        timeout-minutes: 8
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-metrics > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          adb wait-for-device
+          until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done
+          adb shell input keyevent 82
+          adb install dist/beta/Palco-x86_64.apk
+          adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
+          sleep 12
+          adb shell pidof com.tmalaca.palco
+          adb exec-out screencap -p > android.png
+          adb shell am force-stop com.tmalaca.palco
+          adb shell am start -W -a android.intent.action.VIEW -d palco://join/192.168.10.3 com.tmalaca.palco
+          sleep 5
+          adb shell pidof com.tmalaca.palco
+          adb exec-out screencap -p > invitation.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test
+          path: |
+            android.png
+            invitation.png
+            emulator.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/beta/Palco-arm64-v8a.apk
+          if-no-files-found: error
+
+  mac:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --release --bin palco && scripts/mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: dist/beta/Palco-macOS-arm64.zip
+          if-no-files-found: error
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, windows, android, mac]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{windows,android,mac}'
+          merge-multiple: true
+      - name: Prepare a prerelease for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --generate-notes Palco-*
+          fi

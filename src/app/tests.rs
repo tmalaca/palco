@@ -44,7 +44,39 @@ const GOLDEN: [(f32, &[i32]); 3] = [
 #[test]
 fn words_stand_where_they_always_did() {
     let mut h = app();
+    // The reference layout was measured with the English key/tempo labels.
+    crate::i18n::set_language(crate::i18n::ENGLISH);
     for (width, before) in GOLDEN {
         assert_eq!(places(&mut h, LONG, width), before, "{width} points wide");
     }
+}
+
+#[test]
+fn rehearsal_repeats_one_part_and_returns_to_reading() {
+    let mut h = app();
+    let a = h.state_mut();
+    a.desk.mode = desk::Mode::Practice;
+    a.desk.repeat = true;
+    a.page_count = 3;
+    a.page = 1;
+    a.turn_page(1, 0.0);
+    assert_eq!(a.page, 1);
+    a.desk.repeat = false;
+    a.turn_page(1, 0.0);
+    assert_eq!(a.page, 2);
+    assert!(!a.lib.settings.stage_mode);
+}
+
+#[test]
+fn preflight_flags_an_unavailable_attachment_without_editing_the_set() {
+    let mut h = app();
+    let a = h.state_mut();
+    let id = a.lib.sets[0].songs[0];
+    let path = std::env::temp_dir().join(crate::sync::new_uid());
+    let file = serde_json::from_value(serde_json::json!({"path":path,"name":"part.pdf","kind":"Pdf"})).unwrap();
+    a.lib.song_mut(id).unwrap().files.push(file);
+    let order = a.lib.sets[0].songs.clone();
+    a.inspect_set(0);
+    assert!(a.desk.inspection.as_ref().unwrap().1[0].1.contains("part.pdf"));
+    assert_eq!(a.lib.sets[0].songs, order);
 }

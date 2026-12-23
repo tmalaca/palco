@@ -162,6 +162,7 @@ pub struct Settings {
     // save a copy of the library every week (SongbookPro "Auto backup")
     pub auto_backup: bool,
     // reopen the set that was playing (MobileSheets "Resume Viewing Song or Setlist at Startup")
+    pub start_in_song: bool,
     pub resume_set: bool,
     // show the next song of the set at the bottom (SongbookPro "Next song (Compact)")
     pub show_next_song: bool,
@@ -256,6 +257,7 @@ impl Default for Settings {
             left_handed: false,
             metronome_timeout: 0,
             auto_backup: true,
+            start_in_song: false,
             resume_set: true,
             show_next_song: true,
             sheet_two_pages: true,
@@ -312,6 +314,8 @@ pub struct Library {
     pub next_id: u64,
     pub last_song: Option<u64>,
     pub trash: Vec<TrashItem>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<crate::concert::Revision>,
     pub history: Vec<HistoryEntry>,
     /// Set playing when the app was closed, and the position in it.
     pub last_set: Option<(String, usize)>,
@@ -399,6 +403,7 @@ impl Library {
             let here = Path::new(&f.path).file_name().map(|n| files_dir.join(n)).filter(|p| p.is_file());
             f.path = here.unwrap_or_else(|| files_dir.join(crate::sync::file_name(&f.path))).to_string_lossy().into_owned();
         }
+        backup.revisions = std::mem::take(&mut self.revisions);
         backup.settings.copy_login(&self.settings);
         let gone: std::collections::HashSet<String> = self.deleted.iter().map(|t| t.uid.clone()).collect();
         // the cloud's version that this device had seen
@@ -429,6 +434,7 @@ impl Library {
             other.id = self.new_id();
             self.trash.insert(0, TrashItem { song: other, deleted: unix_now() });
         }
+        if self.songs[i].text != text { self.remember_edit(i); }
         self.songs[i].text = text;
         self.songs[i].id
     }
@@ -466,6 +472,7 @@ impl Library {
     pub fn delete_song(&mut self, id: u64) {
         if let Some(pos) = self.songs.iter().position(|s| s.id == id) {
             let song = self.songs.remove(pos);
+            self.revisions.retain(|v| v.uid != song.uid);
             crate::sync::bury_song(&mut self.deleted, &song);
             self.trash.insert(0, TrashItem { song, deleted: unix_now() });
         }

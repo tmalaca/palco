@@ -2,6 +2,7 @@
 //! keys and the frame loop. Each area of the screen has its own file in `app/`.
 
 mod bars;
+mod desk;
 mod connect;
 mod extras;
 mod follower;
@@ -132,6 +133,7 @@ pub(crate) struct Autoscroll {
 pub(crate) const BACKUP_FILE: &str = "palco-copia-de-seguranca.json";
 
 pub struct PalcoApp {
+    desk: desk::Desk,
     lib: Library,
     data_file: Option<PathBuf>,
     login_file: Option<PathBuf>,
@@ -347,6 +349,7 @@ impl PalcoApp {
     }
 
     fn open_song(&mut self, id: u64, now: f64) {
+        if self.desk.mode == desk::Mode::Home { self.desk.mode=desk::Mode::Read; }
         // coming back from the next song lands on this one's last page
         let back = self.page == usize::MAX;
         self.page = if back { usize::MAX - 1 } else { 0 };
@@ -653,6 +656,7 @@ impl PalcoApp {
             if m {
                 self.toggle_metronome(now);
             }
+            if esc && self.performance() { self.desk.exit = !self.desk.exit; return; }
             if esc {
                 self.songs_open = false;
                 self.full_screen = false;
@@ -741,7 +745,7 @@ impl eframe::App for PalcoApp {
         }
         self.inject_pending_text(ctx);
         extras::LEFT_HANDED.store(self.lib.settings.left_handed, std::sync::atomic::Ordering::Relaxed);
-        self.keyboard(ctx, now);
+        if self.desk.mode!=desk::Mode::Home || self.panel.is_some() {self.keyboard(ctx, now);}
         // Keep clear of the phone's/tablet's system bars.
         let screen = ctx.screen_rect();
         let safe = safe_rect(ctx);
@@ -751,27 +755,34 @@ impl eframe::App for PalcoApp {
                 panel.exact_height(h).show_separator_line(false).frame(Frame::NONE.fill(Color32::BLACK)).show(ctx, |_| {});
             }
         }
-        if !self.full_screen {
+        let mode=self.desk.mode;
+        let reading=mode==desk::Mode::Read;
+        if !self.full_screen && reading {
             self.menubar(ctx, now);
             self.view_menu_popup(ctx);
             self.zoom_menu_popup(ctx);
         }
         // pinch with two fingers (or Ctrl + wheel) on the song: text size
-        if self.current.is_some() && self.panel.is_none() && !self.songs_open && !self.drawing {
+        if reading && self.current.is_some() && self.panel.is_none() && !self.songs_open && !self.drawing {
             let z = ctx.input(|i| i.zoom_delta());
             if (z - 1.0).abs() > 0.001 {
                 let now_scale = self.current_song().and_then(|s| s.zoom).unwrap_or(self.lib.settings.font_scale);
                 self.set_song_zoom(now_scale * z);
             }
         }
-        if self.live_bar_visible() {
+        if reading && self.live_bar_visible() {
             self.live_bar(ctx, now);
         }
         self.poll_files(now);
         self.conn_tick(ctx, now);
         self.present_tick(ctx);
-        self.viewer(ctx, now);
-        self.floating_buttons(ctx, now);
+        if mode==desk::Mode::Home {
+            self.home(ctx,now);
+        } else {
+            if self.performance(){self.live_controls(ctx,now);}
+            self.viewer(ctx, now);
+            if reading {self.floating_buttons(ctx, now);}
+        }
         self.track_bar(ctx, now);
         self.present_bar(ctx);
         self.rec_bar(ctx, now);

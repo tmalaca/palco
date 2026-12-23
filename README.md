@@ -17,7 +17,23 @@ time, with the projector following along), find and replace, CCLI usage report a
 |---|---|---|---|
 | ![song](screenshots/song.png) | ![library](screenshots/library.png) | ![stage](screenshots/stage-mode.png) | ![settings](screenshots/settings-french.png) |
 
-Download the Android app (APK) from the Releases page.
+## Palco 0.4.0 beta
+
+This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/86311da).
+[Beta downloads](https://github.com/tmalaca/palco/releases/tag/v0.4.0-beta.1) · [Site source](site/index.html)
+
+| Home | Rehearsal | Concert |
+|---|---|---|
+| ![Home](screenshots/home.png) | ![Rehearsal](screenshots/rehearsal.png) | ![Concert](screenshots/concert.png) |
+
+- Home shows the next dated set or a selected set. Prepare checks keys, durations and local attachment availability. Tap the amber mark in the reader to return. You can also start on your last song.
+- Go on stage hides editing controls. Use the arrows or pedals to move through sections. Tap On stage and confirm Exit to leave.
+- Rehearse holds the selected section and repeats a metronome cycle for a chosen number of bars. Adjust the click in 5 BPM steps. This does not stretch an audio recording.
+- Search combines accent-insensitive terms with a key (`#G`) or chord (`[Am]`). The editor keeps up to ten local text revisions per song. Select a version before typing, review it and save to restore.
+- On a trusted Wi-Fi network, scan the leader's QR with an Android camera that supports custom links. Start with Palco closed, then confirm Follow. You can also paste the link in the address field. Band traffic is unauthenticated.
+- The beta uses separate data. Export before reinstalling, especially on Android where test keys can change. Mac builds are ad hoc signed and not notarized. Windows builds are unsigned portable archives.
+
+For a headless Mac without Metal access, set `PALCO_CPU=1` when running the checks. The CPU test renderer uses the same clipped triangles and font atlas as the app. CI also runs WGPU on Linux. See [the workflow](.github/workflows/check.yml) for packaging and prerelease drafts.
 
 ## What's new
 
@@ -112,32 +128,13 @@ Rules for changes are in `CODING_STANDARDS.md`, known traps in `docs/TRAPS.md` a
                                                  # with --screenshot also: page2, fitpage, sheet, sheethalf
                                                  # (sheet/sheethalf print the current song to PDF and show it as sheet music)
 
-Songs are stored in the user data folder (`Palco/library.json`); exports go to `Documents/Palco`.
+Songs are stored under `com.tmalaca.palco/library.json` in the user data directory. Desktop exports go to `Documents/Palco Beta`.
 
 ## Android
 
-The same crate builds as an Android library (`android_main` in `src/lib.rs`, eframe with
-`android-native-activity`). A ready APK (Android 8+; 64-bit ARM, 32-bit ARM and x86_64 inside) is attached to each GitHub release,
-signed with a test key: copy it to the phone and allow "install unknown apps".
+Build the Rust library using the Android NDK, then run `scripts/apk.sh arm64-v8a` with Android SDK 36. The packaging script bundles the native library with the beta manifest and verifies the APK signature and alignment. The default key is temporary and for testing only. Supply PALCO_KEYSTORE and PALCO_KEY_PASS from a secure environment for repeatable test updates.
 
-Rebuild (tools installed on this machine in the user folder: SDK/NDK in `~/Android/Sdk`,
-Java for signing in `~/.local/palco-tools/jre`):
-
-    export ANDROID_HOME=~/Android/Sdk ANDROID_NDK_ROOT=~/Android/Sdk/ndk/27.3
-    export PATH=~/.local/palco-tools/jre/bin:$PATH
-    export CARGO_APK_RELEASE_KEYSTORE=~/.android/debug.keystore CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
-    cargo apk build --lib --release        # -> target/release/apk/palco.apk
-
-Android draws with wgpu (Vulkan / OpenGL ES). Tested on an Android 13 tablet emulator (1280×800):
-opens, draws, keeps clear of the taskbar, taps work. A crash on start is logged to `adb logcat -s Palco`
-and to `last-error.txt` in the app's private folder.
-
-Typing: the system keyboard is routed through a tiny Java helper (`android/Ime.java`) so
-letters like ç, ã and é work. `android/Web.java` opens pages that refuse apps (Cifra Club) in a
-hidden browser with ads blocked. `android/Files.java` opens the system file picker, "save as",
-share sheet and print dialog; `android/Midi.java` talks to USB and Bluetooth MIDI devices. Their compiled form `android/palco-ime.dex` is checked in; after
-changing a Java file run `android/build-dex.sh` (needs Java and the Eclipse compiler jar in
-`~/.local/palco-tools/ecj`).
+The Java helpers are under `android/java/org/palco/app`. The app loads `android/palco-ime.dex` in memory. Rebuild that file with `android/build-dex.sh` after changing those helpers.
 
 The tuner needs the microphone permission (declared in the manifest; allow it in the
 phone's app settings if it is not asked for).

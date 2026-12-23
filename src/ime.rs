@@ -170,6 +170,18 @@ mod imp {
         Ok(Bridge { vm, class, web, files, midi, activity })
     }
 
+    pub fn invitation() -> Option<String> {
+        let b=BRIDGE.get()?.as_ref()?;
+        let mut env=b.vm.attach_current_thread_permanently().ok()?;
+        let intent=env.call_method(b.activity.as_obj(),"getIntent","()Landroid/content/Intent;",&[]).ok()?.l().ok()?;
+        if intent.is_null(){return None;}
+        let data=env.call_method(intent,"getDataString","()Ljava/lang/String;",&[]).ok()?.l().ok()?;
+        if data.is_null(){return None;}
+        let text=JString::from(data);
+        let value:String=env.get_string(&text).ok()?.into();
+        crate::invite::address(&value).map(|addr|addr.to_string())
+    }
+
     pub fn init(ctx: &egui::Context) {
         let _ = CTX.set(ctx.clone());
         BRIDGE.get_or_init(|| {
@@ -535,3 +547,6 @@ pub mod midi {
         super::imp::take_midi()
     }
 }
+
+#[cfg(target_os = "android")]
+pub use imp::invitation;

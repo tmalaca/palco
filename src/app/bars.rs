@@ -19,6 +19,10 @@ impl PalcoApp {
             .show(ctx, |ui| {
                 let full = ui.max_rect();
                 let mut x = full.left() + 4.0;
+                let home=Rect::from_min_size(pos2(x,full.top()),vec2(40.,MENUBAR_H));
+                desk::mark(ui,home.shrink2(vec2(5.,6.)));
+                if ui.interact(home, Id::new("home"), Sense::click()).on_hover_text(tr("Início")).clicked(){self.go_home();}
+                x+=40.;
                 // Leading: Songs (with its label), Share, Video, Playback, Pedals
                 // room for the label in every language ("Songs", "Canciones"…)
                 let label_w = ui.fonts(|f| f.layout_no_wrap(tr("Músicas").to_string(), bold(16.0), Color32::WHITE).size().x);
@@ -70,6 +74,7 @@ impl PalcoApp {
                     x += 44.0;
                 }
                 let mut leading = vec![(Icon::Share, Panel::Share), (Icon::Playback, Panel::Playback)];
+                if !wide { leading.remove(0); }
                 if wide {
                     leading.insert(1, (Icon::Video, Panel::Video));
                 }
@@ -78,6 +83,7 @@ impl PalcoApp {
                     leading.push((Icon::Pedals, Panel::Pedals));
                 }
                 for (icon, panel) in leading {
+                    if x + 96.0 > full.right() { break; }
                     let r = Rect::from_min_size(pos2(x, full.top()), vec2(44.0, MENUBAR_H));
                     self.menubar_button(ui, r, icon, panel);
                     x += 44.0;
@@ -296,7 +302,7 @@ impl PalcoApp {
                         let pos = format!("{}/{}", (self.set_pos + 1).min(set.songs.len()), set.songs.len());
                         let name = set.name.clone();
                         let pg = ui.painter().layout_no_wrap(pos, FontId::proportional(14.0), DARK_LABEL);
-                        let max_w = (full.width() * 0.3).clamp(90.0, 260.0);
+                        let max_w = (full.width() * 0.3).clamp(90.0, 260.0).min((full.width()-300.0).max(64.0));
                         // cut with "…" when it does not fit
                         let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), bold(14.0), APP_COLOR);
                         job.wrap = egui::text::TextWrapping::truncate_at_width(max_w - pg.size().x - 14.0);
@@ -523,7 +529,7 @@ impl PalcoApp {
     }
 
     pub(super) fn pill_visible(&self) -> bool {
-        !self.full_screen && !self.live_bar_visible() && !self.drawing
+        !self.performance() && !self.full_screen && !self.live_bar_visible() && !self.drawing
     }
 }
 

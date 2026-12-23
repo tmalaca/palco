@@ -48,7 +48,7 @@ impl PalcoApp {
         let export_dir = if shot {
             None
         } else {
-            launch.export_dir.clone().or_else(|| dirs::document_dir().map(|d| d.join("Palco"))).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
+            launch.export_dir.clone().or_else(|| dirs::document_dir().map(|d| d.join("Palco Beta"))).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
         };
         let (mut lib, data_file, notice) = Self::open_library(data_file, export_dir.as_deref());
         if let Some(login) = launch.login_file.as_deref().and_then(crate::storage::read_login) {
@@ -57,6 +57,7 @@ impl PalcoApp {
         let dirty = data_file.is_some();
         let bpm = lib.settings.metronome_bpm;
         let mut app = Self {
+            desk: Default::default(),
             current: None,
             lib,
             data_file,
@@ -196,6 +197,11 @@ impl PalcoApp {
             }
         }
         match launch.open.as_deref() {
+            None if !shot && !app.s().start_in_song => app.go_home(),
+            Some("home") => app.go_home(),
+            Some("check") if shot => app.inspect_set(0),
+            Some("live") if shot => app.desk.mode=desk::Mode::Live,
+            Some("rehearse") if shot => {app.desk.mode=desk::Mode::Practice;app.desk.bars=4;},
             Some("songs") => app.songs_open = true,
             Some("sets") => {
                 app.songs_open = true;
@@ -366,6 +372,14 @@ impl PalcoApp {
                 }
             }
             _ => {}
+        }
+        #[cfg(target_os = "android")]
+        if !shot {
+            crate::ime::init(&cc.egui_ctx);
+            if let Some(ip)=crate::ime::invitation(){
+                app.conn.ip_text=ip;
+                app.panel=Some(Panel::Band);
+            }
         }
         app
     }

@@ -72,7 +72,7 @@ impl PalcoApp {
             let parsed = if self.s().follow_flow { song::apply_flow(&parsed).unwrap_or(parsed) } else { parsed };
             let light = self.song_light(&song, &parsed.meta);
             self.paint_light(ui.painter(), ui.max_rect(), light, now);
-            if self.s().stage_mode && !self.drawing {
+            if (self.performance() || self.s().stage_mode) && !self.drawing {
                 self.stage_view(ui, &song, &parsed, now);
                 return;
             }
@@ -165,12 +165,13 @@ impl PalcoApp {
     /// Page view (or stage mode, whose pages are sections) is on, and not
     /// while drawing, which needs the long page.
     pub(super) fn page_mode_on(&self) -> bool {
-        (self.s().page_mode || self.s().stage_mode) && !self.drawing
+        (self.performance() || self.s().page_mode || self.s().stage_mode) && !self.drawing
     }
 
     /// Go one page forward or back; past the last/first page, to the
     /// next/previous song.
     pub(super) fn turn_page(&mut self, dir: i32, now: f64) {
+        if self.desk.mode==desk::Mode::Practice && self.desk.repeat { self.desk.looping=None; return; }
         if self.sheet.active {
             self.sheet_turn(dir, now);
             return;

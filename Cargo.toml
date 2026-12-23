@@ -1,6 +1,6 @@
 [package]
 name = "palco"
-version = "0.3.0"
+version = "0.4.0-beta.1"
 edition = "2021"
 rust-version = "1.88"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
@@ -55,7 +55,7 @@ egui_kittest = { version = "0.31", features = ["eframe", "wgpu"] }
 
 # Android package (built with `cargo apk build --lib`)
 [package.metadata.android]
-package = "org.palco.app"
+package = "com.tmalaca.palco"
 # 64-bit ARM (most tablets/phones), 32-bit ARM (older or budget tablets), x86_64 (emulators, a few tablets)
 build_targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
 

@@ -479,6 +479,10 @@ impl PalcoApp {
             self.panel = None;
         }
         for (label, p) in [
+            (tr("Preferências de estilo"), Panel::Style),
+            (tr("Organizador"), Panel::Organizer),
+            (tr("Partilhar"), Panel::Share),
+            (tr("Reprodução"), Panel::Playback),
             (tr("Afinador"), Panel::Tuner),
             (tr("Gerador de notas"), Panel::Tones),
             (tr("Diagramas de acordes"), Panel::Diagrams),
@@ -976,6 +980,7 @@ impl PalcoApp {
     }
 
     fn editor_panel(&mut self, ui: &mut Ui, now: f64) {
+        self.revisions(ui);
         ui.horizontal_wrapped(|ui| {
             for (label, ins) in [("[ ]", "[]"), (tr("Verso:"), tr("\nVerso:\n")), (tr("Refrão:"), tr("\nRefrão:\n")), (tr("Ponte:"), tr("\nPonte:\n")), ("Key:", "\nKey: "), ("( )", "()")] {
                 if ui.button(label).clicked() {

@@ -81,6 +81,7 @@ impl Library {
     /// A copy that may leave the app's own folder: without the cloud password.
     pub fn without_secrets(&self) -> Library {
         let mut l = self.clone();
+        l.revisions.clear();
         l.settings.cloud_pass.clear();
         l.settings.cloud_url = url_without_login(&l.settings.cloud_url);
         for (_, p) in &mut l.profiles {

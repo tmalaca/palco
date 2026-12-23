@@ -429,7 +429,8 @@ impl PalcoApp {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.conn.ip_text).margin(FIELD_MARGIN).hint_text(tr("ou o endereço do líder (ex.: 192.168.1.20)")).desired_width(260.0));
                     if ui.button(tr("Seguir")).clicked() && !self.conn.ip_text.trim().is_empty() {
-                        pick = Some(self.conn.ip_text.trim().to_string());
+                        let value=self.conn.ip_text.trim();
+                        pick=Some(crate::invite::address(value).map(|a|a.to_string()).unwrap_or_else(||value.to_string()));
                     }
                 });
                 ui.checkbox(&mut self.conn.take_songs, tr("Receber as músicas que este aparelho não tem"));
@@ -446,6 +447,22 @@ impl PalcoApp {
                 card(ui, |ui| {
                     ui.label(RichText::new(tr("Este aparelho é o líder")).size(18.0).strong().color(APP_COLOR));
                     ui.label(crate::tf!("Endereço: {ip}"));
+                    if let Ok(addr) = ip.parse::<std::net::Ipv4Addr>() {
+                        if addr.is_private() {
+                            let (area,_) = ui.allocate_exact_size(vec2(198.,198.),Sense::hover());
+                            let p=ui.painter();
+                            p.rect_filled(area,0,Color32::WHITE);
+                            for (y,row) in crate::invite::matrix(addr).iter().enumerate(){
+                                for (x,on) in row.iter().enumerate(){
+                                    if *on {
+                                        let pos=area.min+vec2((4+x) as f32,(4+y) as f32)*6.;
+                                        p.rect_filled(Rect::from_min_size(pos,vec2(6.,6.)),0,Color32::BLACK);
+                                    }
+                                }
+                            }
+                            ui.label(tr("Leia o QR com a câmara e confirme em Seguir."));
+                        }
+                    }
                     ui.label(crate::tf!("{} aparelho(s) a seguir", self.conn.leader.as_ref().map(Leader::followers).unwrap_or(0)));
                 });
                 if primary_button(ui, tr("Parar de liderar"), SECONDARY) {
@@ -723,6 +740,7 @@ impl PalcoApp {
                         f.path = dir.join(file_name(&f.path)).to_string_lossy().into_owned();
                     }
                     l.settings = self.lib.settings.clone();
+                    l.revisions.clone_from(&self.lib.revisions);
                     l.synced_with.clear();
                     l.use_server(&self.conn.cloud_server);
                     let held = sync::versions(&l);

@@ -369,19 +369,13 @@ impl PalcoApp {
         let filter = self.lib_filter.clone();
         let sr = ui.available_rect_before_wrap().shrink2(vec2(10.0, 0.0));
         let mut sui = ui.new_child(UiBuilder::new().max_rect(sr).layout(Layout::top_down(Align::Min)));
-        search_field(&mut sui, &mut self.search, tr("Pesquisar músicas"));
+        search_field(&mut sui, &mut self.search, tr("Título, letra, [Am], #G…"));
         let sh = sui.min_rect().height();
         ui.add_space(sh + 8.0);
         let q = self.search.trim().to_lowercase();
-        let texts: std::collections::HashMap<u64, String> = self.lib.songs.iter().map(|s| (s.id, s.text.to_lowercase())).collect();
-        let items: Vec<(u64, Meta, bool)> = self
-            .filtered_ids(&filter, self.sorted_ids())
-            .into_iter()
-            .filter(|(_, _, fav)| !fav_only || *fav)
-            .filter(|(id, m, _)| {
-                q.is_empty() || m.title.to_lowercase().contains(&q) || m.artist.to_lowercase().contains(&q) || texts.get(id).map(|t| t.contains(&q)).unwrap_or(false)
-            })
-            .collect();
+        let matches: std::collections::HashSet<_> = self.lib.songs.iter().filter(|s| crate::concert::matches_song(&s.text, &q)).map(|s|s.id).collect();
+        let items: Vec<_> = self.filtered_ids(&filter,self.sorted_ids()).into_iter()
+            .filter(|(id,_,fav)| (!fav_only || *fav) && matches.contains(id)).collect();
         let list_bg = ui.available_rect_before_wrap();
         ui.painter().rect_filled(list_bg, CornerRadius::ZERO, LIST_ROW);
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -678,6 +672,7 @@ impl PalcoApp {
         let set = self.lib.sets[si].clone();
         let pool_name = set.parent.clone().filter(|_| parent_idx.is_some());
         ui.horizontal_wrapped(|ui| {
+            if !set.songs.is_empty() && ui.button(tr("Preparar")).clicked(){self.inspect_set(si);*close=true;}
             let play = if set.folder { tr("▶ Tocar por esta ordem") } else { tr("▶ Usar alinhamento") };
             if ui.add(egui::Button::new(RichText::new(play).color(Color32::BLACK)).fill(APP_COLOR)).clicked() && !set.songs.is_empty() {
                 self.active_set = Some(si);

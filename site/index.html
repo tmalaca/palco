@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-PT">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Palco · Cifras para tocar ao vivo</title>
+<meta name="description" content="Organiza as cifras, ensaia uma secção e leva o alinhamento para palco. Um livro de música de código aberto para Android, Mac e Windows.">
+<link rel="icon" href="icon.png">
+<style>
+@font-face{font-family:Bricolage;src:url(../assets/fonts/BricolageGrotesque-ExtraBold.ttf)}
+@font-face{font-family:Inter;src:url(../assets/fonts/Inter-Regular.ttf)}
+*{box-sizing:border-box}body{margin:0;color:#f8f4eb;background:#0b0a0e;font:17px/1.55 Inter,system-ui,sans-serif}
+header,main,footer{width:min(90%,1170px);margin:auto}header,nav,footer,.logo,.choices{display:flex;align-items:center;gap:24px}header,footer{justify-content:space-between;padding:24px 0}
+a{color:inherit;text-decoration:none}.logo{font:32px Bricolage,sans-serif;gap:7px}.logo img{width:44px}
+nav a:hover,footer a:hover{color:#ffb340}section{display:grid;grid-template-columns:55% 45%;align-items:center;padding:56px 0 96px}
+body{background:radial-gradient(ellipse at 74% 24%,#542822 0,transparent 37%),#0b0a0e}
+h1,h2,h3{font:clamp(52px,6.6vw,99px)/.98 Bricolage,sans-serif;letter-spacing:-.04em;margin:0}em{color:#ffb340;font-style:normal}
+p{color:#cdc6c8;max-width:460px;margin:24px 0 32px}.cta{display:inline-block;background:#ffb340;color:#151013;padding:15px 25px;border-radius:32px;font-weight:bold}.cta:hover{background:#ffcb73}
+figure{margin:auto;position:relative;width:min(78%,314px)}figure>img{display:block;width:100%;border:6px solid #393339;border-radius:36px;box-shadow:0 40px 72px #0008}
+small{display:block;color:#b6afb9;margin-top:12px;font-size:14px}.choices{gap:6px;flex-wrap:wrap;margin-top:44px}button{font:15px Inter,sans-serif;border:1px solid #544953;background:#18161c;color:inherit;padding:12px 18px;border-radius:30px;cursor:pointer}button[aria-pressed=true]{border-color:#ffb340;color:#ffb340;background:#33231c}button:hover{border-color:white}
+article{border-block:1px solid #342f3b;padding:64px 0}h2{font-size:clamp(36px,4vw,62px)}h3{font-size:26px;letter-spacing:-.02em}article div{display:grid;grid-template-columns:repeat(3,1fr);gap:36px;margin-top:48px}article p{font-size:16px;margin:14px 0}footer{font-size:14px;color:#c9c1c6}
+@media(max-width:720px){body{background:radial-gradient(ellipse at 100% 34%,#532822 0,transparent 34%),#0b0a0e}section,article div{grid-template-columns:1fr;gap:36px}header{padding:16px 0}section{padding:36px 0 56px}nav a:first-child{display:none}nav{font-size:15px}.choices{margin-top:32px}button{font-size:14px;padding:12px 14px}figure{width:min(88%,314px)}article{padding:42px 0}article div{gap:24px}footer{flex-wrap:wrap}p{margin:20px 0 26px}}
+</style>
+<header><a class="logo" href="#"><img alt="" src="icon.png">Palco</a><nav><a href="#funciona">Como funciona</a><a href="https://github.com/tmalaca/palco">GitHub ↗</a></nav></header>
+<main>
+<section>
+<div>
+<h1>Do ensaio<br>ao <em>palco.</em></h1>
+<p>As tuas cifras, na ordem e no tom certos. Prepara o concerto e toca sem precisares de internet.</p>
+<a class="cta" href="https://github.com/tmalaca/palco/releases/tag/v0.4.0-beta.1">Ver downloads da beta ↗</a>
+<small>Android · macOS · Windows</small>
+<div class="choices" role="group" aria-label="Pré-visualizar ecrãs">
+<button data-screen="home" aria-pressed="true">Início</button>
+<button data-screen="rehearsal" aria-pressed="false">Ensaio</button>
+<button data-screen="concert" aria-pressed="false">Concerto</button>
+</div></div>
+<figure><img id="preview" alt="Início do Palco" src="../screenshots/home.png" width="390" style="aspect-ratio:390/844"></figure>
+</section>
+<article id="funciona"><h2>O próximo concerto começa aqui.</h2><div>
+<section-details><h3>Prepara o alinhamento</h3><p>Confirma os tons, as durações e os ficheiros em falta antes de saíres de casa.</p></section-details>
+<section-details><h3>Repete o refrão</h3><p>Escolhe uma secção, ajusta o metrónomo e pratica em ciclos de quatro ou mais compassos.</p></section-details>
+<section-details><h3>Toca com a banda</h3><p>Mostra uma secção de cada vez. Na mesma rede Wi-Fi, os restantes músicos podem seguir a tua página.</p></section-details>
+</div></article>
+</main>
+<footer><span>Palco · 0.4.0 beta</span><a href="https://github.com/tmalaca/palco/issues">Comunicar um problema ↗</a></footer>
+<script>
+const preview=document.querySelector('#preview')
+const tabs=document.querySelectorAll('[data-screen]')
+tabs.forEach(tab=>tab.addEventListener('click',()=>{
+ tabs.forEach(b=>b.setAttribute('aria-pressed',String(tab===b)))
+ preview.src='../screenshots/'+tab.dataset.screen+'.png'
+ preview.alt=tab.textContent+' no Palco'
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches)preview.animate([{opacity:.55,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:200,easing:'ease-out'})
+}))
+</script></html>
