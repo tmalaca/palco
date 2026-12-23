@@ -27,14 +27,15 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Palco</string>
 <key>CFBundleIdentifier</key><string>com.tmalaca.palco</string>
 <key>CFBundleIconFile</key><string>Palco.icns</string>
-<key>CFBundleShortVersionString</key><string>0.4.0</string>
-<key>CFBundleVersion</key><string>40001</string>
+<key>CFBundleShortVersionString</key><string>0.5.0</string>
+<key>CFBundleVersion</key><string>50001</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Palco uses your microphone for tuning and rehearsal recordings.</string>
 </dict></plist>
 PLIST
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
+cp packaging/THIRD-PARTY.txt "$app/Contents/Resources/"
 cp assets/fonts/*LICENSE* "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"

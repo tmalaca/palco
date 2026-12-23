@@ -10,17 +10,30 @@ screens and grows into a two-pane style on tablets and desktops.
 
 Also: sheet music (PDF and images) with half-page turns and repeat links, backing tracks, pad,
 drum machine, rehearsal recorder, band link over WiFi (leader and followers), MIDI pedals,
-WebDAV cloud sync, a lyrics projector for a TV or second screen, stage mode (one section at a
+WebDAV cloud sync, computer–tablet sync over WiFi, an AI Studio on the computer (recording → chord chart), a lyrics projector for a TV or second screen, stage mode (one section at a
 time, with the projector following along), find and replace, CCLI usage report and settings profiles.
 
 | Song | Library | Stage mode | Settings (French) |
 |---|---|---|---|
 | ![song](screenshots/song.png) | ![library](screenshots/library.png) | ![stage](screenshots/stage-mode.png) | ![settings](screenshots/settings-french.png) |
 
-## Palco 0.4.0 beta
+## Palco 0.5.0 beta
 
 This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/86311da).
-[Beta downloads](https://github.com/tmalaca/palco/releases/tag/v0.4.0-beta.1) · [Site source](site/index.html)
+[Beta downloads](https://github.com/tmalaca/palco/releases) · [Site source](site/index.html)
+
+### New in the 0.5.0 beta
+
+These come from [the original Palco 0.4.0 and 0.5.0](https://github.com/cp1975-byte/palco), fitted to this edition.
+
+- **Computer and tablet** (Utilities): the same songs, sets and attachments on both over the Wi-Fi, without a cloud. On the computer turn on "Let other devices sync with this one", which is off at first, and type its 6-digit code on the tablet. A song changed on both sides keeps the computer's version, and the other goes to the recycle bin. The connection is not encrypted: use a network you trust. Both devices need this edition.
+- **AI Studio** (Mac and Windows): turns an MP3 or WAV into a chord chart, on the computer itself. The first use downloads two models, some 640 MB. A link works only if yt-dlp is installed on the computer; Palco does not download programs.
+- **Backups in one file** for Google Drive, Dropbox or any folder: songs, sets, sheets and tracks, without passwords. Restore ▸ "from a file" brings it back.
+- **OnSong backups** (`.backup`) bring their sets and books too.
+- **Sharps or flats**: keep the chords as written, or show them all with flats or all with sharps.
+- **Choose the language** the first time the app opens.
+
+### Home, rehearsal and concert
 
 | Home | Rehearsal | Concert |
 |---|---|---|
@@ -139,6 +152,35 @@ The Java helpers are under `android/java/org/palco/app`. The app loads `android/
 The tuner needs the microphone permission (declared in the manifest; allow it in the
 phone's app settings if it is not asked for).
 
+## Computer: AI Studio and sync
+
+The AI Studio runs only on the computer. On first use it downloads two models into
+`~/.local/share/Palco/modelos` (about 640 MB): MDX-Net "Voc_FT" (voice separation, run with ONNX Runtime)
+and Whisper large-v3-turbo (words, run with whisper.cpp). Everything then works offline.
+Links are fetched with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and, for YouTube, [Deno](https://deno.com) (both downloaded on first use); only use
+recordings you have the right to use.
+
+    ./target/release/palco --analyse song.mp3 [models folder] [language]   # chart without the window
+
+Sync between devices: the computer listens on TCP port 48732 and announces itself on UDP 48730
+(the same beacon port as the band link). The tablet sends its library; the computer merges it with
+what both had at the last sync (three-way) and both keep the result.
+
+Graphics card: the default build runs Whisper on the graphics card through Vulkan and the voice
+separation through ONNX Runtime's WebGPU provider (Dawn, BSD-3-Clause; `libwebgpu_dawn.so` /
+`webgpu_dawn.dll` must sit next to the program). Both fall back to the processor; `PALCO_GPU=off`
+forces it, `PALCO_TIMES=1` prints how long each stage takes. Building it needs the Vulkan SDK (`VULKAN_SDK`) and
+libclang (`LIBCLANG_PATH`) for the whisper.cpp bindings; `cargo build --release --no-default-features`
+builds without it. Recent SDKs' `glslc` refuse one of whisper.cpp's shaders when optimising; compile
+that shader without `-O`, drop the repeated `OpExecutionMode … RoundingModeRTE` and run `spirv-opt -O`.
+
+Linux package: `packaging/linux/make-package.sh` → `dist/palco-<version>-linux-x86_64.tar.gz`
+(program, graphics-card library, icon, menu entry, `install.sh` for the user's own folder). The script builds
+whisper.cpp for any PC with AVX2 (`GGML_NATIVE=OFF`) in its own target folder.
+`packaging/linux/make-packages.sh` makes all the Linux packages (.deb, .rpm, .AppImage, Arch, .tar.gz).
+Windows: `.github/workflows/build.yml` builds `palco.exe` on GitHub's Windows machines and the installer
+with Inno Setup (`packaging/windows/palco.iss`); it also runs the tests on every push.
+
 ## Linux sound
 
 The desktop build needs the ALSA development package (`sudo apt install libasound2-dev pkg-config`
@@ -154,5 +196,7 @@ Live check of the internet import (needs network): `cargo test --lib live_ -- --
 
 ## Credits
 
+- AI Studio, downloaded when first used (not part of this repository): [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with [Dawn](https://dawn.googlesource.com/dawn) for the graphics card (BSD-3-Clause, shipped with the computer version); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT); [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense); [Deno](https://github.com/denoland/deno) (MIT).
+- Backups from other apps are read with [SQLite](https://sqlite.org) (public domain) through [rusqlite](https://github.com/rusqlite/rusqlite) (MIT).
 - [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).
 - [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) typeface by The Bricolage Grotesque Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/BricolageGrotesque-LICENSE.txt`).

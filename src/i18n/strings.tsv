@@ -825,3 +825,123 @@ Fim	End	Fin	Fin
 Em palco	On stage	En scène	En escena
 Título, letra, [Am], #G…	Title, lyrics, [Am], #G…	Titre, paroles, [Am], #G…	Título, letra, [Am], #G…
 Leia o QR com a câmara e confirme em Seguir.	Scan with your camera, then confirm with Follow.	Scannez avec la caméra puis confirmez avec Suivre.	Escanea con la cámara y confirma con Seguir.
+A escrever a letra…	Writing down the lyrics…	Écriture des paroles…	Escribiendo la letra…
+A ler o ficheiro…	Reading the file…	Lecture du fichier…	Leyendo el archivo…
+A procurar os acordes, o tempo e o refrão…	Finding the chords, the tempo and the chorus…	Recherche des accords, du tempo et du refrain…	Buscando los acordes, el tempo y el estribillo…
+A separar a voz…	Separating the voice…	Séparation de la voix…	Separando la voz…
+A preparar…	Getting ready…	Préparation…	Preparando…
+Acho que o refrão é a parte a laranja ({t}). Está certo?	I think the chorus is the orange part ({t}). Is that right?	Je pense que le refrain est la partie orange ({t}). C'est bien ça ?	Creo que el estribillo es la parte naranja ({t}). ¿Es correcto?
+Analisar a gravação	Analyse the recording	Analyser l'enregistrement	Analizar la grabación
+Analisar outra gravação	Analyse another recording	Analyser un autre enregistrement	Analizar otra grabación
+Arraste com o rato sobre a onda para escolher um trecho e diga que parte é. Clique numa parte (na faixa colorida) para a escolher inteira.	Drag over the waveform with the mouse to choose a stretch, then say which part it is. Click a part (on the coloured strip) to choose all of it.	Faites glisser la souris sur l'onde pour choisir un passage, puis dites quelle partie c'est. Cliquez sur une partie (bande colorée) pour la choisir en entier.	Arrastre con el ratón sobre la onda para elegir un fragmento y diga qué parte es. Haga clic en una parte (franja de color) para elegirla entera.
+Arraste com o rato sobre a onda, no sítio do refrão, e carregue em «Refrão».	Drag with the mouse over the waveform where the chorus is, then press “Chorus”.	Faites glisser la souris sur l'onde à l'endroit du refrain, puis appuyez sur « Refrain ».	Arrastre con el ratón sobre la onda donde está el estribillo y pulse «Estribillo».
+Cancelado	Cancelled	Annulé	Cancelado
+Clique na onda para ouvir a partir daí.	Click the waveform to listen from there.	Cliquez sur l'onde pour écouter à partir de là.	Haga clic en la onda para escuchar desde ahí.
+Clique para escolher outro ficheiro	Click to choose another file	Cliquez pour choisir un autre fichier	Haga clic para elegir otro archivo
+Criar a música	Create the song	Créer le morceau	Crear la canción
+Depois pode corrigir a letra e os acordes no editor, como em qualquer música.	You can then fix the lyrics and chords in the editor, like any song.	Vous pourrez ensuite corriger les paroles et les accords dans l'éditeur, comme pour tout morceau.	Después puede corregir la letra y los acordes en el editor, como en cualquier canción.
+Descarregar modelos ({mb} MB)	Download models ({mb} MB)	Télécharger les modèles ({mb} Mo)	Descargar modelos ({mb} MB)
+Detetar	Detect	Détecter	Detectar
+Espanhol	Spanish	Espagnol	Español
+Estúdio IA	AI Studio	Studio IA	Estudio IA
+Estúdio IA: criar a partir de uma gravação (MP3, WAV)	AI Studio: create from a recording (MP3, WAV)	Studio IA : créer à partir d'un enregistrement (MP3, WAV)	Estudio IA: crear a partir de una grabación (MP3, WAV)
+Falta cerca de {t}	About {t} left	Environ {t} restant	Faltan unos {t}
+Francês	French	Français	Francés
+Guardar também a gravação sem a voz (para acompanhamento)	Also keep the recording without the voice (as a backing track)	Garder aussi l'enregistrement sans la voix (comme accompagnement)	Guardar también la grabación sin la voz (como acompañamiento)
+Inglês	English	Anglais	Inglés
+Instrumental	Instrumental	Instrumental	Instrumental
+Intro	Intro	Intro	Intro
+Largue aqui um MP3 ou WAV	Drop an MP3 or WAV here	Déposez un MP3 ou WAV ici	Suelte aquí un MP3 o WAV
+Língua da letra	Language of the lyrics	Langue des paroles	Idioma de la letra
+Marquei também as outras {n} vezes em que esta parte volta. Se não estiver certo, marque por cima.	I also marked the other {n} times this part comes back. If that's wrong, mark over it.	J'ai aussi marqué les {n} autres fois où cette partie revient. Si c'est faux, marquez par-dessus.	También marqué las otras {n} veces que vuelve esta parte. Si no es correcto, marque encima.
+Música criada a partir da gravação	Song created from the recording	Morceau créé à partir de l'enregistrement	Canción creada a partir de la grabación
+Não correu bem: {e}	That didn't work: {e}	Cela n'a pas marché : {e}	No ha salido bien: {e}
+Não encontrei um refrão que se repita. Se houver, arraste com o rato sobre a onda nesse sítio e carregue em «Refrão».	I didn't find a chorus that repeats. If there is one, drag over the waveform there and press “Chorus”.	Je n'ai pas trouvé de refrain qui se répète. S'il y en a un, faites glisser la souris sur l'onde à cet endroit et appuyez sur « Refrain ».	No encontré un estribillo que se repita. Si lo hay, arrastre con el ratón sobre la onda en ese lugar y pulse «Estribillo».
+Não foi possível descarregar: {e}	Could not download: {e}	Téléchargement impossible : {e}	No se pudo descargar: {e}
+Não, vou marcá-lo eu	No, I'll mark it myself	Non, je le marque moi-même	No, lo marco yo
+O que acontece: a voz é separada dos instrumentos, a letra é escrita a partir da voz, e o tempo, o tom e os acordes saem dos instrumentos. Depois mostro-lhe as partes que encontrei e pergunto-lhe pelo refrão; com o rato marca as partes que faltarem.	What happens: the voice is separated from the instruments, the lyrics are written from the voice, and the tempo, key and chords come from the instruments. Then I show you the parts I found and ask about the chorus; with the mouse you mark any parts still missing.	Ce qui se passe : la voix est séparée des instruments, les paroles sont écrites à partir de la voix, et le tempo, la tonalité et les accords viennent des instruments. Ensuite je vous montre les parties trouvées et je vous demande le refrain ; avec la souris vous marquez les parties manquantes.	Qué ocurre: la voz se separa de los instrumentos, la letra se escribe a partir de la voz, y el tempo, el tono y los acordes salen de los instrumentos. Después le muestro las partes que encontré y le pregunto por el estribillo; con el ratón marca las partes que falten.
+Ouvir	Listen	Écouter	Escuchar
+Ouvir o trecho	Play the stretch	Écouter le passage	Escuchar el fragmento
+Ponte	Bridge	Pont	Puente
+Português	Portuguese	Portugais	Portugués
+Primeiro é preciso descarregar os modelos de IA	First the AI models need to be downloaded	Il faut d'abord télécharger les modèles d'IA	Primero hay que descargar los modelos de IA
+Pré-Refrão	Pre-Chorus	Pré-refrain	Pre-estribillo
+Refrão	Chorus	Refrain	Estribillo
+Sim, é o refrão	Yes, that's the chorus	Oui, c'est le refrain	Sí, es el estribillo
+Solo	Solo	Solo	Solo
+Tom {k}  ·  {t} BPM  ·  {m}/4	Key {k}  ·  {t} BPM  ·  {m}/4	Tonalité {k}  ·  {t} BPM  ·  {m}/4	Tono {k}  ·  {t} BPM  ·  {m}/4
+Trecho {a}–{b}: é	Stretch {a}–{b} is	Passage {a}–{b} :	Fragmento {a}–{b}: es
+Um separa a voz dos instrumentos e o outro escreve a letra. São cerca de {mb} MB, só uma vez; depois tudo funciona sem internet, neste computador.	One separates the voice from the instruments and the other writes the lyrics. About {mb} MB, only once; after that everything works offline, on this computer.	L'un sépare la voix des instruments et l'autre écrit les paroles. Environ {mb} Mo, une seule fois ; ensuite tout fonctionne sans internet, sur cet ordinateur.	Uno separa la voz de los instrumentos y el otro escribe la letra. Son unos {mb} MB, solo una vez; después todo funciona sin internet, en este ordenador.
+Verso	Verse	Couplet	Verso
+de uma gravação a uma música com letra e acordes	from a recording to a song with lyrics and chords	d'un enregistrement à un morceau avec paroles et accords	de una grabación a una canción con letra y acordes
+modelo da voz: {e}	voice model: {e}	modèle de voix : {e}	modelo de voz: {e}
+ou clique para escolher um ficheiro	or click to choose a file	ou cliquez pour choisir un fichier	o haga clic para elegir un archivo
+sem voz	no vocals	sans voix	sin voz
+⏸ Pausa	⏸ Pause	⏸ Pause	⏸ Pausa
+▶ Ouvir	▶ Listen	▶ Écouter	▶ Escuchar
+a ligação caiu	the connection dropped	la connexion a été coupée	la conexión se cortó
+as duas apps têm versões diferentes; atualize as duas	the two apps are different versions; update both	les deux apps ont des versions différentes ; mettez-les à jour	las dos apps tienen versiones distintas; actualice las dos
+A sincronizar com {addr}…	Syncing with {addr}…	Synchronisation avec {addr}…	Sincronizando con {addr}…
+Código do computador	Computer's code	Code de l'ordinateur	Código del ordenador
+código errado	wrong code	code incorrect	código incorrecto
+Computador	Computer	Ordinateur	Ordenador
+Controlar	Control	Contrôler	Controlar
+Controlar os outros a partir deste	Control the others from this one	Contrôler les autres depuis celui-ci	Controlar los demás desde este
+Deixar os outros aparelhos sincronizar com este (use no computador)	Let other devices sync with this one (use on the computer)	Laisser les autres appareils se synchroniser avec celui-ci (sur l'ordinateur)	Dejar que otros dispositivos se sincronicen con este (en el ordenador)
+endereço inválido	invalid address	adresse non valide	dirección no válida
+Este aparelho manda — {n} a seguir	This device leads — {n} following	Cet appareil dirige — {n} le suivent	Este dispositivo manda — {n} siguiendo
+Este aparelho recebe os outros	This device receives the others	Cet appareil reçoit les autres	Este dispositivo recibe a los demás
+não foi possível ligar a {target}	could not connect to {target}	impossible de se connecter à {target}	no se pudo conectar a {target}
+Não sincronizou: {e}	Not synced: {e}	Pas synchronisé : {e}	No se sincronizó: {e}
+No tablet: Utilitários ▸ Computador e tablet, escolha este aparelho e escreva o código.	On the tablet: Utilities ▸ Computer and tablet, choose this device and type the code.	Sur la tablette : Utilitaires ▸ Ordinateur et tablette, choisissez cet appareil et saisissez le code.	En la tableta: Utilidades ▸ Ordenador y tableta, elija este dispositivo y escriba el código.
+O computador e o tablet ficam com as mesmas músicas, alinhamentos e anexos, pela rede WiFi (sem nuvem). O que muda de um lado passa para o outro; o que se apaga vai para a reciclagem.	The computer and the tablet keep the same songs, sets and attachments over the WiFi (no cloud). What changes on one side goes to the other; what is deleted goes to the recycle bin.	L'ordinateur et la tablette gardent les mêmes chansons, listes et pièces jointes via le WiFi (sans cloud). Ce qui change d'un côté passe de l'autre ; ce qui est supprimé va à la corbeille.	El ordenador y la tableta tienen las mismas canciones, listas y adjuntos por WiFi (sin nube). Lo que cambia en un lado pasa al otro; lo que se borra va a la papelera.
+o tablet	the tablet	la tablette	la tableta
+ou o endereço (ex.: 192.168.1.20)	or the address (e.g. 192.168.1.20)	ou l'adresse (ex. : 192.168.1.20)	o la dirección (p. ej.: 192.168.1.20)
+Parar de controlar	Stop controlling	Arrêter de contrôler	Dejar de controlar
+Sincronizado com {who} — {when}	Synced with {who} — {when}	Synchronisé avec {who} — {when}	Sincronizado con {who} — {when}
+Sincronizar	Sync	Synchroniser	Sincronizar
+Sincronizar agora ({last})	Sync now ({last})	Synchroniser maintenant ({last})	Sincronizar ahora ({last})
+Sincronizar com um computador	Sync with a computer	Synchroniser avec un ordinateur	Sincronizar con un ordenador
+Tablet	Tablet	Tablette	Tableta
+Um aparelho manda e o outro mostra a mesma música, página e posição — por exemplo, mudar de música no computador e o tablet acompanha.	One device leads and the other shows the same song, page and position — for example, change song on the computer and the tablet follows.	Un appareil dirige et l'autre affiche la même chanson, page et position — par exemple, changez de chanson sur l'ordinateur et la tablette suit.	Un dispositivo manda y el otro muestra la misma canción, página y posición — por ejemplo, cambie de canción en el ordenador y la tableta le sigue.
+Computador e tablet	Computer and tablet	Ordinateur et tablette	Ordenador y tableta
+Computador e tablet (sincronizar e controlar)	Computer and tablet (sync and control)	Ordinateur et tablette (synchroniser et contrôler)	Ordenador y tableta (sincronizar y controlar)
+ou cole um link (YouTube ou outro site)	or paste a link (YouTube or another site)	ou collez un lien (YouTube ou un autre site)	o pegue un enlace (YouTube u otro sitio)
+Buscar o áudio	Get the audio	Récupérer l'audio	Obtener el audio
+Use só gravações que tem o direito de usar (as regras do YouTube não permitem descarregar sem autorização).	Only use recordings you have the right to use (YouTube's rules don't allow downloading without permission).	N'utilisez que des enregistrements que vous avez le droit d'utiliser (les règles de YouTube interdisent le téléchargement sans autorisation).	Use solo grabaciones que tenga derecho a usar (las reglas de YouTube no permiten descargar sin autorización).
+A buscar o áudio…	Getting the audio…	Récupération de l'audio…	Obteniendo el audio…
+isto não parece um endereço da internet	this doesn't look like a web address	ceci ne ressemble pas à une adresse web	esto no parece una dirección web
+não foi possível buscar o áudio deste endereço	couldn't get the audio from this address	impossible de récupérer l'audio de cette adresse	no se pudo obtener el audio de esta dirección
+a escrita da letra falhou ({e})	writing down the words failed ({e})	l'écriture des paroles a échoué ({e})	la escritura de la letra falló ({e})
+Letra (opcional)	Lyrics (optional)	Paroles (facultatif)	Letra (opcional)
+Se tiver a letra certa, cole-a aqui: uma linha por verso e uma linha em branco entre as partes. A app encaixa-a na gravação e põe os acordes por cima.	If you have the right lyrics, paste them here: one line per sung line and a blank line between parts. The app fits them to the recording and puts the chords above.	Si vous avez les bonnes paroles, collez-les ici : une ligne par vers et une ligne vide entre les parties. L'app les cale sur l'enregistrement et place les accords au-dessus.	Si tiene la letra correcta, péguela aquí: una línea por verso y una línea en blanco entre las partes. La app la ajusta a la grabación y pone los acordes encima.
+Letra (a sua)	Lyrics (yours)	Paroles (les vôtres)	Letra (la suya)
+Tem a letra certa? Cole-a aqui	Have the right lyrics? Paste them here	Vous avez les bonnes paroles ? Collez-les ici	¿Tiene la letra correcta? Péguela aquí
+Uma linha por verso e uma linha em branco entre as partes (pode escrever o nome da parte por cima, ex.: «Refrão:»). Cada palavra é encaixada no sítio onde foi cantada.	One line per sung line and a blank line between parts (you can write the part's name above it, e.g. "Chorus:"). Each word is placed where it was sung.	Une ligne par vers et une ligne vide entre les parties (vous pouvez écrire le nom de la partie au-dessus, ex. « Refrain : »). Chaque mot est placé là où il a été chanté.	Una línea por verso y una línea en blanco entre las partes (puede escribir el nombre de la parte encima, p. ej. «Estribillo:»). Cada palabra se coloca donde se cantó.
+Usar esta letra	Use these lyrics	Utiliser ces paroles	Usar esta letra
+Voltar à letra que ouvi	Back to the lyrics I heard	Revenir aux paroles entendues	Volver a la letra que oí
+Encontrei a letra na descrição do vídeo. Confira-a; se não estiver certa, apague-a e a app escreve a letra de ouvido.	I found the lyrics in the video's description. Check them; if they're wrong, delete them and the app writes the lyrics by ear.	J'ai trouvé les paroles dans la description de la vidéo. Vérifiez-les ; si elles sont fausses, effacez-les et l'app écrira les paroles à l'oreille.	Encontré la letra en la descripción del vídeo. Revísela; si no es correcta, bórrela y la app escribe la letra de oído.
+Letra (da descrição do vídeo)	Lyrics (from the video's description)	Paroles (de la description de la vidéo)	Letra (de la descripción del vídeo)
+Sustenidos e bemóis	Sharps and flats	Dièses et bémols	Sostenidos y bemoles
+Como na cifra	As written	Comme écrit	Como está escrito
+Só bemóis (b)	Flats only (b)	Bémols seulement (b)	Solo bemoles (b)
+Só sustenidos (#)	Sharps only (#)	Dièses seulement (#)	Solo sostenidos (#)
+Os acordes ficam como foram escritos; ao transpor, seguem o tom da música.	Chords stay as written; when transposed, they follow the song's key.	Les accords restent tels qu'écrits ; transposés, ils suivent la tonalité.	Los acordes quedan como están escritos; al transponer, siguen el tono.
+D# (Ré#) passa a Eb (Mib), C#m a Dbm, F#/A# a Gb/Bb.	D# becomes Eb, C#m becomes Dbm, F#/A# becomes Gb/Bb.	Ré# devient Mib, Do#m devient Rébm, F#/A# devient Gb/Bb.	Re# pasa a Mib, Do#m a Rebm, F#/A# a Gb/Bb.
+Eb (Mib) passa a D# (Ré#), Bbm a A#m, Gb/Bb a F#/A#.	Eb becomes D#, Bbm becomes A#m, Gb/Bb becomes F#/A#.	Mib devient Ré#, Sibm devient La#m, Gb/Bb devient F#/A#.	Mib pasa a Re#, Sibm a La#m, Gb/Bb a F#/A#.
+O ficheiro original ficou guardado em {}.	The original file was kept as {}.	Le fichier d'origine a été gardé dans {}.	El archivo original se guardó en {}.
+Não foi possível ler a biblioteca ({err}). Foi recuperada a cópia mais recente ({}), com {} músicas. {kept_txt}	The library could not be read ({err}). The newest copy ({}) was recovered, with {} songs. {kept_txt}	La bibliothèque n'a pas pu être lue ({err}). La copie la plus récente ({}) a été récupérée, avec {} morceaux. {kept_txt}	No se pudo leer la biblioteca ({err}). Se recuperó la copia más reciente ({}), con {} canciones. {kept_txt}
+Não foi possível ler a biblioteca ({err}) e não há cópia de segurança. Nada foi apagado: a app mostra as músicas de exemplo e não escreve por cima até mudar alguma coisa. {kept_txt}	The library could not be read ({err}) and there is no backup. Nothing was deleted: the app shows the example songs and writes nothing over it until you change something. {kept_txt}	La bibliothèque n'a pas pu être lue ({err}) et il n'y a pas de sauvegarde. Rien n'a été effacé : l'app montre les morceaux d'exemple et n'écrit rien par-dessus tant que vous ne changez rien. {kept_txt}	No se pudo leer la biblioteca ({err}) y no hay copia de seguridad. No se borró nada: la app muestra las canciones de ejemplo y no escribe encima hasta que cambie algo. {kept_txt}
+Guardar cópia no Google Drive, Dropbox…	Save a backup to Google Drive, Dropbox…	Enregistrer une sauvegarde sur Google Drive, Dropbox…	Guardar copia en Google Drive, Dropbox…
+Uma cópia completa (músicas, alinhamentos, partituras e faixas) num só ficheiro, guardada onde escolher: Google Drive, Dropbox, OneDrive ou outra app instalada. Para a trazer de volta: Restaurar ▸ de um ficheiro.	A full backup (songs, sets, sheets and tracks) in one file, saved where you choose: Google Drive, Dropbox, OneDrive or another installed app. To bring it back: Restore ▸ from a file.	Une sauvegarde complète (morceaux, setlists, partitions et pistes) dans un seul fichier, enregistrée où vous voulez : Google Drive, Dropbox, OneDrive ou une autre app installée. Pour la récupérer : Restaurer ▸ depuis un fichier.	Una copia completa (canciones, repertorios, partituras y pistas) en un solo archivo, guardada donde elija: Google Drive, Dropbox, OneDrive u otra app instalada. Para recuperarla: Restaurar ▸ desde un archivo.
+Restaurar de um ficheiro (Google Drive, Dropbox…)	Restore from a file (Google Drive, Dropbox…)	Restaurer depuis un fichier (Google Drive, Dropbox…)	Restaurar desde un archivo (Google Drive, Dropbox…)
+Guardar cópia de segurança	Save backup	Enregistrer la sauvegarde	Guardar copia de seguridad
+Não foi possível ler a cópia	The backup could not be read	La sauvegarde n'a pas pu être lue	No se pudo leer la copia
+A ligação não é cifrada: use uma rede Wi-Fi de confiança.	The connection is not encrypted: use a Wi-Fi network you trust.	La connexion n'est pas chiffrée : utilisez un réseau Wi-Fi de confiance.	La conexión no está cifrada: use una red Wi-Fi de confianza.
+Código: {code}	Code: {code}	Code : {code}	Código: {code}
+Demasiados códigos errados: a sincronização foi desligada e o código mudou.	Too many wrong codes: syncing was turned off and the code changed.	Trop de codes erronés : la synchronisation a été désactivée et le code a changé.	Demasiados códigos erróneos: la sincronización se desactivó y el código cambió.
+Para usar links, instale primeiro o yt-dlp neste computador, ou escolha um ficheiro de som.	To use links, first install yt-dlp on this computer, or choose an audio file.	Pour utiliser des liens, installez d'abord yt-dlp sur cet ordinateur, ou choisissez un fichier audio.	Para usar enlaces, instale primero yt-dlp en este ordenador, o elija un archivo de audio.
+Sincronizado com {who}: {} nova(s), {} atualizada(s), {} apagada(s)	Synced with {who}: {} new, {} updated, {} deleted	Synchronisé avec {who} : {} nouveau(x), {} mis à jour, {} supprimé(s)	Sincronizado con {who}: {} nueva(s), {} actualizada(s), {} eliminada(s)
+resposta inválida	invalid answer	réponse invalide	respuesta no válida
+À procura de computadores na rede… (no computador, ligue a opção de cima)	Looking for computers on the network… (on the computer, turn on the option above)	Recherche d'ordinateurs sur le réseau… (sur l'ordinateur, activez l'option ci-dessus)	Buscando ordenadores en la red… (en el ordenador, active la opción de arriba)
+o ficheiro descarregado não é o esperado	the downloaded file is not the expected one	le fichier téléchargé n'est pas celui attendu	el archivo descargado no es el esperado

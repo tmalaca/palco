@@ -28,6 +28,13 @@ pub struct Versions {
     sets: HashMap<String, u64>,
 }
 
+impl Versions {
+    /// Songs and sets, each by uid.
+    pub fn into_maps(self) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
+        (self.songs.into_iter().collect(), self.sets.into_iter().collect())
+    }
+}
+
 /// What joining changed on this device.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Outcome {

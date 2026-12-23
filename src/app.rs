@@ -1,6 +1,9 @@
 //! The app's state and what every screen shares: opening songs, transposition, saving,
 //! keys and the frame loop. Each area of the screen has its own file in `app/`.
 
+mod accidentals;
+mod backup;
+mod band;
 mod bars;
 mod desk;
 mod connect;
@@ -11,10 +14,13 @@ mod leader;
 mod launch;
 mod media;
 mod panels;
+mod pcsync;
 mod present;
 mod saving;
 mod songs;
 mod stage;
+#[cfg(feature = "studio")]
+mod studio;
 mod tools;
 mod viewer;
 use bars::{PILL_H, PILL_W};
@@ -31,7 +37,7 @@ use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, Event, FontFamily, FontId, Frame, Id, Key, Layout, Margin, Order,
     Rect, RichText, ScrollArea, Sense, Shape, Stroke, Ui, UiBuilder, ViewportCommand,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Panel {
@@ -65,6 +71,8 @@ pub(crate) enum Panel {
     Midi,
     /// copy of the library on a WebDAV server (Nextcloud...)
     Cloud,
+    /// computer and tablet: same library over the WiFi, and control
+    Sync,
     /// find and replace in every song
     Replace,
     /// songs played, most first (CCLI report)
@@ -188,6 +196,8 @@ pub struct PalcoApp {
     tuner_last_poll: f64,
     tuner_flats: bool,
     shot_mode: bool,
+    /// first start: the language window is open
+    ask_language: bool,
     chord_lookup: String,
     tone: Option<crate::audio::ToneOut>,
     tone_on: bool,
@@ -232,12 +242,17 @@ pub struct PalcoApp {
     paused_set: Option<(usize, usize)>,
     pub(crate) sheet: media::SheetState,
     picks: std::collections::HashMap<i64, media::PickFor>,
+    /// a backup file picked to restore, waiting for the person's "Restore"
+    pending_restore: Option<backup::PendingRestore>,
     /// the view-mode menu under its top-bar button: open, and where the button is
     view_menu: Option<Rect>,
     /// the text-size (magnifier) menu, under its button
     zoom_menu: Option<Rect>,
     /// the typeface in use (classic or not), to change it when the setting does
     fonts_classic: Option<bool>,
+    /// Estúdio IA (computer)
+    #[cfg(feature = "studio")]
+    studio: studio::StudioState,
     next_token: i64,
     desktop_pick: Option<media::PickFor>,
     /// songs just read from files with several songs, and the name offered for their set
@@ -259,6 +274,7 @@ pub struct PalcoApp {
     /// where attached files are kept
     files_dir: Option<PathBuf>,
     pub(crate) conn: connect::ConnState,
+    pub(crate) sync: pcsync::SyncState,
     pub(crate) present: present::PresentState,
     pub(crate) tools: tools::ToolsState,
     /// Tag being typed in the star (organizer) panel.
@@ -443,8 +459,8 @@ impl PalcoApp {
         self.lib.sets.get(si)?.keys.contains_key(&id).then_some(si)
     }
 
-    /// Transposition of a song as played now: the set's own key if it has
-    /// one, else the song's.
+    /// Transposition of a song as played now: the band leader's while following,
+    /// else the set's own key if it has one, else the song's.
     pub(crate) fn song_transpose(&self, song: &Song) -> i32 {
         // following the band's leader: the leader's key, without touching the song or the set
         if let Some((_, text, shift)) = self.conn.lead_key.as_ref().filter(|k| k.0 == song.id) {
@@ -747,6 +763,7 @@ impl eframe::App for PalcoApp {
         self.inject_pending_text(ctx);
         extras::LEFT_HANDED.store(self.lib.settings.left_handed, std::sync::atomic::Ordering::Relaxed);
         if self.desk.mode!=desk::Mode::Home || self.panel.is_some() {self.keyboard(ctx, now);}
+        self.pcsync_tick(ctx, now);
         // Keep clear of the phone's/tablet's system bars.
         let screen = ctx.screen_rect();
         let safe = safe_rect(ctx);
@@ -762,6 +779,24 @@ impl eframe::App for PalcoApp {
             self.menubar(ctx, now);
             self.view_menu_popup(ctx);
             self.zoom_menu_popup(ctx);
+        }
+        // Estúdio IA takes the whole window (computer)
+        #[cfg(feature = "studio")]
+        if self.studio.open {
+            self.studio_view(ctx, now);
+            self.panels(ctx, now);
+            self.overlays(ctx, now);
+            self.save_if_dirty(ctx, now);
+            self.handle_screenshot(ctx);
+            return;
+        }
+        // an audio file dropped on the window opens it in the Studio
+        #[cfg(feature = "studio")]
+        {
+            let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+            if let Some(p) = dropped.into_iter().find(|p| crate::sheet::kind_of(p) == crate::sheet::FileKind::Audio) {
+                self.open_studio(Some(p));
+            }
         }
         // pinch with two fingers (or Ctrl + wheel) on the song: text size
         if reading && self.current.is_some() && self.panel.is_none() && !self.songs_open && !self.drawing {
@@ -816,6 +851,7 @@ impl eframe::App for PalcoApp {
             }
             ctx.request_repaint();
         }
+        self.language_question(ctx);
         self.save_if_dirty(ctx, now);
         self.handle_screenshot(ctx);
     }

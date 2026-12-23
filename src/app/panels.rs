@@ -63,6 +63,7 @@ impl PalcoApp {
             Panel::Band => tr("Ligar à banda"),
             Panel::Midi => "MIDI",
             Panel::Cloud => tr("Nuvem (WebDAV)"),
+            Panel::Sync => tr("Computador e tablet"),
             Panel::Replace => tr("Procurar e substituir"),
             Panel::Usage => tr("Mais tocadas"),
             Panel::Profiles => tr("Perfis"),
@@ -76,6 +77,7 @@ impl PalcoApp {
             Panel::Band => self.band_panel(ui, now),
             Panel::Midi => self.midi_panel(ui, now),
             Panel::Cloud => self.cloud_panel(ui, now),
+            Panel::Sync => self.sync_panel(ui, now),
             Panel::Replace => self.replace_panel(ui, now),
             Panel::Usage => self.usage_panel(ui, now),
             Panel::Profiles => self.profiles_panel(ui, now),
@@ -409,6 +411,8 @@ impl PalcoApp {
         if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
             self.start_pick(super::media::PickFor::NewSongs);
         }
+        #[cfg(feature = "studio")]
+        self.studio_row(ui);
         if menu_row(ui, tr("Ficheiros desta música (partitura, áudio)"), "›").clicked() {
             self.panel = Some(Panel::Attachments);
         }
@@ -463,6 +467,7 @@ impl PalcoApp {
             self.dirty = true;
         }
         for (label, p) in [
+            (tr("Computador e tablet (sincronizar e controlar)"), Panel::Sync),
             (tr("Ligar à banda (líder e seguidores)"), Panel::Band),
             ("MIDI", Panel::Midi),
             (tr("Nuvem (WebDAV / Nextcloud)"), Panel::Cloud),
@@ -502,6 +507,7 @@ impl PalcoApp {
         if toggle_row(ui, tr("Cópia de segurança automática semanal"), &mut self.lib.settings.auto_backup) {
             self.dirty = true;
         }
+        self.backup_row(ui, now);
         if menu_row(ui, tr("Fazer cópia de segurança"), "").clicked() {
             let msg = match &self.export_dir {
                 Some(dir) => {
@@ -556,6 +562,7 @@ impl PalcoApp {
                 };
                 segmented(ui, &[tr("Letras"), tr("Números"), tr("Romanos"), tr("Dó Ré Mi")], &mut c, w);
                 st.chord_style = [ChordStyle::Alpha, ChordStyle::Numeric, ChordStyle::Roman, ChordStyle::Solfege][c];
+                accidentals::sharps_flats(ui, &mut st.enharmonic, w);
                 group_label(ui, tr("Decoração"));
                 segmented(ui, &[tr("Nenhuma"), "[ ]", "( )", "< >", "{ }"], &mut st.decoration, w);
                 group_label(ui, tr("Acordes menores em minúsculas"));
@@ -682,7 +689,7 @@ impl PalcoApp {
                 ui.horizontal_wrapped(|ui| {
                     for i in 0..12 {
                         let target = (root + i).rem_euclid(12);
-                        let name = if song::key_uses_flats(target, minor) { song::FLATS[target as usize] } else { song::SHARPS[target as usize] };
+                        let name = accidentals::key_name(self.lib.settings.enharmonic, target, minor);
                         let sel = semis.rem_euclid(12) == i;
                         let b = egui::Button::new(RichText::new(name).color(if sel { Color32::BLACK } else { Color32::WHITE }))
                             .fill(if sel { APP_COLOR } else { SEGMENTED_TRACK })
@@ -732,14 +739,7 @@ impl PalcoApp {
         let names: Vec<&str> = INSTRUMENTS.iter().map(|i| tr(i.0)).collect();
         segmented(ui, &names, &mut idx, w);
         self.lib.settings.instrument = INSTRUMENTS[idx].1;
-        group_label(ui, tr("Preferência enarmónica"));
-        let mut e = match self.lib.settings.enharmonic {
-            Enharmonic::Auto => 0,
-            Enharmonic::Flat => 1,
-            Enharmonic::Sharp => 2,
-        };
-        segmented(ui, &[tr("Automática"), tr("Bemóis (b)"), tr("Sustenidos (#)")], &mut e, w);
-        self.lib.settings.enharmonic = [Enharmonic::Auto, Enharmonic::Flat, Enharmonic::Sharp][e];
+        accidentals::sharps_flats(ui, &mut self.lib.settings.enharmonic, w);
     }
 
     fn change_transpose(&mut self, d: i32) {
@@ -1038,6 +1038,10 @@ impl PalcoApp {
         }
         if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
             self.start_pick(super::media::PickFor::NewSongs);
+            return;
+        }
+        #[cfg(feature = "studio")]
+        if self.studio_row(ui) {
             return;
         }
         group_label(ui, tr("Colar texto"));

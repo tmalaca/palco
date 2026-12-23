@@ -6,8 +6,10 @@
 //!   (`details` + `contents` with `SongId`, `Order`, `keyOfset`) and `folders`);
 //! - ChordPro (`.cho`, `.chordpro`, `.chopro`, `.pro`, `.crd`), several songs in one file
 //!   split at `{new_song}` / `{ns}`;
-//! - OnSong text (`.onsong`), OpenSong songs and sets, and backups of any of these packed
-//!   in a ZIP (`.zip`, OpenSong `.osb`, OnSong `.backup` when it holds song files);
+//! - OnSong text (`.onsong`) and OnSong backups (`.backup`: songs, sets and books from
+//!   the library's `OnSong.sqlite3`, see `onsong_database`);
+//! - OpenSong songs and sets, and backups of any of these packed in a ZIP (`.zip`,
+//!   OpenSong `.osb`);
 //! - PDF chord charts (see `pdftext`).
 
 use serde_json::Value;
@@ -141,10 +143,32 @@ pub fn from_bytes(name: &str, bytes: &[u8]) -> Imported {
     from_text(&decode_text(bytes))
 }
 
-/// The songs and sets inside a ZIP package (SongbookPro, OpenSong backup, a folder of song files).
+/// The songs and sets inside a ZIP package (SongbookPro, OpenSong backup, OnSong backup,
+/// a folder of song files).
 pub fn from_zip(bytes: &[u8]) -> Imported {
     let mut imp = Imported::default();
     let Ok(mut z) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else { return imp };
+    // an OnSong backup: its library folder, with the songs and sets in OnSong.sqlite3
+    let db_name = z.file_names().find(|n| n.rsplit('/').next().map(|f| f.eq_ignore_ascii_case("onsong.sqlite3")).unwrap_or(false) && !n.to_lowercase().contains("__macosx")).map(|s| s.to_string());
+    if let Some(name) = db_name {
+        let root = name[..name.len() - "onsong.sqlite3".len()].to_string();
+        let mut read = |path: &str| -> Option<Vec<u8>> {
+            let mut f = z.by_name(&format!("{root}{path}")).ok()?;
+            if f.size() > 200 << 20 {
+                return None;
+            }
+            let mut data = Vec::new();
+            f.by_ref().take(200 << 20).read_to_end(&mut data).ok()?;
+            Some(data)
+        };
+        if let Some(db) = read("OnSong.sqlite3").or_else(|| read(&name[root.len()..])) {
+            if let Some(got) = onsong_database(db, &mut read) {
+                if !got.songs.is_empty() {
+                    return got;
+                }
+            }
+        }
+    }
     let mut total: u64 = 0;
     let mut sets_later = Vec::new();
     for i in 0..z.len() {
@@ -503,6 +527,171 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
     Some(imp)
 }
 
+// ------------------------------------------------------------ OnSong backups
+
+/// The library database of an OnSong backup (`.backup`, a ZIP of the library folder:
+/// `OnSong.sqlite3`, `Songs/`, `Media/`, `OnSong.preferences`).
+/// - `Song`: `ID`, `title`, `byline`, `content` (OnSong text), `key`, `capo`, `tempo`,
+///   `transpose`; `deleted` = 1 is in the bin, `loaned` ≠ 0 are templates and loaned
+///   songs; `usefile` = 1 takes the song from `filepath` (a file in the folder);
+/// - `SongSet` (`ID`, `title`, `orderIndex`) and `SongSetItem` (`setID`, `songID`,
+///   `orderIndex`, `transpose` / `transposedKey` for that set);
+/// - `OSBook` (`ID`, `name`, `deleted`) and `OSBookSong` (`bookID`, `songID`): books,
+///   which come in as folders.
+///
+/// `read` gives a file of the library folder by its path inside it.
+pub fn onsong_database(mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Option<Imported> {
+    if db.len() < 100 || !db.starts_with(b"SQLite format 3\0") {
+        return None;
+    }
+    // a WAL-mode file is read as a plain one (OnSong writes the WAL into the file
+    // before the backup; a database in memory has no WAL)
+    db[18] = 1;
+    db[19] = 1;
+    let mut c = rusqlite::Connection::open_in_memory().ok()?;
+    let n = db.len();
+    c.deserialize_read_exact("main", &db[..], n, true).ok()?;
+    // columns differ between versions (and iPad / Android): ask for the ones there
+    let cols = |table: &str| -> Vec<String> {
+        let Ok(mut st) = c.prepare(&format!("PRAGMA table_info({table})")) else { return Vec::new() };
+        st.query_map([], |r| r.get::<_, String>(1)).map(|rows| rows.flatten().map(|s| s.to_lowercase()).collect()).unwrap_or_default()
+    };
+    let select = |table: &str, want: &[&str]| -> String {
+        let have = cols(table);
+        let list: Vec<String> = want.iter().map(|w| if have.contains(&w.to_lowercase()) { format!("CAST({w} AS TEXT)") } else { "NULL".into() }).collect();
+        format!("SELECT {} FROM {table}", list.join(", "))
+    };
+    let rows = |sql: &str, n: usize| -> Vec<Vec<String>> {
+        let Ok(mut st) = c.prepare(sql) else { return Vec::new() };
+        st.query_map([], |r| Ok((0..n).map(|i| r.get::<_, Option<String>>(i).ok().flatten().unwrap_or_default()).collect::<Vec<_>>()))
+            .map(|it| it.flatten().collect())
+            .unwrap_or_default()
+    };
+    let flag = |s: &str| !s.is_empty() && s != "0";
+    let mut imp = Imported::default();
+    // song id -> (index, key)
+    let mut ids: Vec<(String, usize, String)> = Vec::new();
+    let song_rows = rows(&select("Song", &["ID", "title", "byline", "content", "key", "capo", "tempo", "transpose", "deleted", "loaned", "usefile", "filepath"]), 12);
+    for r in &song_rows {
+        let (id, title, byline, content, key, capo, tempo, transpose, deleted, loaned, usefile, filepath) =
+            (&r[0], r[1].trim(), r[2].trim(), &r[3], r[4].trim(), r[5].trim(), r[6].trim(), r[7].trim(), &r[8], &r[9], &r[10], r[11].trim());
+        if flag(deleted) || flag(loaned) {
+            continue;
+        }
+        let mut text = content.replace("\r\n", "\n");
+        if (flag(usefile) || text.trim().is_empty()) && !filepath.is_empty() {
+            // the file, by its path in the library folder (or under Songs/, or by its name)
+            let name = filepath.rsplit('/').next().unwrap_or(filepath);
+            let tail = filepath.find("Songs/").map(|i| &filepath[i..]).unwrap_or(filepath);
+            let data = read(filepath.trim_start_matches('/')).or_else(|| read(tail)).or_else(|| read(&format!("Songs/{name}")));
+            if let Some(data) = data {
+                if is_pdf(&data) {
+                    if let Some(s) = crate::pdftext::songs_from_pdf(&data).into_iter().next() {
+                        text = s;
+                    }
+                } else if !is_zip(&data) {
+                    text = decode_text(&data).replace("\r\n", "\n");
+                }
+            }
+        }
+        if title.is_empty() && text.trim().is_empty() {
+            continue;
+        }
+        // OnSong text starts with the title (and artist); else write them in
+        let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+        if !has_title(&text) && !title.is_empty() && !first.eq_ignore_ascii_case(title) {
+            let low = text.to_lowercase();
+            let mut h = format!("{title}\n");
+            if !byline.is_empty() {
+                h += &format!("{byline}\n");
+            }
+            if !key.is_empty() && !low.contains("key:") {
+                h += &format!("Key: {key}\n");
+            }
+            if flag(capo) && !low.contains("capo:") {
+                h += &format!("Capo: {capo}\n");
+            }
+            if let Ok(t) = tempo.parse::<f64>() {
+                if t > 0.0 && !low.contains("tempo:") {
+                    h += &format!("Tempo: {}\n", t.round());
+                }
+            }
+            h.push('\n');
+            text = h + &text;
+        }
+        let i = imp.songs.len();
+        imp.songs.push(crate::formats::import_text(&text));
+        let shift = transpose.parse::<f64>().map(|t| t.round() as i32).unwrap_or(0);
+        if shift != 0 {
+            imp.shifts.push((i, shift));
+        }
+        ids.push((id.clone(), i, key.to_string()));
+    }
+    let song = |id: &str| ids.iter().find(|(k, _, _)| k == id);
+    // semitones between two keys, -5…6
+    let steps = |from: &str, to: &str| -> i32 {
+        let root = |k: &str| crate::chords::ChordInfo::from_name(k.trim()).map(|c| c.root);
+        match (root(from), root(to)) {
+            (Some(a), Some(b)) => {
+                let d = (b - a).rem_euclid(12);
+                if d > 6 {
+                    d - 12
+                } else {
+                    d
+                }
+            }
+            _ => 0,
+        }
+    };
+    let order = |s: &str| s.parse::<f64>().unwrap_or(f64::MAX);
+    // sets, in the order the person gave them
+    let mut sets = rows(&select("SongSet", &["ID", "title", "orderIndex"]), 3);
+    sets.sort_by(|a, b| order(&a[2]).total_cmp(&order(&b[2])));
+    let items = rows(&select("SongSetItem", &["setID", "songID", "orderIndex", "transpose", "transposedKey"]), 5);
+    for s in &sets {
+        let name = s[1].trim();
+        if name.is_empty() {
+            continue;
+        }
+        let set_i = imp.sets.len();
+        let mut list: Vec<(f64, usize, i32)> = Vec::new();
+        for (n, it) in items.iter().enumerate().filter(|(_, it)| it[0] == s[0]) {
+            let Some((_, i, key)) = song(&it[1]) else { continue };
+            let shift = match it[3].trim().parse::<f64>() {
+                Ok(t) => t.round() as i32,
+                Err(_) if !it[4].trim().is_empty() && !key.is_empty() => steps(key, &it[4]),
+                Err(_) => 0,
+            };
+            let at = it[2].parse::<f64>().unwrap_or(1e6 + n as f64);
+            list.push((at, *i, shift));
+        }
+        list.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, i, k) in &list {
+            if *k != 0 {
+                imp.set_keys.push((set_i, *i, *k));
+            }
+        }
+        imp.sets.push((name.to_string(), false, list.into_iter().map(|x| x.1).collect()));
+    }
+    // books: folders of songs
+    let links = rows(&select("OSBookSong", &["bookID", "songID"]), 2);
+    for b in rows(&select("OSBook", &["ID", "name", "deleted", "orderIndex"]), 4) {
+        if b[1].trim().is_empty() || flag(&b[2]) {
+            continue;
+        }
+        let mut members: Vec<usize> = Vec::new();
+        for l in links.iter().filter(|l| l[0] == b[0]) {
+            if let Some((_, i, _)) = song(&l[1]) {
+                if !members.contains(i) {
+                    members.push(*i);
+                }
+            }
+        }
+        imp.sets.push((b[1].trim().to_string(), true, members));
+    }
+    Some(imp)
+}
+
 // ------------------------------------------------------------ OpenSong sets
 
 fn attr(tag: &str, name: &str) -> Option<String> {
@@ -629,6 +818,85 @@ mod tests {
     }
 
     /// `PALCO_SBP=backup.sbpbackup cargo test --lib real_songbookpro -- --ignored --nocapture`
+    /// An OnSong library database like the app's own (2026.4 schema, the columns used).
+    fn onsong_db() -> Vec<u8> {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE Song (ID TEXT PRIMARY KEY, title TEXT, byline TEXT, content TEXT, key TEXT, transposedKey TEXT,
+                capo INTEGER, tempo REAL, transpose INTEGER, deleted INTEGER, loaned INTEGER, usefile INTEGER, filepath TEXT, notes TEXT);
+             CREATE TABLE SongSet (ID TEXT PRIMARY KEY, title TEXT, archived INTEGER, orderIndex INTEGER);
+             CREATE TABLE SongSetItem (setID TEXT, songID TEXT, orderIndex INTEGER, transpose TEXT, transposedKey TEXT);
+             CREATE TABLE OSBook (ID TEXT PRIMARY KEY, name TEXT, deleted INTEGER);
+             CREATE TABLE OSBookSong (ID TEXT PRIMARY KEY, bookID TEXT, songID TEXT);
+             INSERT INTO Song VALUES ('a', 'Hino A', 'Autor A', 'Hino A\nAutor A\nKey: G\n\nVerso 1:\n[G]Santo, [D]santo\n', 'G', 'G', 0, 80, 0, 0, 0, 0, NULL, '{}');
+             INSERT INTO Song VALUES ('b', 'Hino B', 'Trad.', '[C]Glória\n', 'C', 'C', 2, 96.0, 2, 0, 0, 0, NULL, '{}');
+             INSERT INTO Song VALUES ('c', 'Do ficheiro', '', '', NULL, NULL, NULL, NULL, 0, 0, 0, 1, 'Songs/do_ficheiro/Do ficheiro.onsong', NULL);
+             INSERT INTO Song VALUES ('d', 'No lixo', '', 'x', NULL, NULL, NULL, NULL, 0, 1, 0, 0, NULL, NULL);
+             INSERT INTO Song VALUES ('t', 'Modelo', '', 'Modelo\n', NULL, NULL, NULL, NULL, 0, 0, 3, 0, NULL, NULL);
+             INSERT INTO SongSet VALUES ('s2', 'Ensaio', 0, 1);
+             INSERT INTO SongSet VALUES ('s1', 'Domingo', NULL, 0);
+             INSERT INTO SongSetItem VALUES ('s1', 'c', 2, '', NULL);
+             INSERT INTO SongSetItem VALUES ('s1', 'b', 0, '', NULL);
+             INSERT INTO SongSetItem VALUES ('s1', 'a', 1, '', 'A');
+             INSERT INTO SongSetItem VALUES ('s1', 'd', 3, '', NULL);
+             INSERT INTO SongSetItem VALUES ('s2', 'a', 0, '-2', NULL);
+             INSERT INTO OSBook VALUES ('k', 'Coro', 0);
+             INSERT INTO OSBookSong VALUES ('x', 'k', 'b');",
+        )
+        .unwrap();
+        c.serialize("main").unwrap().to_vec()
+    }
+
+    #[test]
+    fn onsong_backup_gives_songs_and_sets() {
+        let db = onsong_db();
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let opt = zip::write::SimpleFileOptions::default();
+            z.start_file("OnSong.sqlite3", opt).unwrap();
+            z.write_all(&db).unwrap();
+            z.start_file("Songs/do_ficheiro/Do ficheiro.onsong", opt).unwrap();
+            z.write_all("Do ficheiro\nAutor C\n\n[E]Linha\n".as_bytes()).unwrap();
+            // the copy of a song's text OnSong keeps beside the database is not a second song
+            z.start_file("Songs/hino_a/Hino A.onsong", opt).unwrap();
+            z.write_all("Hino A\n\n[G]Santo\n".as_bytes()).unwrap();
+            z.start_file("OnSong.preferences", opt).unwrap();
+            z.write_all(b"<plist/>").unwrap();
+            z.finish().unwrap();
+        }
+        let imp = from_bytes("Library.backup", &buf.into_inner());
+        assert_eq!(imp.songs.len(), 3, "{imp:#?}");
+        let titles: Vec<String> = imp.songs.iter().map(|t| crate::song::parse(t).meta.title).collect();
+        assert_eq!(titles, ["Hino A", "Hino B", "Do ficheiro"]);
+        // a song without its title in the text gets it, with the artist, capo and tempo
+        let b = crate::song::parse(&imp.songs[1]);
+        assert_eq!((b.meta.artist.as_str(), b.meta.capo), ("Trad.", Some(2)));
+        assert!(imp.songs[1].contains("[C]Glória"));
+        assert!(imp.songs[2].contains("[E]Linha"));
+        assert_eq!(imp.shifts, vec![(1, 2)]);
+        // sets in their order, songs in theirs; the key of a song in a set
+        assert_eq!(imp.sets, vec![("Domingo".to_string(), false, vec![1, 0, 2]), ("Ensaio".to_string(), false, vec![0]), ("Coro".to_string(), true, vec![1])]);
+        assert_eq!(imp.set_keys, vec![(0, 0, 2), (1, 0, -2)]);
+    }
+
+    /// PALCO_ONSONG_BACKUP=<a .backup file>
+    #[test]
+    #[ignore]
+    fn real_onsong_backup() {
+        let p = std::env::var("PALCO_ONSONG_BACKUP").unwrap();
+        let imp = from_bytes(&p, &std::fs::read(&p).unwrap());
+        for t in &imp.songs {
+            let s = crate::song::parse(t);
+            println!("song: {} / {} / key {:?} / {} lines", s.meta.title, s.meta.artist, s.meta.key, t.lines().count());
+        }
+        for (n, f, ids) in &imp.sets {
+            println!("{} {n}: {ids:?}", if *f { "folder" } else { "set" });
+        }
+        println!("keys in sets {:?}, shifts {:?}", imp.set_keys, imp.shifts);
+        assert!(!imp.songs.is_empty());
+    }
+
     #[test]
     #[ignore]
     fn real_songbookpro_backup() {

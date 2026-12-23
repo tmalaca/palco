@@ -1,0 +1,6 @@
+Palco's computer version includes these libraries.
+
+ONNX Runtime — MIT License, Copyright (c) Microsoft Corporation.
+whisper.cpp / ggml — MIT License, Copyright (c) 2023-2024 The ggml authors.
+(The MIT License text is in LICENSE.)
+

@@ -40,6 +40,35 @@ impl PalcoApp {
         out
     }
 
+    /// The very first start: which language.
+    pub(super) fn language_question(&mut self, ctx: &egui::Context) {
+        if !self.ask_language {
+            return;
+        }
+        egui::Modal::new(egui::Id::new("palco-language")).show(ctx, |ui| {
+            ui.set_width(300.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Palco").font(crate::theme::title(30.0)).color(APP_COLOR));
+                ui.add_space(4.0);
+                // before the choice there is no language to write in
+                for t in ["Choose your language", "Escolha a língua", "Choisissez la langue", "Elija el idioma"] {
+                    ui.label(RichText::new(t).size(14.0).color(DARK_LABEL));
+                }
+                ui.add_space(10.0);
+                for (i, name) in crate::i18n::LANGUAGES.iter().enumerate() {
+                    if ui.add(egui::Button::new(RichText::new(*name).size(18.0)).min_size(vec2(260.0, 46.0))).clicked() {
+                        self.lib.settings.language = i;
+                        self.lib.settings.language_chosen = true;
+                        crate::i18n::set_language(i);
+                        self.ask_language = false;
+                        self.dirty = true;
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+        });
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>, launch: Launch) -> Self {
         apply(&cc.egui_ctx);
         crate::theme::set_fonts(&cc.egui_ctx, false);
@@ -130,6 +159,11 @@ impl PalcoApp {
             battery_at: None,
             files_dir: if shot { Some(std::env::temp_dir().join("palco-shot-anexos")) } else { launch.data_dir.clone().map(|d| d.join("anexos")) },
             conn: Default::default(),
+            sync: Default::default(),
+            pending_restore: None,
+            ask_language: false,
+            #[cfg(feature = "studio")]
+            studio: Default::default(),
             present: Default::default(),
             tools: Default::default(),
             page: 0,
@@ -193,10 +227,16 @@ impl PalcoApp {
         if let Ok(l) = std::env::var("PALCO_LANG") {
             if let Some(i) = ["en", "pt", "fr", "es"].iter().position(|c| *c == l) {
                 app.lib.settings.language = i;
+                app.lib.settings.language_chosen = true;
                 crate::i18n::set_language(i);
             }
         }
+        app.ask_language = !shot && !app.lib.settings.language_chosen;
         match launch.open.as_deref() {
+            Some("language") => app.ask_language = true,
+            Some("sync") => app.panel = Some(Panel::Sync),
+            #[cfg(feature = "studio")]
+            Some("studio") => app.open_studio(None),
             None if !shot && !app.s().start_in_song => app.go_home(),
             Some("home") => app.go_home(),
             Some("check") if shot => app.inspect_set(0),

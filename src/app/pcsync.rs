@@ -1,0 +1,443 @@
+//! Computer and tablet: the same library on both, kept in step over the Wi-Fi (the
+//! computer answers, the tablet asks), and one device controlling what the other shows
+//! (the band link in `connect.rs`). What is sent and how it is joined: `crate::lan`.
+
+use super::connect::local_ip;
+use super::panels::primary_button;
+use super::*;
+use crate::lan::{self, Base, Door, Hello, Reply};
+use std::collections::HashMap;
+use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::time::Duration;
+
+type Files = HashMap<String, PathBuf>;
+
+/// A tablet that gave the right code, and where the answer goes.
+pub(crate) struct Request {
+    hello: Hello,
+    answer: Sender<(Reply, Files)>,
+}
+
+/// The computer while it answers: dropped, it stops.
+struct Server {
+    stop: Arc<AtomicBool>,
+    wrong: Arc<AtomicU32>,
+    requests: Receiver<Request>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A sync asked by this device: the answer, and what had been sent.
+struct Visit {
+    addr: String,
+    sent: Base,
+    answer: Receiver<Result<Reply, String>>,
+}
+
+#[derive(Default)]
+pub(crate) struct SyncState {
+    started: bool,
+    server: Option<Server>,
+    server_error: String,
+    visit: Option<Visit>,
+    pub status: String,
+    pub addr_text: String,
+    pub code_text: String,
+}
+
+/// Name shown to the other devices.
+fn device_name(lib: &Library) -> String {
+    let n = lib.settings.band_name.trim();
+    if !n.is_empty() {
+        return n.to_string();
+    }
+    if cfg!(any(target_os = "android", target_os = "ios")) { tr("Tablet").to_string() } else { tr("Computador").to_string() }
+}
+
+fn new_code() -> String {
+    let n = u64::from_str_radix(&crate::sync::new_uid()[..15], 16).unwrap_or(123_456);
+    format!("{:06}", n % 1_000_000)
+}
+
+/// Computer: answer tablets, one at a time, and announce itself every 2 s.
+fn start_server(port: u16, name: String, code: String, ctx: egui::Context, files_dir: PathBuf) -> Result<Server, String> {
+    let listener = TcpListener::bind(("0.0.0.0", port)).map_err(|e| crate::tf!("porta {port} ocupada: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let (tx, requests) = channel();
+    let (stop, wrong) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
+    let (stopped, tries) = (stop.clone(), wrong.clone());
+    std::thread::spawn(move || {
+        while !stopped.load(Ordering::Relaxed) && tries.load(Ordering::Relaxed) < lan::MAX_WRONG {
+            let Ok((mut sock, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            };
+            let ready = sock.set_nonblocking(false).and_then(|_| sock.set_read_timeout(Some(Duration::from_secs(20)))).and_then(|_| sock.set_write_timeout(Some(Duration::from_secs(20))));
+            if ready.is_err() {
+                continue;
+            }
+            let ask = |hello: Hello| {
+                let (atx, arx) = channel();
+                tx.send(Request { hello, answer: atx }).ok()?;
+                ctx.request_repaint();
+                arx.recv_timeout(Duration::from_secs(60)).ok()
+            };
+            match lan::serve(&mut sock, &files_dir, |c| c == code, ask) {
+                Ok(Door::WrongCode) => {
+                    tries.fetch_add(1, Ordering::Relaxed);
+                    ctx.request_repaint();
+                }
+                Ok(Door::Open) => tries.store(0, Ordering::Relaxed),
+                Ok(Door::OtherVersion) => {}
+                Err(e) => eprintln!("sync: {e}"),
+            }
+        }
+    });
+    let stopped = stop.clone();
+    std::thread::spawn(move || {
+        let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
+        let _ = sock.set_broadcast(true);
+        let msg = format!("{} {port} {name}", lan::BEACON);
+        while !stopped.load(Ordering::Relaxed) {
+            let _ = sock.send_to(msg.as_bytes(), ("255.255.255.255", super::connect::BEACON_PORT));
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+    Ok(Server { stop, wrong, requests })
+}
+
+/// Tablet: send the library, take the joined one and the missing files.
+fn start_client(addr: String, code: String, hello: Hello, files: Files, dir: PathBuf, ctx: egui::Context) -> Receiver<Result<Reply, String>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let run = || -> Result<Reply, String> {
+            let target = if addr.contains(':') { addr.clone() } else { format!("{addr}:{}", lan::PORT) };
+            let a = target.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or_else(|| tr("endereço inválido").to_string())?;
+            let mut s = TcpStream::connect_timeout(&a, Duration::from_secs(5)).map_err(|_| crate::tf!("não foi possível ligar a {target}"))?;
+            s.set_read_timeout(Some(Duration::from_secs(90))).map_err(|e| e.to_string())?;
+            s.set_write_timeout(Some(Duration::from_secs(90))).map_err(|e| e.to_string())?;
+            let _ = s.set_nodelay(true);
+            lan::visit(&mut s, &code, &hello, &files, &dir).map_err(|e| match e {
+                Ok(Door::OtherVersion) => tr("as duas apps têm versões diferentes; atualize as duas").into(),
+                Ok(_) => tr("código errado").into(),
+                Err(e) => e.to_string(),
+            })
+        };
+        let _ = tx.send(run());
+        ctx.request_repaint();
+    });
+    rx
+}
+
+impl PalcoApp {
+    /// Every frame: start answering if the person asked for it, answer tablets, finish a sync.
+    pub(super) fn pcsync_tick(&mut self, ctx: &egui::Context, now: f64) {
+        if !self.sync.started {
+            self.sync.started = true;
+            if !self.shot_mode && self.lib.settings.lan_serve {
+                self.sync_serve_start(ctx);
+            }
+        }
+        let asked: Vec<Request> = self.sync.server.iter().flat_map(|s| s.requests.try_iter()).collect();
+        for r in asked {
+            match self.sync_answer(r.hello, now) {
+                Ok(answer) => drop(r.answer.send(answer)),
+                Err(e) => self.sync_failed(e, now),
+            }
+        }
+        if self.sync.server.as_ref().is_some_and(|s| s.wrong.load(Ordering::Relaxed) >= lan::MAX_WRONG) {
+            // somebody is guessing: a new code, and the person turns it on again
+            self.sync.server = None;
+            self.lib.settings.lan_serve = false;
+            self.lib.settings.lan_code = new_code();
+            self.dirty = true;
+            self.sync.server_error = tr("Demasiados códigos errados: a sincronização foi desligada e o código mudou.").into();
+            self.toast(self.sync.server_error.clone(), now);
+        }
+        let done = self.sync.visit.as_ref().and_then(|v| match v.answer.try_recv() {
+            Ok(r) => Some(r),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(tr("a ligação caiu").to_string())),
+        });
+        if let (Some(r), Some(v)) = (done, self.sync.visit.as_ref().map(|v| (v.addr.clone(), v.sent.clone()))) {
+            self.sync.visit = None;
+            match r.and_then(|reply| self.sync_finish(reply, &v.0, &v.1, now)) {
+                Ok(()) => {}
+                Err(e) => self.sync_failed(e, now),
+            }
+        }
+        if self.sync.visit.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
+    }
+
+    fn sync_failed(&mut self, e: String, now: f64) {
+        self.sync.status = crate::tf!("Não sincronizou: {e}");
+        self.toast(self.sync.status.clone(), now);
+    }
+
+    /// This device's permanent code, made the first time it is needed.
+    fn lan_device(&mut self) -> String {
+        if self.lib.settings.lan_device.is_empty() {
+            self.lib.settings.lan_device = crate::sync::new_uid();
+            self.dirty = true;
+        }
+        self.lib.settings.lan_device.clone()
+    }
+
+    fn sync_serve_start(&mut self, ctx: &egui::Context) {
+        if self.lib.settings.lan_code.len() != 6 {
+            self.lib.settings.lan_code = new_code();
+            self.dirty = true;
+        }
+        let code = self.lib.settings.lan_code.clone();
+        self.sync.server_error.clear();
+        self.sync.server = match start_server(lan::PORT, device_name(&self.lib), code, ctx.clone(), self.files_dir()) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                self.sync.server_error = e;
+                None
+            }
+        };
+    }
+
+    /// Join what another device sent, with a copy kept first if songs change or go. On disk
+    /// before anybody is told.
+    fn join_device(&mut self, other: &Library, device: &str, answered: Option<&Base>, now: f64) -> Result<crate::sync::Outcome, String> {
+        if device.is_empty() || device.len() > 64 {
+            return Err(tr("resposta inválida").into());
+        }
+        let base = self.lib.lan_bases.get(device).cloned().unwrap_or_default();
+        let (mut joined, out) = lan::join(&self.lib, other, &base, answered, &self.files_dir());
+        if out.updated + out.removed > 0 {
+            self.keep_copy("palco-antes-de-sincronizar.json").map_err(|e| crate::tf!("Nada foi trocado: não consegui guardar antes a biblioteca atual ({e})"))?;
+        }
+        joined.lan_bases.insert(device.into(), Base::of(&joined));
+        self.replace_joined(joined, now);
+        self.save_now().map_err(|e| crate::tf!("Não consegui guardar a biblioteca: {e}"))?;
+        Ok(out)
+    }
+
+    /// Computer side: join a tablet's library with this one.
+    fn sync_answer(&mut self, h: Hello, now: f64) -> Result<(Reply, Files), String> {
+        self.join_device(&h.lib, &h.device, None, now)?;
+        let files = lan::local_files(&self.lib);
+        let theirs: std::collections::HashSet<String> = h.have.into_iter().collect();
+        let names = lan::file_names(&self.lib);
+        let sending = names.iter().filter(|n| files.contains_key(*n) && !theirs.contains(*n)).cloned().collect();
+        let need = names.iter().filter(|n| !files.contains_key(*n) && theirs.contains(*n)).cloned().collect();
+        let who = if h.name.is_empty() { tr("o tablet").to_string() } else { h.name.chars().take(40).collect() };
+        let when = library::format_date_time(library::unix_now());
+        self.sync.status = crate::tf!("Sincronizado com {who} — {when}");
+        self.toast(self.sync.status.clone(), now);
+        Ok((Reply { device: self.lan_device(), name: device_name(&self.lib), lib: lan::outgoing(&self.lib), need, sending }, files))
+    }
+
+    /// Tablet side: ask the computer at `addr` to sync.
+    pub(super) fn sync_now(&mut self, ctx: &egui::Context, addr: String) {
+        if self.sync.visit.is_some() {
+            return;
+        }
+        let files = lan::local_files(&self.lib);
+        let hello = Hello { device: self.lan_device(), name: device_name(&self.lib), lib: lan::outgoing(&self.lib), have: files.keys().cloned().collect() };
+        self.sync.status = crate::tf!("A sincronizar com {addr}…");
+        let answer = start_client(addr.clone(), self.sync.code_text.clone(), hello, files, self.files_dir(), ctx.clone());
+        self.sync.visit = Some(Visit { addr, sent: Base::of(&self.lib), answer });
+    }
+
+    fn sync_finish(&mut self, reply: Reply, addr: &str, sent: &Base, now: f64) -> Result<(), String> {
+        let o = self.join_device(&reply.lib, &reply.device, Some(sent), now)?;
+        self.lib.settings.lan_last = addr.into();
+        self.dirty = true;
+        let who: String = reply.name.chars().take(40).collect();
+        self.sync.status = crate::tf!("Sincronizado com {who}: {} nova(s), {} atualizada(s), {} apagada(s)", o.added, o.updated, o.removed);
+        self.toast(self.sync.status.clone(), now);
+        Ok(())
+    }
+
+    pub(super) fn sync_panel(&mut self, ui: &mut Ui, now: f64) {
+        let ctx = ui.ctx().clone();
+        ui.label(RichText::new(tr("O computador e o tablet ficam com as mesmas músicas, alinhamentos e anexos, pela rede WiFi (sem nuvem). O que muda de um lado passa para o outro; o que se apaga vai para a reciclagem.")).color(DARK_LABEL));
+        ui.label(RichText::new(tr("A ligação não é cifrada: use uma rede Wi-Fi de confiança.")).size(12.0).color(APP_COLOR));
+        let hint = if cfg!(any(target_os = "android", target_os = "ios")) { tr("Tablet") } else { tr("Computador") };
+        ui.horizontal(|ui| {
+            ui.label(tr("Nome deste aparelho"));
+            if ui.add(egui::TextEdit::singleline(&mut self.lib.settings.band_name).hint_text(hint).desired_width(160.0)).changed() {
+                self.dirty = true;
+            }
+        });
+        let ip = local_ip().unwrap_or_else(|| tr("sem rede").into());
+
+        group_label(ui, tr("Este aparelho recebe os outros"));
+        let mut serve = self.lib.settings.lan_serve;
+        if ui.checkbox(&mut serve, tr("Deixar os outros aparelhos sincronizar com este (use no computador)")).changed() {
+            self.lib.settings.lan_serve = serve;
+            self.dirty = true;
+            self.sync.server = None;
+            if serve {
+                self.sync_serve_start(&ctx);
+            }
+        }
+        if self.sync.server.is_some() {
+            let code = self.lib.settings.lan_code.clone();
+            card(ui, |ui| {
+                ui.label(RichText::new(crate::tf!("Código: {code}")).size(26.0).strong().color(APP_COLOR));
+                ui.label(crate::tf!("Endereço: {ip}"));
+                ui.label(RichText::new(tr("No tablet: Utilitários ▸ Computador e tablet, escolha este aparelho e escreva o código.")).size(12.0).color(DARK_LABEL));
+            });
+        }
+        if !self.sync.server_error.is_empty() {
+            ui.label(RichText::new(&self.sync.server_error).color(Color32::from_rgb(220, 90, 80)));
+        }
+
+        group_label(ui, tr("Sincronizar com um computador"));
+        self.listen_for_devices();
+        let mine = format!("{ip}:");
+        let found: Vec<(String, String, f64)> = self.conn.computers.lock().map(|l| l.clone()).unwrap_or_default();
+        let found: Vec<_> = found.into_iter().filter(|(_, a, _)| self.sync.server.is_none() || !a.starts_with(&mine)).collect();
+        let busy = self.sync.visit.is_some();
+        ui.horizontal(|ui| {
+            ui.label(tr("Código do computador"));
+            ui.add(egui::TextEdit::singleline(&mut self.sync.code_text).hint_text("000000").desired_width(80.0));
+        });
+        let mut pick = None;
+        ui.add_enabled_ui(!busy && self.sync.code_text.trim().len() == 6, |ui| {
+            for (name, addr, _) in &found {
+                if menu_row(ui, &format!("{name}  ({addr})"), tr("Sincronizar")).clicked() {
+                    pick = Some(addr.clone());
+                }
+            }
+            if found.is_empty() {
+                ui.label(RichText::new(tr("À procura de computadores na rede… (no computador, ligue a opção de cima)")).size(12.0).color(DARK_LABEL));
+            }
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.sync.addr_text).hint_text(tr("ou o endereço (ex.: 192.168.1.20)")).desired_width(240.0));
+                if ui.button(tr("Sincronizar")).clicked() && !self.sync.addr_text.trim().is_empty() {
+                    pick = Some(self.sync.addr_text.trim().to_string());
+                }
+            });
+            let last = self.lib.settings.lan_last.clone();
+            if !last.is_empty() && primary_button(ui, &crate::tf!("Sincronizar agora ({last})"), APP_COLOR) {
+                pick = Some(last);
+            }
+        });
+        if let Some(addr) = pick {
+            self.sync_now(&ctx, addr);
+        }
+        if busy {
+            ui.spinner();
+        }
+        if !self.sync.status.is_empty() {
+            ui.label(&self.sync.status);
+        }
+
+        group_label(ui, tr("Controlar"));
+        ui.label(RichText::new(tr("Um aparelho manda e o outro mostra a mesma música, página e posição — por exemplo, mudar de música no computador e o tablet acompanha.")).size(12.0).color(DARK_LABEL));
+        match self.conn.role {
+            0 => {
+                if primary_button(ui, tr("Controlar os outros a partir deste"), APP_COLOR) {
+                    self.band_lead(now);
+                }
+                self.listen_for_devices();
+                let leaders = self.conn.leaders.lock().map(|l| l.clone()).unwrap_or_default();
+                for (name, addr, _) in leaders {
+                    if menu_row(ui, &format!("{name}  ({addr})"), tr("Seguir")).clicked() {
+                        self.band_follow(addr);
+                    }
+                }
+            }
+            1 => {
+                let n = self.conn.leader.as_ref().map_or(0, |l| l.followers());
+                ui.label(RichText::new(crate::tf!("Este aparelho manda — {n} a seguir")).strong().color(APP_COLOR));
+                if primary_button(ui, tr("Parar de controlar"), SECONDARY) {
+                    self.band_stop();
+                }
+            }
+            _ => {
+                ui.label(RichText::new(&self.conn.status).strong().color(APP_COLOR));
+                if primary_button(ui, tr("Deixar de seguir"), SECONDARY) {
+                    self.band_stop();
+                }
+            }
+        }
+        ui.label(RichText::new(crate::tf!("Este aparelho: {ip}")).size(12.0).color(DARK_LABEL));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two apps over a real socket: songs and a file each way, then a wrong code too many.
+    #[test]
+    fn tablet_and_computer_sync_over_the_network() {
+        let root = std::env::temp_dir().join(format!("palco-pcsync-{}", crate::sync::new_uid()));
+        let make = |side: &str, text: &str, file: &str| {
+            let dir = root.join(side);
+            std::fs::create_dir_all(dir.join("anexos")).unwrap();
+            let mut h = super::super::tests::app();
+            let a = h.state_mut();
+            a.lib = Library::default();
+            a.data_file = Some(dir.join("library.json"));
+            a.export_dir = Some(dir.join("exports"));
+            a.files_dir = Some(dir.join("anexos"));
+            let path = dir.join("anexos").join(file);
+            std::fs::write(&path, side).unwrap();
+            let id = a.lib.add_song(text.into());
+            a.lib.song_mut(id).unwrap().files.push(crate::song::Attachment { name: file.into(), path: path.to_string_lossy().into_owned(), kind: crate::sheet::kind_of(&path) });
+            h
+        };
+        let (mut pc, mut tab) = (make("pc", "A\n", "pc.pdf"), make("tab", "B\n", "tab.mp3"));
+        let ctx = egui::Context::default();
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let files = pc.state().files_dir();
+        pc.state_mut().sync.started = true;
+        pc.state_mut().sync.server = Some(start_server(port, "PC".into(), "123456".into(), ctx.clone(), files).unwrap());
+        tab.state_mut().sync.started = true;
+        tab.state_mut().sync.code_text = "123456".into();
+        tab.state_mut().sync_now(&ctx, format!("127.0.0.1:{port}"));
+        for _ in 0..200 {
+            pc.state_mut().pcsync_tick(&ctx, 0.);
+            tab.state_mut().pcsync_tick(&ctx, 0.);
+            if tab.state().sync.visit.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        for h in [&pc, &tab] {
+            assert_eq!(h.state().lib.songs.len(), 2, "{} / {}", pc.state().sync.status, tab.state().sync.status);
+        }
+        assert_eq!(std::fs::read(root.join("tab/anexos/pc.pdf")).unwrap(), b"pc");
+        // the tablet's file is still on its way when the tablet has its answer
+        let there = root.join("pc/anexos/tab.mp3");
+        for _ in 0..200 {
+            if there.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(std::fs::read(there).unwrap(), b"tab");
+        for _ in 0..lan::MAX_WRONG {
+            tab.state_mut().sync.code_text = "000000".into();
+            tab.state_mut().sync_now(&ctx, format!("127.0.0.1:{port}"));
+            for _ in 0..200 {
+                tab.state_mut().pcsync_tick(&ctx, 0.);
+                if tab.state().sync.visit.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        pc.state_mut().pcsync_tick(&ctx, 0.);
+        assert!(pc.state().sync.server.is_none(), "guessing codes turns it off");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

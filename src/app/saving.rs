@@ -92,4 +92,32 @@ impl PalcoApp {
             }
         }
     }
+
+    /// Put a joined library in place: the song and the set on screen stay, if they still exist.
+    pub(super) fn replace_joined(&mut self, joined: Library, now: f64) {
+        let active = self.active_set.and_then(|i| self.lib.sets.get(i)).map(|s| s.uid.clone());
+        self.lib = joined;
+        self.dirty = true;
+        self.desk.inspection = None;
+        // sets may have come, gone or changed places
+        self.paused_set = None;
+        self.set_view = None;
+        self.active_set = active.and_then(|u| self.lib.sets.iter().position(|s| s.uid == u));
+        if let Some(set) = self.active_set.and_then(|i| self.lib.sets.get(i)) {
+            match set.songs.iter().position(|id| Some(*id) == self.current) {
+                Some(p) if set.songs.get(self.set_pos).copied() != self.current => self.set_pos = p,
+                Some(_) => {}
+                None => self.active_set = None,
+            }
+        }
+        if self.current_song().is_none() {
+            self.current = None;
+            if let Some(id) = self.lib.songs.first().map(|s| s.id) {
+                // a sync does not take the person away from the home screen
+                let mode = self.desk.mode;
+                self.open_song(id, now);
+                self.desk.mode = mode;
+            }
+        }
+    }
 }

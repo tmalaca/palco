@@ -611,18 +611,18 @@ mod tests {
 
     #[test]
     fn cifraclub_page() {
-        let html = "<html><head><title>Baile De Ver&atilde;o - Jose Malhoa - Cifra Club</title></head><body>\
+        let html = "<html><head><title>Noite De Ver&atilde;o - Banda Exemplo - Cifra Club</title></head><body>\
 <span>Tom<!-- -->: </span> <button type=\"button\">A</button></div>\
 <pre class=\"x\" data-chord-content=\"true\"><div class=\"k\">\u{200b}[Intro] <b>E</b>  <b>A</b>\n\n</div>\
-<div class=\"k\">\u{200b}<b>A</b>\n\u{200b}Ainda te lembras amor\n</div>\
-<div class=\"k\">\u{200b}[Refrão]\n\u{200b}<b>A</b>      <b>E</b>\n\u{200b}Toda malta gritou\n</div></pre></body></html>";
+<div class=\"k\">\u{200b}<b>A</b>\n\u{200b}Lembra a noite no mar\n</div>\
+<div class=\"k\">\u{200b}[Refrão]\n\u{200b}<b>A</b>      <b>E</b>\n\u{200b}Vem cantar comigo\n</div></pre></body></html>";
         let song = super::extract(html).expect("chart");
         println!("{song}");
-        assert!(song.starts_with("Baile De Verão\nJose Malhoa\n"));
+        assert!(song.starts_with("Noite De Verão\nBanda Exemplo\n"));
         assert!(song.contains("Key: A"));
         assert!(song.contains("Intro:"));
-        assert!(song.contains("[A]Ainda te lembras amor"));
-        assert!(song.contains("[A]Toda ma[E]lta gritou"));
+        assert!(song.contains("[A]Lembra a noite no mar"));
+        assert!(song.contains("[A]Vem can[E]tar comigo"));
         assert!(!song.contains('\u{200b}'));
     }
 
@@ -687,7 +687,7 @@ mod tests {
     #[test]
     fn entities() {
         assert_eq!(decode_entities("a&amp;b &#233; &#xE9;&nbsp;x &bogus"), "a&b é é x &bogus");
-        assert_eq!(decode_entities("Baile De Ver&atilde;o — Jos&eacute; Malhoa"), "Baile De Verão — José Malhoa");
+        assert_eq!(decode_entities("Noite De Ver&atilde;o — Jos&eacute; Exemplo"), "Noite De Verão — José Exemplo");
         assert_eq!(decode_entities("Can&ccedil;&atilde;o &Agrave; &ecirc; &ocirc;&otilde; &uacute;&ordm;"), "Canção À ê ôõ úº");
     }
 }
@@ -711,12 +711,12 @@ mod live {
     #[test]
     #[ignore]
     fn live_portuguese_accents() {
-        let hits = super::search("Baile de verão").expect("search");
+        let hits = super::search("Canção do Mar").expect("search");
         for h in &hits {
             println!("{} — {}", h.title, h.artist);
             assert!(!h.title.contains('&') && !h.artist.contains("&"), "entity left in {}", h.title);
         }
-        let h = hits.iter().find(|h| h.title.contains("Verão")).expect("a result with ã");
+        let h = hits.iter().find(|h| h.title.contains("Canção")).expect("a result with ç and ã");
         let text = super::fetch(&h.url).and_then(|p| super::extract(&p)).expect("import");
         println!("---\n{}", text.chars().take(500).collect::<String>());
         assert!(!text.contains("&atilde;") && !text.contains("&eacute;"));
@@ -726,7 +726,7 @@ mod live {
     #[test]
     #[ignore]
     fn live_cifraclub() {
-        let hits = super::search_cifraclub("baile de verão").expect("search");
+        let hits = super::search_cifraclub("canção do mar").expect("search");
         for h in hits.iter().take(5) {
             println!("{} — {}  {}", h.title, h.artist, h.url);
         }
@@ -735,7 +735,7 @@ mod live {
         println!("---\n{}", text.chars().take(600).collect::<String>());
         let p = crate::song::parse(&text);
         assert!(!crate::song::chords_in(&p).is_empty());
-        let all = super::search("baile de verão").expect("both sites");
+        let all = super::search("canção do mar").expect("both sites");
         assert!(all.iter().any(|h| h.url.contains("cifraclub")) && all.iter().any(|h| h.url.contains("ultimate-guitar")));
     }
 }

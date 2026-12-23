@@ -19,6 +19,10 @@ pub mod i18n;
 pub mod importer;
 pub mod pdfout;
 pub mod pdftext;
+pub mod lan;
+pub mod studio;
+#[cfg(feature = "studio")]
+pub mod studio_engine;
 pub mod player;
 pub mod sheet;
 pub mod song;

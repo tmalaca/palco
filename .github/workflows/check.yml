@@ -24,6 +24,11 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
           PALCO_SHOTS: shots
+      - name: Lint and test the Studio, which the plain build leaves out
+        run: |
+          sudo apt-get install -y cmake libclang-dev
+          cargo clippy --locked --all-targets --features studio -- -D warnings
+          cargo test --locked --lib --features studio studio
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: screens
@@ -38,8 +43,11 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal; rustup default 1.100.1
-      - run: cargo build --release --locked --bin palco
-      - run: Compress-Archive -Path target/release/palco.exe,LICENSE,README.md,assets/fonts/*LICENSE* -DestinationPath Palco-Windows-x64.zip
+      - run: cargo build --release --locked --bin palco --features studio
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+          GGML_NATIVE: "OFF"
+      - run: Compress-Archive -Path target/release/palco.exe,LICENSE,README.md,packaging/THIRD-PARTY.txt,assets/fonts/*LICENSE* -DestinationPath Palco-Windows-x64.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
@@ -122,7 +130,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
-      - run: cargo build --locked --release --bin palco && scripts/mac.sh
+      - run: cargo build --locked --release --bin palco --features studio && scripts/mac.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mac

@@ -30,6 +30,18 @@ impl Settings {
         self.cloud_auto = from.cloud_auto;
     }
 
+    /// Forget what lets other devices sync with this one.
+    pub(crate) fn clear_lan(&mut self) {
+        self.copy_lan(&Settings::default());
+    }
+
+    pub(crate) fn copy_lan(&mut self, from: &Settings) {
+        self.lan_device = from.lan_device.clone();
+        self.lan_code = from.lan_code.clone();
+        self.lan_serve = from.lan_serve;
+        self.lan_last = from.lan_last.clone();
+    }
+
     /// The password was just typed: it is for the address there is now, if any.
     pub fn password_typed(&mut self) {
         self.cloud_pass_for = if self.cloud_pass.is_empty() { String::new() } else { server_of(&self.cloud_url) };
@@ -78,14 +90,18 @@ impl Settings {
 }
 
 impl Library {
-    /// A copy that may leave the app's own folder: without the cloud password.
+    /// A copy that may leave the app's own folder: without the cloud password or what
+    /// ties this device to others.
     pub fn without_secrets(&self) -> Library {
         let mut l = self.clone();
         l.revisions.clear();
         l.settings.cloud_pass.clear();
         l.settings.cloud_url = url_without_login(&l.settings.cloud_url);
+        l.settings.clear_lan();
+        l.lan_bases.clear();
         for (_, p) in &mut l.profiles {
             p.clear_login();
+            p.clear_lan();
         }
         l
     }

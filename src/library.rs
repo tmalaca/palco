@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[serde(default)]
 pub struct SongSet {
     /// The same on every device (see `crate::sync`).
     #[serde(default)]
@@ -205,10 +206,19 @@ pub struct Settings {
     pub stage_mode: bool,
     // interface language: 0 English (default), 1 Portuguese, 2 French, 3 Spanish (crate::i18n::LANGUAGES)
     pub language: usize,
+    /// The language was picked on the first start (a library from before has it)
+    #[serde(default = "yes")]
+    pub language_chosen: bool,
     // metronome sound: 0 click, 1 wood, 2 bell, 3 hi-hat, 4 digital (OpenSong metronome sounds)
     pub metronome_sound: usize,
     // tuner instrument (index into audio::TUNINGS; 0 chromatic)
     pub tuner_instrument: usize,
+    // computer and tablet: this device's permanent code, the code others must type to
+    // sync with it, whether it answers them, and the last computer used
+    pub lan_device: String,
+    pub lan_code: String,
+    pub lan_serve: bool,
+    pub lan_last: String,
 }
 
 impl Default for Settings {
@@ -282,8 +292,13 @@ impl Default for Settings {
             show_clock: false,
             stage_mode: false,
             language: 0,
+            language_chosen: false,
             metronome_sound: 0,
             tuner_instrument: 0,
+            lan_device: String::new(),
+            lan_code: String::new(),
+            lan_serve: false,
+            lan_last: String::new(),
         }
     }
 }
@@ -304,6 +319,10 @@ pub struct HistoryEntry {
     /// Unix time (seconds).
     pub at: u64,
     pub set: Option<String>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
@@ -328,6 +347,8 @@ pub struct Library {
     pub deleted: Vec<crate::sync::Tombstone>,
     /// The cloud folder that every `synced` speaks of.
     pub synced_with: String,
+    /// Fingerprints of the last sync with each other device (by its code).
+    pub lan_bases: std::collections::BTreeMap<String, crate::lan::Base>,
 }
 
 pub fn unix_now() -> u64 {
@@ -405,6 +426,8 @@ impl Library {
             f.path = here.unwrap_or_else(|| files_dir.join(crate::sync::file_name(&f.path))).to_string_lossy().into_owned();
         }
         backup.settings.copy_login(&self.settings);
+        backup.settings.copy_lan(&self.settings);
+        backup.lan_bases = std::mem::take(&mut self.lan_bases);
         let gone: std::collections::HashSet<String> = self.deleted.iter().map(|t| t.uid.clone()).collect();
         // the cloud's version that this device had seen
         let seen: std::collections::HashMap<String, Option<u64>> =
@@ -890,6 +913,7 @@ impl Library {
         }
         let mut st = self.settings.clone();
         st.clear_login();
+        st.clear_lan();
         match self.profiles.iter_mut().find(|p| p.0 == name) {
             Some(p) => p.1 = st,
             None => self.profiles.push((name, st)),
@@ -905,9 +929,11 @@ impl Library {
             midi_next: keep.midi_next,
             midi_prev: keep.midi_prev,
             language: keep.language,
+            language_chosen: keep.language_chosen,
             ..p
         };
         self.settings.copy_login(&keep);
+        self.settings.copy_lan(&keep);
     }
 
     /// Songs played since `since` (unix s), most played first: (id, title, CCLI number,

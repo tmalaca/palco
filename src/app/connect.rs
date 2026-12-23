@@ -4,7 +4,6 @@
 //! "MIDI Events", "Fired on song load", pedals) and the WebDAV copy of the
 //! library (SongbookPro "Backup & Sync", "Sync.WebDav").
 
-use super::follower::start_follower;
 use super::leader::Leader;
 use super::panels::primary_button;
 use super::*;
@@ -41,16 +40,18 @@ pub struct BandState {
 pub(crate) struct ConnState {
     // band
     pub role: u8, // 0 off, 1 leader, 2 follower
-    leader: Option<Leader>,
-    last_sent: Option<BandState>,
-    inbox: Option<Receiver<BandState>>,
-    follower_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub leader: Option<Leader>,
+    pub last_sent: Option<BandState>,
+    pub inbox: Option<Receiver<BandState>>,
+    pub follower_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub leaders: Arc<Mutex<Vec<(String, String, f64)>>>,
+    /// computers offering to sync (name, address, last heard)
+    pub computers: Arc<Mutex<Vec<(String, String, f64)>>>,
     beacon_listen: bool,
     pub ip_text: String,
     pub take_songs: bool,
     /// how much came since following began (`MAX_TAKEN`)
-    taken: usize,
+    pub taken: usize,
     pub status: String,
     /// message the leader is sending, and the last one this follower showed
     pub out_msg: Option<(u64, String)>,
@@ -113,8 +114,8 @@ pub fn follow_transpose(leader: &str, leader_shift: i32, own: &str) -> i32 {
     }
 }
 
-/// Listen for leaders' announcements.
-fn listen_beacons(list: Arc<Mutex<Vec<(String, String, f64)>>>) {
+/// Listen for leaders' and sync computers' announcements.
+fn listen_beacons(leaders: Arc<Mutex<Vec<(String, String, f64)>>>, syncs: Arc<Mutex<Vec<(String, String, f64)>>>) {
     std::thread::spawn(move || {
         let Ok(sock) = UdpSocket::bind(("0.0.0.0", BEACON_PORT)) else { return };
         let start = std::time::Instant::now();
@@ -122,9 +123,11 @@ fn listen_beacons(list: Arc<Mutex<Vec<(String, String, f64)>>>) {
         while let Ok((n, from)) = sock.recv_from(&mut buf) {
             let msg = String::from_utf8_lossy(&buf[..n]).to_string();
             let mut it = msg.splitn(3, ' ');
-            if it.next() != Some("PALCO1") {
-                continue;
-            }
+            let list = match it.next() {
+                Some("PALCO1") => &leaders,
+                Some(crate::lan::BEACON) => &syncs,
+                _ => continue,
+            };
             let Some(port) = it.next().and_then(|p| p.parse::<u16>().ok()) else { continue };
             let name = it.next().unwrap_or(tr("Líder")).to_string();
             let addr = format!("{}:{port}", from.ip());
@@ -333,6 +336,14 @@ impl PalcoApp {
         }
     }
 
+    /// Start hearing the other devices' announcements (once).
+    pub(super) fn listen_for_devices(&mut self) {
+        if !self.conn.beacon_listen {
+            self.conn.beacon_listen = true;
+            listen_beacons(self.conn.leaders.clone(), self.conn.computers.clone());
+        }
+    }
+
     fn follow(&mut self, st: BandState, now: f64) {
         self.conn.status = crate::tf!("A seguir {}", if st.from.is_empty() { tr("o líder") } else { &st.from });
         if let Some((at, m)) = &st.msg {
@@ -401,21 +412,10 @@ impl PalcoApp {
         match self.conn.role {
             0 => {
                 if primary_button(ui, tr("Ser o líder (os outros seguem este)"), APP_COLOR) {
-                    let name = if self.lib.settings.band_name.is_empty() { "Palco".to_string() } else { self.lib.settings.band_name.clone() };
-                    match Leader::start(name, LINK_PORT, BEACON_PORT) {
-                        Ok(leader) => {
-                            self.conn.role = 1;
-                            self.conn.leader = Some(leader);
-                            self.conn.last_sent = None;
-                        }
-                        Err(e) => self.toast(e, now),
-                    }
+                    self.band_lead(now);
                 }
                 group_label(ui, tr("Seguir um líder"));
-                if !self.conn.beacon_listen {
-                    self.conn.beacon_listen = true;
-                    listen_beacons(self.conn.leaders.clone());
-                }
+                self.listen_for_devices();
                 let leaders = self.conn.leaders.lock().map(|l| l.clone()).unwrap_or_default();
                 let mut pick = None;
                 for (name, addr, _) in &leaders {
@@ -435,12 +435,7 @@ impl PalcoApp {
                 });
                 ui.checkbox(&mut self.conn.take_songs, tr("Receber as músicas que este aparelho não tem"));
                 if let Some(addr) = pick {
-                    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                    self.conn.taken = 0;
-                    self.conn.inbox = Some(start_follower(addr.clone(), stop.clone()));
-                    self.conn.follower_stop = Some(stop);
-                    self.conn.role = 2;
-                    self.conn.status = crate::tf!("A ligar a {addr}…");
+                    self.band_follow(addr);
                 }
             }
             1 => {
@@ -466,8 +461,7 @@ impl PalcoApp {
                     ui.label(crate::tf!("{} aparelho(s) a seguir", self.conn.leader.as_ref().map(Leader::followers).unwrap_or(0)));
                 });
                 if primary_button(ui, tr("Parar de liderar"), SECONDARY) {
-                    self.conn.leader = None;
-                    self.conn.role = 0;
+                    self.band_stop();
                 }
             }
             _ => {
@@ -476,13 +470,7 @@ impl PalcoApp {
                     ui.label(&self.conn.status);
                 });
                 if primary_button(ui, tr("Deixar de seguir"), SECONDARY) {
-                    if let Some(s) = self.conn.follower_stop.take() {
-                        s.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    self.conn.inbox = None;
-                    self.conn.lead_key = None;
-                    self.flash = None;
-                    self.conn.role = 0;
+                    self.band_stop();
                 }
             }
         }
@@ -730,24 +718,23 @@ impl PalcoApp {
             Ok(CloudDone::Got(other, failed, replace)) => {
                 let dir = self.files_dir();
                 self.files_failed(&failed);
-                let set_uid = |app: &Self, i: Option<usize>| i.and_then(|i| app.lib.sets.get(i)).map(|s| s.uid.clone());
-                let active = set_uid(self, self.active_set);
+                let mut l;
                 if replace {
                     if let Err(e) = self.keep_copy("palco-antes-da-nuvem.json") {
                         self.conn.cloud_status = crate::tf!("Nada foi trocado: não consegui guardar antes a biblioteca atual ({e})");
                         return;
                     }
-                    let mut l = *other;
+                    l = *other;
                     for f in l.songs.iter_mut().chain(l.trash.iter_mut().map(|t| &mut t.song)).flat_map(|s| &mut s.files) {
                         f.path = dir.join(file_name(&f.path)).to_string_lossy().into_owned();
                     }
                     l.settings = self.lib.settings.clone();
+                    l.lan_bases = self.lib.lan_bases.clone();
                     l.take_local_history(&mut self.lib);
                     l.synced_with.clear();
                     l.use_server(&self.conn.cloud_server);
                     let held = sync::versions(&l);
                     sync::mark_synced(&mut l, &held);
-                    self.lib = l;
                     self.conn.cloud_status = tr("Biblioteca trazida da nuvem").into();
                 } else {
                     let mut joined = self.lib.clone();
@@ -760,36 +747,15 @@ impl PalcoApp {
                             return;
                         }
                     }
-                    self.lib = joined;
+                    l = joined;
                     self.conn.cloud_status = crate::tf!("Da nuvem: {} novo(s), {} atualizado(s), {} apagado(s)", o.added, o.updated, o.removed);
                     if o.conflicts > 0 {
                         self.add_cloud_note(crate::tf!("{} mudado(s) aqui e noutro aparelho: ficou a versão deste. A outra está na Reciclagem (músicas) ou num alinhamento com \"(2)\" no nome.", o.conflicts));
                     }
                 }
-                self.desk.inspection = None;
-                // sets may have come, gone or changed places
-                self.paused_set = None;
-                self.set_view = None;
-                self.active_set = active.and_then(|u| self.lib.sets.iter().position(|s| s.uid == u));
-                if let Some(set) = self.active_set.and_then(|i| self.lib.sets.get(i)) {
-                    match set.songs.iter().position(|id| Some(*id) == self.current) {
-                        Some(p) if set.songs.get(self.set_pos).copied() != self.current => self.set_pos = p,
-                        Some(_) => {}
-                        None => self.active_set = None,
-                    }
-                }
-                if self.current_song().is_none() {
-                    self.current = None;
-                    if let Some(id) = self.lib.songs.first().map(|s| s.id) {
-                        // a sync does not take the person away from the home screen
-                        let mode = self.desk.mode;
-                        self.open_song(id, now);
-                        self.desk.mode = mode;
-                    }
-                }
+                self.replace_joined(l, now);
                 // on disk before anything is sent: once the cloud has our version, the other
                 // one of a conflict is only in this library's Trash
-                self.dirty = true;
                 if let Err(e) = self.save_now() {
                     self.conn.cloud_status = crate::tf!("Não consegui guardar a biblioteca: {e}");
                     self.toast(self.conn.cloud_status.clone(), now);
@@ -856,7 +822,32 @@ impl PalcoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::follower::start_follower;
+    use std::io::Write;
     use std::net::TcpListener;
+
+    /// A state that arrives in two pieces, 1.5 s apart, is still read whole.
+    #[test]
+    fn a_band_message_in_pieces_is_not_lost() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let st = BandState { title: "Uma".into(), transpose: 3, ..Default::default() };
+        let line = serde_json::to_string(&st).unwrap() + "\n";
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let (a, b) = line.split_at(line.len() / 2);
+            s.write_all(a.as_bytes()).unwrap();
+            s.flush().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            s.write_all(b.as_bytes()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        });
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let rx = start_follower(addr, stop.clone());
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the message");
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!((got.title.as_str(), got.transpose), ("Uma", 3));
+    }
 
     #[test]
     fn midi_lines() {
