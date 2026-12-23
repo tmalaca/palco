@@ -1,0 +1,19 @@
+# Known traps
+
+Add a line whenever something non-obvious costs time.
+
+| Trap | What to do instead |
+| --- | --- |
+| `BufRead::read_line` with a read timeout: what came before the timeout is lost if the buffer is cleared | Keep the bytes between reads (`Lines` in `app/follower.rs`) |
+| A socket accepted from a non-blocking listener is itself non-blocking on macOS, but not on Linux | Set it explicitly after `accept` |
+| A new field in `Song` changes every fingerprint, so after an update every song looks edited | Give it `skip_serializing_if` for its default value (see `sync::song_version`) |
+| Changing something while bringing it in from the cloud (a name, an id) counts as an edit: devices then keep answering each other | Keep what arrives as it is; test three devices until nothing changes (`sync.rs` tests) |
+| `--screenshot` opens a real window | `PALCO_SHOTS=<dir> cargo test --test smoke` draws off-screen |
+| All six smoke tests fail with `NoSuitableAdapterFound` before drawing | Off-screen WGPU still needs a graphics adapter. Rerun headless with Metal access on macOS and use a fresh `PALCO_SHOTS` directory so old captures cannot pass for new ones |
+| Starting `PalcoApp` in a test without `export_dir` writes to the person's Documents | Always give `Launch` both folders |
+| `eframe::App::on_exit` takes an argument on desktop (glow) and none on Android (wgpu); desktop checks do not notice | Type-check the Android target after touching `impl eframe::App` |
+| Drawings are stored in page coordinates: a taller header or section name moves the words away from them | Keep the row heights of `layout_song` (it advances by the old sizes, whatever size it draws) |
+| Translucent colours look different on Android and desktop (and in the screenshots of the tests) | Mix with `lerp_color` and paint opaque |
+| `FontFamily::Name` panics when it is not registered, as in a test with a bare `egui::Context` | Call `theme::set_fonts` first; use `theme::bold` and `theme::title`, never the name |
+| Cutting text by bytes (`&s[..400]`) panics inside an accented letter, and a panic in a worker thread leaves the screen waiting | Cut at `is_char_boundary`; treat a disconnected channel as an error (`Job::poll`) |
+| `cargo-apk` has no `allowBackup` | See ADR 0002 |
