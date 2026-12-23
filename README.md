@@ -21,6 +21,20 @@ Download the Android app (APK) from the Releases page.
 
 ## What's new
 
+### Unreleased
+
+- **New look, lit like a stage**: a dark page with amber chords, bold titles and a soft light in the colour of the song's key. Keys that are neighbours on the circle of fifths get neighbouring colours, also on the key tiles of the song list. The light page is still in Style ▸ Display (turn "Low light mode" off); new installations start dark, existing ones keep their choice.
+- **Nothing covers the words**: the four round buttons moved into the bottom bar, or into a small pill with its own strip of the page.
+- **The metronome** lights one lamp per beat and the page breathes with it. Pages, menus and switches move briefly; Style ▸ Display ▸ "Reduce motion" turns that off.
+- **Android: the cloud password** is kept out of the phone's automatic backup.
+- **Band link**: a follower with bad Wi-Fi no longer slows down the leader's screen, or the other followers.
+- **The cloud password** is only sent to the server it was typed for. If you sync when the app opens, press "Sync" once by hand after this update.
+- **The library is never written over when it cannot be read**: a damaged file is put aside, the last good copy is recovered and the app says so. Backups keep the one before.
+- **Cloud sync follows edits and deletions** of songs and sets. If both devices changed the same one, both versions are kept. Update every device before syncing.
+- **The cloud password** is no longer sent inside settings profiles or saved in backups.
+- **Band link**: followers play in the leader's key, and messages are not lost on slow networks.
+- **Import from the internet** gets past refusals in every language, not only in Portuguese.
+
 ### 0.3.0
 
 - **Stage mode works on every song**: songs with no section names now change stanza by stanza, and the lines before the first name are split the same way.
@@ -76,7 +90,15 @@ translates a `format!` template.
 MIT — see `LICENSE`. Palco is an independent project, not affiliated with any other songbook app;
 it reads common file formats (ChordPro, `.onsong` text, OpenSong songs) so libraries can be brought over.
 
-## Desktop (used for checks)
+## Checks
+
+    scripts/check.sh                                       # lint, tests and every screen, with no window
+    PALCO_SHOTS=/tmp/shots cargo test --test smoke         # the same screens as PNG files
+    git config core.hooksPath .githooks                    # run the fast part before each commit
+
+Rules for changes are in `CODING_STANDARDS.md`, known traps in `docs/TRAPS.md` and decisions in `docs/agents/adr/`.
+
+## Desktop
 
     cargo build
     ./target/debug/palco                         # normal start
@@ -136,3 +158,4 @@ Live check of the internet import (needs network): `cargo test --lib live_ -- --
 ## Credits
 
 - [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).
+- [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) typeface by The Bricolage Grotesque Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/BricolageGrotesque-LICENSE.txt`).
