@@ -88,14 +88,16 @@ impl Library {
     }
 
     pub fn next_concert(&self, today: &str) -> Option<usize> {
+        // Compared as dates: people also type them without the zeros.
+        let day = |text: &str| chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok();
+        let today = day(today)?;
         self.sets
             .iter()
             .enumerate()
-            .filter(|(_, s)| {
-                !s.folder && !s.songs.is_empty() && s.date.as_str() >= today && chrono::NaiveDate::parse_from_str(&s.date, "%Y-%m-%d").is_ok()
-            })
-            .min_by_key(|(_, s)| (&s.date, !s.pinned))
-            .map(|(i, _)| i)
+            .filter(|(_, s)| !s.folder && !s.songs.is_empty())
+            .filter_map(|(i, s)| Some((day(&s.date).filter(|d| *d >= today)?, !s.pinned, i)))
+            .min()
+            .map(|(_, _, i)| i)
     }
     /// Keep only this device's history for songs still present after replacement.
     pub(crate) fn take_local_history(&mut self, local: &mut Self) {
@@ -227,6 +229,18 @@ mod tests {
         }
         assert_eq!(l.next_concert("2026-12-24"), Some(2));
         assert_eq!(l.next_concert("2027-02-01"), None);
+    }
+    #[test]
+    fn upcoming_reads_dates_typed_without_zeros() {
+        let mut l = Library::default();
+        let song = l.add_song("Uma\n".into());
+        for date in ["2026-9-1", "2027-10-02", " 2027-1-5 ", "2027-01-07", "soon"] {
+            let i = l.push_set(date, false, vec![song]);
+            l.sets[i].date = date.into();
+        }
+        assert_eq!(l.next_concert("2026-12-23"), Some(2));
+        assert_eq!(l.next_concert("2027-01-05"), Some(2));
+        assert_eq!(l.next_concert("2027-01-06"), Some(3));
     }
     #[test]
     fn editor_history_is_local_bounded_and_reversible() {

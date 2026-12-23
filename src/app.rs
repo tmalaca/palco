@@ -411,6 +411,7 @@ impl PalcoApp {
     }
 
     fn step_song(&mut self, dir: i32, now: f64) {
+        self.desk.exit = false;
         if let Some(si) = self.active_set {
             if let Some(set) = self.lib.sets.get(si) {
                 if set.songs.is_empty() {

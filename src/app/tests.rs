@@ -204,6 +204,44 @@ fn tapping_twice_in_the_same_place_does_not_leave_the_stage() {
 }
 
 #[test]
+fn asking_to_leave_keeps_the_page_buttons_in_place() {
+    use egui_kittest::kittest::Queryable;
+    for language in 0..crate::i18n::LANGUAGES.len() {
+        for (mode, label) in [(desk::Mode::Live, "Em palco"), (desk::Mode::Practice, "Fim")] {
+            for size in [vec2(360., 780.), vec2(1180., 820.)] {
+                let name = format!("{} {label} {size}", crate::i18n::LANGUAGES[language]);
+                let mut h = app();
+                h.set_size(size);
+                h.state_mut().lib.settings.language = language;
+                crate::i18n::set_language(language);
+                h.state_mut().desk.mode = mode;
+                h.run_steps(3);
+                let place = |h: &Harness<'static, PalcoApp>, label: &str| h.get_by_label(label).raw_bounds().unwrap();
+                let before = (place(&h, "‹"), place(&h, "›"));
+                h.get_by_label(tr(label)).click();
+                h.run_steps(3);
+                assert!(h.state().desk.exit, "{name}");
+                assert_eq!((place(&h, "‹"), place(&h, "›")), before, "{name}");
+                h.get_by_label("›").click();
+                h.run_steps(3);
+                assert!(h.state().desk.mode == mode, "{name}");
+                assert!(!h.state().desk.exit, "turning the page forgets the question: {name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn changing_song_forgets_the_question_to_leave() {
+    let mut h = app();
+    let a = h.state_mut();
+    a.desk.mode = desk::Mode::Live;
+    a.desk.exit = true;
+    a.step_song(1, 0.);
+    assert!(!a.desk.exit);
+}
+
+#[test]
 fn a_stray_pedal_does_not_restart_the_loop() {
     let mut h = app();
     let a = h.state_mut();

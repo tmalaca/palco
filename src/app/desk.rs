@@ -18,6 +18,8 @@ pub(super) struct Desk {
     pub selected: Option<String>,
     pub inspection: Option<Inspection>,
     pub exit: bool,
+    /// Right edge of the button that asks to leave.
+    pub ask_end: f32,
     pub favorite: bool,
     pub looping: Option<Pass>,
     pub bars: u32,
@@ -403,37 +405,39 @@ impl PalcoApp {
                     }
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if self.desk.exit {
-                        // Exit goes to the far side: a double tap on the button that asks must not leave.
+                    let asking = self.desk.exit;
+                    if asking {
                         if action(ui, tr("Cancelar"), false) {
                             self.desk.exit = false;
                         }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if action(ui, tr("Sair"), true) {
-                                if practice && self.metro.running {
-                                    self.toggle_metronome(now)
-                                }
-                                self.go_home();
+                        // Beyond the button that asked, with room for a tap that lands beside it: a double tap must not leave.
+                        ui.add_space((self.desk.ask_end + 16. - ui.cursor().left()).max(0.));
+                        if action(ui, tr("Sair"), true) {
+                            if practice && self.metro.running {
+                                self.toggle_metronome(now)
                             }
-                        });
+                            self.go_home();
+                        }
                     } else {
                         if action(ui, if practice { tr("Fim") } else { tr("Em palco") }, false) {
                             self.desk.exit = true;
                         }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if action(ui, "›", true) {
-                                self.desk.repeat = false;
-                                self.turn_page(1, now);
-                            }
-                            if action(ui, "‹", false) {
-                                self.desk.repeat = false;
-                                self.turn_page(-1, now);
-                            }
-                            if let Some(s) = self.active_set.and_then(|i| self.lib.sets.get(i)) {
-                                ui.label(format!("{} / {}", self.set_pos + 1, s.songs.len()));
-                            }
-                        });
+                        self.desk.ask_end = ui.min_rect().right();
                     }
+                    // The page buttons never move: a tap meant for them must not leave either.
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if action(ui, "›", true) {
+                            self.desk.repeat = false;
+                            self.turn_page(1, now);
+                        }
+                        if action(ui, "‹", false) {
+                            self.desk.repeat = false;
+                            self.turn_page(-1, now);
+                        }
+                        if let Some(s) = self.active_set.and_then(|i| self.lib.sets.get(i)).filter(|_| !asking) {
+                            ui.label(format!("{} / {}", self.set_pos + 1, s.songs.len()));
+                        }
+                    });
                 });
             });
     }
