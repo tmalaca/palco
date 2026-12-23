@@ -142,7 +142,7 @@ impl PalcoApp {
             return;
         }
         if self.page >= n {
-            self.page = if self.page >= usize::MAX - 1 { n - 1 } else { n - 1 };
+            self.page = n - 1;
         }
         let footer = 30.0;
         let area = Rect::from_min_max(pos2(full.left() + 6.0, full.top() + 6.0), pos2(full.right() - 6.0, full.bottom() - footer));
@@ -420,7 +420,7 @@ impl PalcoApp {
         }
     }
 
-    fn files_dir(&self) -> PathBuf {
+    pub(super) fn files_dir(&self) -> PathBuf {
         self.files_dir.clone().unwrap_or_else(|| std::env::temp_dir().join("palco-anexos"))
     }
 

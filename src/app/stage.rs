@@ -7,6 +7,7 @@
 //! Sections use the page machinery: `self.page` is the section shown, so taps,
 //! swipes, pedals, MIDI and the band link turn sections like pages.
 
+use super::viewer::SongLayout;
 use super::*;
 
 /// Fewest lines in a part made of stanzas without a section name: shorter

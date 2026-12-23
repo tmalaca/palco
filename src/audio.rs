@@ -371,7 +371,7 @@ impl MetronomeOut {
             let period = ((60.0 / p.bpm.max(1.0)) * rate as f32) as u64;
             for f in data.chunks_mut(channels) {
                 if p.running && frame >= next_beat {
-                    playing = Some((beat % p.beats_per_bar.max(1) as u64 == 0, 0));
+                    playing = Some((beat.is_multiple_of(p.beats_per_bar.max(1) as u64), 0));
                     beat += 1;
                     next_beat += period.max(1);
                 }
@@ -498,6 +498,7 @@ impl TunerIn {
         let shared = Self::shared();
         if let Ok(mut g) = shared.ring.lock() {
             let (ring, w) = &mut *g;
+            #[allow(clippy::needless_range_loop)] // `i` is also the place in the window
             for i in 0..TUNER_WINDOW {
                 let t = i as f32 / TUNER_SAMPLE_RATE as f32;
                 let s = (2.0 * std::f32::consts::PI * hz * t).sin() * 0.5 + (4.0 * std::f32::consts::PI * hz * t).sin() * 0.2;

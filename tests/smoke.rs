@@ -1,0 +1,81 @@
+//! Draws the main screens off-screen (no window) to catch crashes and blank screens.
+//! `PALCO_SHOTS=<dir>` also saves each one as a PNG to look at or compare.
+
+use eframe::egui::vec2;
+use egui_kittest::Harness;
+use palco::{app::PalcoApp, library::Library, Launch};
+use std::path::{Path, PathBuf};
+
+/// No screen here may use the microphone, MIDI or the network.
+const SCREENS: [&str; 19] = [
+    "", "songs", "sets", "folder", "groups", "artist", "settings", "style", "chords", "profiles", "cloud", "trash", "history", "replace", "stage",
+    "stage2", "page2", "viewmenu", "zoommenu",
+];
+
+fn save_shot(img: &image::RgbaImage, name: &str) {
+    if let Some(d) = std::env::var_os("PALCO_SHOTS").map(PathBuf::from) {
+        std::fs::create_dir_all(&d).unwrap();
+        img.save(d.join(format!("{name}.png"))).unwrap();
+    }
+}
+
+fn every_screen_draws(name: &str, size: [f32; 2]) {
+    for open in SCREENS {
+        let launch = Launch { data_dir: None, export_dir: None, screenshot: Some("unused.png".into()), open: Some(open.to_string()) };
+        let mut h = Harness::builder().with_size(vec2(size[0], size[1])).wgpu().build_eframe(|cc| PalcoApp::new(cc, launch));
+        h.run_steps(10);
+        let img = h.render().expect("drawn off-screen");
+        let first = *img.get_pixel(0, 0);
+        assert!(img.pixels().any(|p| *p != first), "{open} on a {name} is blank");
+        save_shot(&img, &format!("{name}-{}", if open.is_empty() { "song" } else { open }));
+    }
+}
+
+#[test]
+fn every_screen_draws_on_a_tablet() {
+    every_screen_draws("tablet", [1280.0, 800.0]);
+}
+
+#[test]
+fn every_screen_draws_on_a_phone() {
+    every_screen_draws("phone", [430.0, 900.0]);
+}
+
+/// Start the app for real on `dir` (its data and its exports), never on the person's folders.
+fn start(dir: &Path, shot: &str) {
+    let launch = Launch { data_dir: Some(dir.join("dados")), export_dir: Some(dir.join("copias")), screenshot: None, open: None };
+    let mut h = Harness::builder().with_size(vec2(430.0, 900.0)).wgpu().build_eframe(|cc| PalcoApp::new(cc, launch));
+    h.run_steps(10);
+    save_shot(&h.render().expect("drawn off-screen"), shot);
+}
+
+fn folder(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("palco-smoke-{name}-{}", palco::sync::new_uid()));
+    std::fs::create_dir_all(d.join("dados")).unwrap();
+    d
+}
+
+#[test]
+fn a_damaged_library_is_recovered_and_no_backup_is_lost() {
+    let d = folder("damaged");
+    let (file, backup) = (d.join("dados/library.json"), d.join("copias/palco-copia-de-seguranca.json"));
+    let mut mine = Library::default();
+    mine.add_song("A minha música\n".into());
+    palco::storage::save_backup(&mine, &backup).unwrap();
+    std::fs::write(&file, "{\"songs\": [").unwrap();
+    start(&d, "phone-recovered");
+    assert_eq!(Library::load(&file).unwrap().songs[0].text, "A minha música\n");
+    let kept = std::fs::read_dir(d.join("dados")).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with("library-danificada-")).count();
+    assert_eq!(kept, 1);
+    let copies: Vec<Library> = std::fs::read_dir(d.join("copias")).unwrap().filter_map(|e| Library::load(&e.unwrap().path())).collect();
+    assert!(!copies.is_empty() && copies.iter().all(|l| l.songs[0].text == "A minha música\n"));
+}
+
+#[test]
+fn an_unreadable_library_is_never_written_over() {
+    let d = folder("unreadable");
+    std::fs::create_dir(d.join("dados/library.json")).unwrap();
+    start(&d, "phone-unreadable");
+    assert!(d.join("dados/library.json").is_dir());
+    assert!(!d.join("copias").exists(), "no backup of the examples");
+}

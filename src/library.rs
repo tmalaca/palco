@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
 pub struct SongSet {
+    /// The same on every device (see `crate::sync`).
+    #[serde(default)]
+    pub uid: String,
+    /// Fingerprint of the version last seen in the cloud.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced: Option<u64>,
     pub name: String,
     pub songs: Vec<u64>,
     /// A folder (for example one per band) rather than a set: its songs, in
@@ -33,11 +39,11 @@ pub struct SongSet {
 
 impl SongSet {
     pub fn new(name: impl Into<String>) -> Self {
-        SongSet { name: name.into(), ..Default::default() }
+        SongSet { uid: crate::sync::new_uid(), name: name.into(), ..Default::default() }
     }
 
     pub fn new_folder(name: impl Into<String>) -> Self {
-        SongSet { name: name.into(), folder: true, ..Default::default() }
+        SongSet { folder: true, ..SongSet::new(name) }
     }
 }
 
@@ -307,6 +313,26 @@ pub struct Library {
     pub last_backup: u64,
     /// Named copies of the settings (OpenSong "Profiles"), e.g. one per musician.
     pub profiles: Vec<(String, Settings)>,
+    /// Deleted songs and sets, so that syncing does not bring them back.
+    pub deleted: Vec<crate::sync::Tombstone>,
+}
+
+impl Settings {
+    /// Forget the cloud account.
+    fn clear_login(&mut self) {
+        self.cloud_url.clear();
+        self.cloud_user.clear();
+        self.cloud_pass.clear();
+        self.cloud_auto = false;
+    }
+
+    /// Use the cloud account of `from`.
+    fn copy_login(&mut self, from: &Settings) {
+        self.cloud_url = from.cloud_url.clone();
+        self.cloud_user = from.cloud_user.clone();
+        self.cloud_pass = from.cloud_pass.clone();
+        self.cloud_auto = from.cloud_auto;
+    }
 }
 
 pub fn unix_now() -> u64 {
@@ -346,19 +372,86 @@ impl Library {
         serde_json::from_str(&data).ok()
     }
 
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+    /// Put right what older versions saved: songs and sets without a uid, and the cloud
+    /// login copied into every profile.
+    pub fn upgrade(&mut self) {
+        crate::sync::ensure_identities(self);
+        for (_, p) in &mut self.profiles {
+            p.clear_login();
         }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).unwrap_or_default())?;
-        std::fs::rename(tmp, path)
+    }
+
+    /// A copy that may leave the app's own folder: without the cloud password.
+    pub fn without_secrets(&self) -> Library {
+        let mut l = self.clone();
+        l.settings.cloud_pass.clear();
+        l.settings.cloud_url = url_without_login(&l.settings.cloud_url);
+        for (_, p) in &mut l.profiles {
+            p.clear_login();
+        }
+        l
+    }
+
+    pub fn has_secrets(&self) -> bool {
+        std::iter::once(&self.settings).chain(self.profiles.iter().map(|p| &p.1)).any(|s| !s.cloud_pass.is_empty() || url_without_login(&s.cloud_url) != s.cloud_url)
+    }
+
+    /// Go back to a backup. This device's cloud account stays, and the backup counts as
+    /// a change of the person's to what was here: the next sync sends it instead of
+    /// undoing it.
+    pub fn restore_from(&mut self, mut backup: Library) {
+        backup.upgrade();
+        backup.settings.copy_login(&self.settings);
+        let gone: std::collections::HashSet<String> = self.deleted.iter().map(|t| t.uid.clone()).collect();
+        // the cloud's version that this device had seen
+        let seen: std::collections::HashMap<String, Option<u64>> =
+            self.songs.iter().map(|s| (s.uid.clone(), s.synced)).chain(self.sets.iter().map(|s| (s.uid.clone(), s.synced))).collect();
+        for (uid, synced) in backup.songs.iter_mut().map(|s| (&mut s.uid, &mut s.synced)).chain(backup.sets.iter_mut().map(|s| (&mut s.uid, &mut s.synced))) {
+            *synced = seen.get(uid).copied().flatten();
+            if gone.contains(uid) {
+                *uid = crate::sync::new_uid();
+            }
+        }
+        backup.deleted = std::mem::take(&mut self.deleted);
+        backup.next_id = backup.next_id.max(self.next_id);
+        crate::sync::forget_living(&mut backup);
+        *self = backup;
+    }
+
+    /// Save what was written in the editor. `base` is the song's text when editing began:
+    /// if it changed since (a sync), that version is kept in the recycle bin. A song that is
+    /// gone is added again. Returns the song's id.
+    pub fn save_edit(&mut self, id: u64, uid: &str, base: &str, text: String) -> u64 {
+        // the same song may have another id by now, and the id another song
+        let found = self.songs.iter().position(|s| s.uid == uid).or_else(|| self.songs.iter().position(|s| s.id == id && s.text == base));
+        let Some(i) = found else { return self.add_song(text) };
+        if self.songs[i].text != base && self.songs[i].text != text {
+            let mut other = self.songs[i].clone();
+            other.id = self.new_id();
+            self.trash.insert(0, TrashItem { song: other, deleted: unix_now() });
+        }
+        self.songs[i].text = text;
+        self.songs[i].id
+    }
+
+    /// Undo a find-and-replace: (song uid, text before, text after). Songs changed since
+    /// then, by the person or by a sync, stay as they are.
+    pub fn undo_replace(&mut self, changes: Vec<(String, String, String)>) {
+        for (uid, before, after) in changes {
+            if let Some(s) = self.songs.iter_mut().find(|s| s.uid == uid && s.text == after) {
+                s.text = before;
+            }
+        }
+    }
+
+    pub(crate) fn new_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
     }
 
     pub fn add_song(&mut self, text: String) -> u64 {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.songs.push(Song { id, text, favorite: false, notes: String::new(), transpose: 0, drawings: Vec::new(), rating: 0, files: Vec::new(), sheet: false, bookmarks: Vec::new(), links: Vec::new(), urls: Vec::new(), zoom: None });
+        let id = self.new_id();
+        self.songs.push(Song { id, uid: crate::sync::new_uid(), synced: None, text, favorite: false, notes: String::new(), transpose: 0, drawings: Vec::new(), rating: 0, files: Vec::new(), sheet: false, bookmarks: Vec::new(), links: Vec::new(), urls: Vec::new(), zoom: None });
         id
     }
 
@@ -374,6 +467,7 @@ impl Library {
     pub fn delete_song(&mut self, id: u64) {
         if let Some(pos) = self.songs.iter().position(|s| s.id == id) {
             let song = self.songs.remove(pos);
+            crate::sync::bury_song(&mut self.deleted, &song);
             self.trash.insert(0, TrashItem { song, deleted: unix_now() });
         }
         for set in &mut self.sets {
@@ -399,6 +493,7 @@ impl Library {
         if index >= self.sets.len() {
             return;
         }
+        crate::sync::bury_set(self, index);
         let set = self.sets.remove(index);
         if set.folder {
             for s in &mut self.sets {
@@ -533,13 +628,10 @@ impl Library {
         let p = Path::new(&name);
         let stem = safe_file_name(p.file_stem().and_then(|s| s.to_str()).unwrap_or("ficheiro"));
         let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).unwrap_or_default();
-        let file = |n: usize| if n == 1 { format!("{id}-{stem}.{ext}") } else { format!("{id}-{n}-{stem}.{ext}") };
-        let mut n = 1;
-        let mut dest = dir.join(file(n));
-        while dest.exists() {
-            n += 1;
-            dest = dir.join(file(n));
-        }
+        // never used before on any device: the cloud keeps all files in one folder, and a
+        // corrected file must not be taken for the old one
+        let unique = crate::sync::new_uid();
+        let dest = dir.join(crate::sync::file_name(&format!("{}-{stem}.{ext}", &unique[..16])));
         if std::fs::rename(src, &dest).is_err() {
             std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
         }
@@ -574,16 +666,23 @@ impl Library {
         }
     }
 
-    /// A new set (or folder) with a name no other set has ("Name (2)"…); returns its index.
-    pub fn push_set(&mut self, name: &str, folder: bool, songs: Vec<u64>) -> usize {
-        let base = if name.trim().is_empty() { tr("Alinhamento importado").to_string() } else { name.trim().to_string() };
-        let mut name = base.clone();
+    /// `name`, or "name (2)"… if another set (other than `except`) has it.
+    pub(crate) fn free_set_name(&self, base: &str, except: Option<usize>) -> String {
+        let taken = |n: &str| self.sets.iter().enumerate().any(|(i, s)| Some(i) != except && s.name == n);
+        let mut name = base.to_string();
         let mut n = 1;
-        while self.sets.iter().any(|s| s.name == name) {
+        while taken(&name) {
             n += 1;
             name = format!("{base} ({n})");
         }
-        self.sets.push(SongSet { name, songs, folder, ..Default::default() });
+        name
+    }
+
+    /// A new set (or folder) with a name no other set has ("Name (2)"…); returns its index.
+    pub fn push_set(&mut self, name: &str, folder: bool, songs: Vec<u64>) -> usize {
+        let name = if name.trim().is_empty() { tr("Alinhamento importado") } else { name.trim() };
+        let name = self.free_set_name(name, None);
+        self.sets.push(SongSet { songs, folder, ..SongSet::new(name) });
         self.sets.len() - 1
     }
 
@@ -689,6 +788,8 @@ impl Library {
         let mut s = self.sets.get(index)?.clone();
         s.name = crate::tf!("{} (cópia)", s.name);
         s.pinned = false;
+        s.uid = crate::sync::new_uid();
+        s.synced = None;
         // added at the end so the other sets keep their places
         self.sets.push(s);
         Some(self.sets.len() - 1)
@@ -746,7 +847,10 @@ impl Library {
         if index >= self.trash.len() {
             return None;
         }
-        let item = self.trash.remove(index);
+        let mut item = self.trash.remove(index);
+        // a new song to the other devices, which were told that the old one is gone
+        item.song.uid = crate::sync::new_uid();
+        item.song.synced = None;
         let id = item.song.id;
         if self.song(id).is_some() {
             let text = item.song.text.clone();
@@ -777,7 +881,8 @@ impl Library {
         if name.is_empty() {
             return;
         }
-        let st = self.settings.clone();
+        let mut st = self.settings.clone();
+        st.clear_login();
         match self.profiles.iter_mut().find(|p| p.0 == name) {
             Some(p) => p.1 = st,
             None => self.profiles.push((name, st)),
@@ -789,16 +894,13 @@ impl Library {
         let Some((_, p)) = self.profiles.get(i).cloned() else { return };
         let keep = self.settings.clone();
         self.settings = Settings {
-            cloud_url: keep.cloud_url,
-            cloud_user: keep.cloud_user,
-            cloud_pass: keep.cloud_pass,
-            cloud_auto: keep.cloud_auto,
-            band_name: keep.band_name,
+            band_name: keep.band_name.clone(),
             midi_next: keep.midi_next,
             midi_prev: keep.midi_prev,
             language: keep.language,
             ..p
         };
+        self.settings.copy_login(&keep);
     }
 
     /// Songs played since `since` (unix s), most played first: (id, title, CCLI number,
@@ -838,31 +940,15 @@ impl Library {
             lower
         }
     }
+}
 
-    pub fn seeded() -> Library {
-        let mut lib = Library::default();
-        let a = lib.add_song(tr(SEED_WELCOME).to_string());
-        let b = lib.add_song(SEED_AMAZING.to_string());
-        let c = lib.add_song(SEED_WELL.to_string());
-        let d = lib.add_song(SEED_PRACTICE.to_string());
-        let e = lib.add_song(SEED_SUNRISE.to_string());
-        lib.song_mut(b).unwrap().favorite = true;
-        lib.song_mut(b).unwrap().notes = tr("Começar só com voz no 1.º verso.").into();
-        // examples of tags (Keywords line) and stars
-        for (id, tags, stars) in [(b, tr("Hino, Lento"), 5u8), (c, tr("Hino"), 4), (e, tr("Animada"), 3)] {
-            if let Some(s) = lib.song_mut(id) {
-                if let Some(p) = s.text.find("\nKey:") {
-                    s.text.insert_str(p, &format!("\nKeywords: {tags}"));
-                }
-                s.rating = stars;
-            }
-        }
-        lib.sets.push(SongSet { name: tr("Ensaio de domingo").into(), songs: vec![b, e, c], folder: false, parent: None, date: "2027-01-10".into(), notes: tr("Chegar às 9h para o som.").into(), ..Default::default() });
-        lib.sets.push(SongSet { name: tr("Exemplos").into(), songs: vec![a, d], folder: false, parent: None, ..Default::default() });
-        lib.sets.push(SongSet { name: tr("Banda Exemplo").into(), songs: vec![c, e, a], folder: true, parent: None, ..Default::default() });
-        lib.sets.push(SongSet { name: tr("Banda Exemplo — Festa").into(), songs: vec![e, c], folder: false, parent: Some(tr("Banda Exemplo").into()), ..Default::default() });
-        lib.last_song = Some(b);
-        lib
+/// "https://user:password@server/folder" → "https://server/folder".
+fn url_without_login(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.to_string() };
+    let host = rest.find('/').unwrap_or(rest.len());
+    match rest[..host].rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => url.to_string(),
     }
 }
 
@@ -897,119 +983,6 @@ entre [G]parênteses retos, onde [C]quiser
 Refrão:
 [Am]Use uma linha em branco para [G]separar secções
 (Repetir 2x)
-";
-
-const SEED_WELCOME: &str = "Bem-vindo ao Palco
-Equipa Palco
-Key: D
-Tempo: 110
-Time: 4/4
-Duration: 2:30
-
-Intro:
-[D]  [A]  [Bm]  [G]
-
-Verso 1:
-[D]Toque em \"Músicas\" para ver a [A]biblioteca
-[Bm]crie alinhamentos e organize o [G]ensaio
-[D]o botão das definições está à [A]direita
-[G]e o dos estilos muda o aspeto da [D]página
-
-Refrão:
-*[G]Linhas com asterisco ficam a [D]negrito
-/[G]com barra ficam em [A]itálico
-&red:[Bm]linhas com &red: ficam a [G]vermelho
->yellow:[G]ou com fundo [A]amarelo
-(Repetir 2x)
-
-Final:
-[D] [A] [D]
-";
-
-const SEED_AMAZING: &str = "Amazing Grace
-John Newton
-Key: G
-Tempo: 68
-Time: 3/4
-
-Verse 1:
-A[G]mazing grace, how [G7]sweet the [C]sound
-that [G]saved a wretch like [D]me
-I [G]once was lost, but [G7]now am [C]found
-was [G]blind, but [D]now I [G]see
-
-Verse 2:
-'Twas [G]grace that taught my [G7]heart to [C]fear
-and [G]grace my fears re[D]lieved
-How [G]precious did that [G7]grace ap[C]pear
-the [G]hour I [D]first be[G]lieved
-
-Verse 3:
-Through [G]many dangers, [G7]toils and [C]snares
-I [G]have already [D]come
-'Tis [G]grace hath brought me [G7]safe thus [C]far
-and [G]grace will [D]lead me [G]home
-";
-
-const SEED_WELL: &str = "It Is Well With My Soul
-Horatio Spafford / Philip Bliss
-Key: C
-Tempo: 76
-Time: 4/4
-
-Verse 1:
-When [C]peace like a [F]river at[C]tendeth my [G]way
-When [C]sorrows like [Dm]sea billows [G]roll
-What[C]ever my [C7]lot, Thou hast [F]taught me to [Dm]say
-It is [C]well, [G]it is [C]well with my [F]soul[C]
-
-Chorus:
-It is [F]well [C]with my soul
-It is [G]well, it is [C]well with my [F]soul[C]
-";
-
-const SEED_PRACTICE: &str = "Canção de Ensaio
-Exemplo
-Key: Em
-Tempo: 92
-Time: 6/8
-Capo: 2
-
-Verso:
-[Em]Primeira linha de [C]exemplo
-[G]para treinar a [D]mudança
-[Em]com acordes [C]menores e [D/F#]baixos
-[Em]trocados no [B7]fim
-
-Ponte:
-[Am7]Mais um pouco de [C]cor
-[D]antes de vol[Em]tar
-";
-
-const SEED_SUNRISE: &str = "Nascer do Dia
-Exemplo
-Key: A
-Tempo: 128
-Time: 4/4
-Flow: V1 PR R P R
-
-Verso 1:
-[A]Abre a janela e [E]deixa entrar
-[F#m]a luz que chega [D]devagar
-
-Pré-refrão:
-[Bm]Tudo começa [D]outra vez
-[E]agora
-
-Refrão:
-[A]Canta comigo [E]alto
-[F#m]que o dia já [D]nasceu
-[A]canta comigo [E]alto
-[D]o céu é teu e [E]meu
-
-Ponte:
-[D]Oh [E]oh [F#m]oh
-[D]Oh [E]oh [A]oh
 ";
 
 #[cfg(test)]
@@ -1058,6 +1031,60 @@ mod tests {
         // still D and A: 2 - 5 = -3 (F down to D), -3 - 5 = -8 → +4 (F up to A)
         assert_eq!(lib.sets[a].keys.get(&id), Some(&-3));
         assert_eq!(lib.sets[b].keys.get(&id), Some(&4));
+    }
+
+    #[test]
+    fn saving_the_editor_keeps_what_a_sync_brought_meanwhile() {
+        let mut lib = Library::default();
+        let id = lib.add_song("Um\n".into());
+        let uid = lib.songs[0].uid.clone();
+        lib.songs[0].text = "Um\ndo outro aparelho\n".into();
+        assert_eq!(lib.save_edit(id, &uid, "Um\n", "Um\ndaqui\n".into()), id);
+        assert_eq!(lib.songs[0].text, "Um\ndaqui\n");
+        assert_eq!(lib.trash[0].song.text, "Um\ndo outro aparelho\n");
+        // the usual case leaves nothing in the bin
+        lib.save_edit(id, &uid, "Um\ndaqui\n", "Um\nfim\n".into());
+        assert_eq!(lib.trash.len(), 1);
+        // the library was replaced: the same id is another song now
+        lib.songs[0] = Song { uid: "outra".into(), text: "Outra\n".into(), ..lib.songs[0].clone() };
+        lib.save_edit(id, &uid, "Um\nfim\n", "Um\nnova\n".into());
+        assert_eq!(lib.songs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["Outra\n", "Um\nnova\n"]);
+    }
+
+    #[test]
+    fn undoing_a_replace_leaves_songs_changed_since() {
+        let mut lib = Library::default();
+        lib.add_song("graça\n".into());
+        lib.add_song("graça e paz\n".into());
+        let done: Vec<_> = lib.songs.iter().map(|s| (s.uid.clone(), s.text.replace("graça", "grace"), s.text.clone())).collect();
+        lib.songs[1].text = "do outro aparelho\n".into();
+        lib.undo_replace(done);
+        assert_eq!(lib.songs[0].text, "grace\n");
+        assert_eq!(lib.songs[1].text, "do outro aparelho\n");
+    }
+
+    #[test]
+    fn a_corrected_file_with_the_same_name_is_another_file() {
+        let d = std::env::temp_dir().join(format!("palco-test-attach-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&d).unwrap();
+        let mut lib = Library::default();
+        let id = lib.add_song("Um\n".into());
+        for text in ["velha", "nova"] {
+            let src = d.join("pauta.pdf");
+            std::fs::write(&src, text).unwrap();
+            lib.attach(id, &src, &d.join("anexos")).unwrap();
+        }
+        let f = &lib.songs[0].files;
+        assert_ne!(crate::sync::file_name(&f[0].path), crate::sync::file_name(&f[1].path));
+        assert!(f.iter().all(|f| f.name == "pauta.pdf" && f.path.ends_with("-pauta.pdf")));
+    }
+
+    #[test]
+    fn the_login_in_the_address_is_a_secret_too() {
+        let mut lib = Library::default();
+        lib.settings.cloud_url = "https://eu:SEGREDO@nuvem.pt/a@b/".into();
+        assert!(lib.has_secrets() && !lib.without_secrets().has_secrets());
+        assert_eq!(lib.without_secrets().settings.cloud_url, "https://nuvem.pt/a@b/");
     }
 
     #[test]
@@ -1126,6 +1153,7 @@ mod tests {
         lib.use_profile(0);
         assert_eq!(lib.settings.font_scale, 1.5);
         assert_eq!(lib.settings.cloud_user, "eu", "login kept");
+        assert!(lib.profiles.iter().all(|p| p.1.cloud_user.is_empty()), "login not copied into profiles");
         lib.save_profile("Voz");
         assert_eq!(lib.profiles.len(), 2, "same name replaces");
     }

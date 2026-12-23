@@ -60,7 +60,7 @@ pub fn hits(style: usize, step: usize, fill: bool) -> Vec<(Inst, f32)> {
     if fill && i >= n / 2 {
         let t = (i - n / 2) as f32 / (n - n / 2) as f32;
         out.push((Inst::Snare, 0.45 + 0.55 * t));
-        if i % s.per_beat == 0 {
+        if i.is_multiple_of(s.per_beat) {
             out.push((Inst::Kick, 0.9));
         }
         return out;

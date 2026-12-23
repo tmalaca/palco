@@ -337,16 +337,12 @@ fn meta_parts(t: &str) -> Option<Meta> {
         if ["capo", "cejilla", "capotraste"].contains(&head) {
             m.capo = num(&low);
             any |= m.capo.is_some();
-            if m.capo.is_none() {
-                return None;
-            }
+            m.capo.as_ref()?;
             continue;
         }
         if ["tempo", "bpm"].contains(&head) {
             m.tempo = num(&low);
-            if m.tempo.is_none() {
-                return None;
-            }
+            m.tempo.as_ref()?;
             any = true;
             continue;
         }

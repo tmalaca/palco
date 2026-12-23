@@ -5,10 +5,12 @@
 pub mod app;
 pub mod audio;
 pub mod chords;
+pub mod cloud;
 pub mod ime;
 pub mod library;
 pub mod pages;
 pub mod drums;
+mod examples;
 pub mod formats;
 pub mod i18n;
 pub mod importer;
@@ -17,6 +19,8 @@ pub mod pdftext;
 pub mod player;
 pub mod sheet;
 pub mod song;
+pub mod storage;
+pub mod sync;
 pub mod theme;
 pub mod webimport;
 pub mod widgets;
@@ -25,6 +29,8 @@ use std::path::PathBuf;
 
 pub struct Launch {
     pub data_dir: Option<PathBuf>,
+    /// Where backups and exports go; none = "Palco" in the person's documents.
+    pub export_dir: Option<PathBuf>,
     pub screenshot: Option<PathBuf>,
     /// Open a screen at start (songs, sets, style, playback, ...) — for checks.
     pub open: Option<String>,
@@ -105,7 +111,7 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
         android_app: Some(android),
         ..Default::default()
     };
-    if let Err(e) = run(options, Launch { data_dir, screenshot: None, open: None }) {
+    if let Err(e) = run(options, Launch { data_dir, export_dir: None, screenshot: None, open: None }) {
         android_log(&format!("Palco could not start: {e}"));
     }
 }

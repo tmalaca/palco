@@ -26,11 +26,11 @@ pub(super) fn primary_button(ui: &mut Ui, label: &str, fill: Color32) -> bool {
 
 impl PalcoApp {
     pub(super) fn begin_edit(&mut self, id: Option<u64>) {
-        self.editor_song = id;
-        self.editor_text = id
-            .and_then(|i| self.lib.song(i))
-            .map(|s| s.text.clone())
-            .unwrap_or_else(|| tr(library::NEW_SONG_TEMPLATE).to_string());
+        self.editor_song = id.and_then(|i| self.lib.song(i)).map(|s| (s.id, s.uid.clone(), s.text.clone()));
+        self.editor_text = match &self.editor_song {
+            Some((_, _, text)) => text.clone(),
+            None => tr(library::NEW_SONG_TEMPLATE).to_string(),
+        };
         self.panel = Some(Panel::Editor);
     }
 
@@ -501,8 +501,8 @@ impl PalcoApp {
         if menu_row(ui, tr("Fazer cópia de segurança"), "").clicked() {
             let msg = match &self.export_dir {
                 Some(dir) => {
-                    let path = dir.join("palco-copia-de-seguranca.json");
-                    match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, serde_json::to_string_pretty(&self.lib).unwrap_or_default())) {
+                    let path = dir.join(BACKUP_FILE);
+                    match self.keep_copy(BACKUP_FILE) {
                         Ok(_) => crate::tf!("Cópia guardada em {}", path.display()),
                         Err(e) => crate::tf!("Erro: {e}"),
                     }
@@ -1007,14 +1007,15 @@ impl PalcoApp {
         if text.trim().is_empty() {
             return;
         }
-        match self.editor_song.and_then(|id| self.lib.song_mut(id)) {
-            Some(s) => s.text = text,
-            None => {
-                let id = self.lib.add_song(text);
-                self.editor_song = Some(id);
-                self.active_set = None;
-                self.open_song(id, now);
-            }
+        let had = self.lib.songs.len();
+        let id = match &self.editor_song {
+            Some((id, uid, base)) => self.lib.save_edit(*id, uid, base, text),
+            None => self.lib.add_song(text),
+        };
+        self.editor_song = self.lib.song(id).map(|s| (s.id, s.uid.clone(), s.text.clone()));
+        if self.lib.songs.len() > had {
+            self.active_set = None;
+            self.open_song(id, now);
         }
         self.dirty = true;
         self.toast(tr("Música guardada"), now);

@@ -64,27 +64,34 @@ impl Job {
 pub fn fetch(url: &str) -> Result<String, String> {
     let url = url.trim();
     let url = if url.starts_with("http://") || url.starts_with("https://") { url.to_string() } else { format!("https://{url}") };
-    match fetch_direct(&url) {
-        Err(e) if e.starts_with("o site recusou") => fetch_like_browser(&url).ok_or(e),
-        other => other,
-    }
+    fetch_direct(&url).or_else(|e| match e {
+        FetchError::Refused => fetch_like_browser(&url).ok_or_else(|| tr("o site recusou o pedido (bloqueia aplicações)").to_string()),
+        FetchError::Other(msg) => Err(msg),
+    })
 }
 
-fn fetch_direct(url: &str) -> Result<String, String> {
+/// Why a page did not come. `Refused` is decided by the answer's status, never by the
+/// message, which is translated.
+enum FetchError {
+    Refused,
+    Other(String),
+}
+
+fn fetch_direct(url: &str) -> Result<String, FetchError> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(25)).user_agent(UA).build();
     let resp = agent
         .get(url)
         .set("Accept-Language", "pt-PT,pt;q=0.9,en;q=0.8")
         .call()
         .map_err(|e| match e {
-            ureq::Error::Status(403, _) | ureq::Error::Status(429, _) => tr("o site recusou o pedido (bloqueia aplicações)").to_string(),
-            ureq::Error::Status(404, _) => tr("página não encontrada").to_string(),
-            ureq::Error::Status(c, _) => crate::tf!("o site respondeu com o erro {c}"),
-            ureq::Error::Transport(t) => crate::tf!("sem ligação ({})", t.kind()),
+            ureq::Error::Status(403, _) | ureq::Error::Status(429, _) => FetchError::Refused,
+            ureq::Error::Status(404, _) => FetchError::Other(tr("página não encontrada").to_string()),
+            ureq::Error::Status(c, _) => FetchError::Other(crate::tf!("o site respondeu com o erro {c}")),
+            ureq::Error::Transport(t) => FetchError::Other(crate::tf!("sem ligação ({})", t.kind())),
         })?;
     let mut body = String::new();
     use std::io::Read;
-    resp.into_reader().take(MAX_BYTES).read_to_string(&mut body).map_err(|e| e.to_string())?;
+    resp.into_reader().take(MAX_BYTES).read_to_string(&mut body).map_err(|e| FetchError::Other(e.to_string()))?;
     Ok(body)
 }
 
@@ -98,12 +105,26 @@ fn fetch_like_browser(url: &str) -> Option<String> {
     if let Some(h) = crate::ime::web_get(url, &looks_ok, Duration::from_secs(30)) {
         return Some(h).filter(|h| !h.contains("<H1>Access Denied</H1>"));
     }
-    let out = std::process::Command::new("curl")
+    let mut out = std::process::Command::new("curl")
+        // -q: no options from a file; --globoff: "[1-9]" in an address is not a range
+        .args(["-q", "--globoff", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-filesize", &MAX_BYTES.to_string()])
         .args(["-sSL", "--compressed", "--max-time", "25", "-A", UA, "-H", "Accept-Language: pt-PT,pt;q=0.9,en;q=0.8", "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "--", url])
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .ok()?;
-    let body = String::from_utf8_lossy(&out.stdout).into_owned();
-    (out.status.success() && !body.is_empty() && !body.contains("<H1>Access Denied</H1>")).then_some(body)
+    // `--max-filesize` counts what travels, which may be compressed
+    let mut body = Vec::new();
+    use std::io::Read;
+    let read = out.stdout.take()?.take(MAX_BYTES + 1).read_to_end(&mut body);
+    if read.is_err() || body.len() as u64 > MAX_BYTES {
+        let _ = out.kill();
+        let _ = out.wait();
+        return None;
+    }
+    let done = out.wait().ok()?.success();
+    let body = String::from_utf8_lossy(&body).into_owned();
+    (done && !body.is_empty() && !body.contains("<H1>Access Denied</H1>")).then_some(body)
 }
 
 /// Where a result comes from: the site's address without "https://www."
@@ -581,6 +602,26 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_tries_the_other_way_in_every_language() {
+        use std::io::{Read, Write};
+        for lang in 0..crate::i18n::LANGUAGES.len() {
+            crate::i18n::set_language(lang);
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/[1-3]", l.local_addr().unwrap());
+            // refuses the first request, answers the second (curl's)
+            let site = std::thread::spawn(move || {
+                for reply in ["HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nola!"] {
+                    let (mut c, _) = l.accept().unwrap();
+                    let _ = c.read(&mut [0u8; 4096]);
+                    c.write_all(reply.as_bytes()).unwrap();
+                }
+            });
+            assert_eq!(super::fetch(&url).as_deref(), Ok("ola!"), "language {lang}");
+            site.join().unwrap();
+        }
+    }
+
+    #[test]
     fn source_is_the_site_address() {
         assert_eq!(super::source_of("https://tabs.ultimate-guitar.com/tab/x/y-chords-1"), "tabs.ultimate-guitar.com");
         assert_eq!(super::source_of("https://www.cifraclub.com.br/a/b/"), "cifraclub.com.br");
@@ -652,7 +693,7 @@ mod live {
         }
         let h = hits.iter().find(|h| h.title.contains("Verão")).expect("a result with ã");
         let text = super::fetch(&h.url).and_then(|p| super::extract(&p)).expect("import");
-        println!("---\n{}", &text.chars().take(500).collect::<String>());
+        println!("---\n{}", text.chars().take(500).collect::<String>());
         assert!(!text.contains("&atilde;") && !text.contains("&eacute;"));
     }
 

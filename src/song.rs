@@ -10,7 +10,14 @@ pub const FLATS: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", 
 /// A stored song: the text is the source of truth, everything else is derived.
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Song {
+    /// Number on this device.
     pub id: u64,
+    /// The same on every device (see `crate::sync`).
+    #[serde(default)]
+    pub uid: String,
+    /// Fingerprint of the version last seen in the cloud.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced: Option<u64>,
     pub text: String,
     #[serde(default)]
     pub favorite: bool,

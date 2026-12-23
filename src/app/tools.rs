@@ -12,7 +12,7 @@ pub(crate) struct ToolsState {
     /// 0 every song, 1 only the open song
     pub scope: usize,
     /// texts before the last replace, to undo it
-    pub undo: Option<Vec<(u64, String)>>,
+    pub undo: Option<Vec<(String, String, String)>>,
     /// report period: 0 last month, 1 three months, 2 a year, 3 everything
     pub period: usize,
     pub profile_name: String,
@@ -57,7 +57,7 @@ impl PalcoApp {
             for (id, _, _) in &hits {
                 if let Some(s) = self.lib.song_mut(*id) {
                     let (t, _) = crate::formats::replace_text(&s.text, &find, &self.tools.with, self.tools.case);
-                    undo.push((*id, std::mem::replace(&mut s.text, t)));
+                    undo.push((s.uid.clone(), std::mem::replace(&mut s.text, t.clone()), t));
                 }
             }
             self.tools.undo = Some(undo);
@@ -66,11 +66,7 @@ impl PalcoApp {
         }
         if let Some(u) = &self.tools.undo {
             if ui.button(crate::tf!("Desfazer a última substituição ({} música(s))", u.len())).clicked() {
-                for (id, t) in self.tools.undo.take().unwrap_or_default() {
-                    if let Some(s) = self.lib.song_mut(id) {
-                        s.text = t;
-                    }
-                }
+                self.lib.undo_replace(self.tools.undo.take().unwrap_or_default());
                 self.dirty = true;
             }
         }

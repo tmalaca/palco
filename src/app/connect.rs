@@ -1,13 +1,15 @@
 //! Connections: band devices following a leader on the same WiFi
 //! (MobileSheets "Device Groups", "Let leader device load songs and
 //! setlists"; SongbookPro "Quick Connect", "Active devices"), MIDI (both apps:
-//! "MIDI Events", "Fired on song load", pedals) and a WebDAV copy of the
+//! "MIDI Events", "Fired on song load", pedals) and the WebDAV copy of the
 //! library (SongbookPro "Backup & Sync", "Sync.WebDav").
 
 use super::panels::primary_button;
 use super::*;
+use crate::cloud::{self, Dav};
+use crate::sync::{self, file_name};
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
@@ -52,6 +54,8 @@ pub(crate) struct ConnState {
     /// message the leader is sending, and the last one this follower showed
     pub out_msg: Option<(u64, String)>,
     seen_msg: u64,
+    /// follower: the song on show, and the leader's text of it and transposition
+    pub lead_key: Option<(u64, String, i32)>,
     // MIDI
     midi_started: bool,
     #[cfg(not(target_os = "android"))]
@@ -65,12 +69,17 @@ pub(crate) struct ConnState {
     // cloud
     cloud_rx: Option<Receiver<Result<CloudDone, String>>>,
     pub cloud_status: String,
+    /// what the person should know about the last sync (changes made on two devices)
+    pub cloud_note: String,
+    /// the send that ends a sync is being started
+    joining: bool,
     cloud_started: bool,
 }
 
 pub(crate) enum CloudDone {
-    Sent(usize),
-    Got(Box<Library>, Vec<(String, Vec<u8>)>, bool),
+    Sent(cloud::Sent),
+    /// the cloud's library, the files that did not come, and whether it replaces this one
+    Got(Box<Library>, Vec<String>, bool),
 }
 
 // ------------------------------------------------------------ band link
@@ -82,6 +91,10 @@ pub fn local_ip() -> Option<String> {
     Some(s.local_addr().ok()?.ip().to_string())
 }
 
+/// More than any band has; keeps a noisy network from filling the lists.
+const MAX_FOLLOWERS: usize = 32;
+const MAX_LEADERS: usize = 32;
+
 /// Leader: accept followers and announce itself every 2 s.
 fn start_leader(name: String, stop: Arc<std::sync::atomic::AtomicBool>, clients: Arc<Mutex<Vec<TcpStream>>>) -> Result<(), String> {
     let listener = TcpListener::bind(("0.0.0.0", LINK_PORT)).map_err(|e| crate::tf!("porta {LINK_PORT} ocupada: {e}"))?;
@@ -92,7 +105,11 @@ fn start_leader(name: String, stop: Arc<std::sync::atomic::AtomicBool>, clients:
             match listener.accept() {
                 Ok((sock, _)) => {
                     let _ = sock.set_nodelay(true);
-                    if let Ok(mut c) = c1.lock() {
+                    // on some systems it inherits "non-blocking" from the listener; and a
+                    // follower that stopped reading must not hold the leader's screen
+                    let _ = sock.set_nonblocking(false);
+                    let _ = sock.set_write_timeout(Some(std::time::Duration::from_millis(300)));
+                    if let Ok(mut c) = c1.lock().map_err(|_| ()).and_then(|c| if c.len() < MAX_FOLLOWERS { Ok(c) } else { Err(()) }) {
                         c.push(sock);
                     }
                 }
@@ -120,33 +137,60 @@ pub fn send_state(clients: &Mutex<Vec<TcpStream>>, st: &BandState) -> usize {
     c.len()
 }
 
+/// Longest message accepted from a leader.
+const MAX_LINE: usize = 1 << 20;
+
+/// Puts together the lines of a connection, whatever pieces they arrive in.
+#[derive(Default)]
+struct Lines {
+    pending: Vec<u8>,
+}
+
+impl Lines {
+    /// Add what arrived; returns the lines now complete. `Err`: a line too long to be ours.
+    fn push(&mut self, bytes: &[u8]) -> Result<Vec<Vec<u8>>, ()> {
+        let mut done = Vec::new();
+        for part in bytes.split_inclusive(|b| *b == b'\n') {
+            if self.pending.len() + part.len() > MAX_LINE {
+                return Err(());
+            }
+            self.pending.extend_from_slice(part);
+            if part.ends_with(b"\n") {
+                done.push(std::mem::take(&mut self.pending));
+            }
+        }
+        Ok(done)
+    }
+}
+
 /// Follower: read states from the leader at `addr`.
 fn start_follower(addr: String, stop: Arc<std::sync::atomic::AtomicBool>) -> Receiver<BandState> {
-    let (tx, rx) = channel();
+    // a leader that sends faster than the screen reads has to wait
+    let (tx, rx) = std::sync::mpsc::sync_channel(32);
     std::thread::spawn(move || {
         while !stop.load(std::sync::atomic::Ordering::Relaxed) {
             let target = if addr.contains(':') { addr.clone() } else { format!("{addr}:{LINK_PORT}") };
             let conn = target.parse().ok().and_then(|a| TcpStream::connect_timeout(&a, std::time::Duration::from_secs(3)).ok());
-            if let Some(s) = conn {
+            if let Some(mut s) = conn {
                 let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(1)));
-                let mut r = BufReader::new(s);
-                let mut line = String::new();
+                let mut lines = Lines::default();
+                let mut buf = [0u8; 8192];
                 loop {
                     if stop.load(std::sync::atomic::Ordering::Relaxed) {
                         return;
                     }
-                    line.clear();
-                    match r.read_line(&mut line) {
+                    let n = match s.read(&mut buf) {
                         Ok(0) => break,
-                        Ok(_) => {
-                            if let Ok(st) = serde_json::from_str::<BandState>(line.trim()) {
-                                if tx.send(st).is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                        Ok(n) => n,
+                        // nothing for a second: keep what came of the line so far
+                        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
                         Err(_) => break,
+                    };
+                    let Ok(done) = lines.push(&buf[..n]) else { break };
+                    for st in done.iter().filter_map(|l| serde_json::from_slice::<BandState>(l).ok()) {
+                        if tx.send(st).is_err() {
+                            return;
+                        }
                     }
                 }
             }
@@ -154,6 +198,17 @@ fn start_follower(addr: String, stop: Arc<std::sync::atomic::AtomicBool>) -> Rec
         }
     });
     rx
+}
+
+/// Transposition that makes `own` (the follower's version of the song) sound in the key
+/// the leader is playing. Both versions may be written in different keys.
+pub fn follow_transpose(leader: &str, leader_shift: i32, own: &str) -> i32 {
+    let leader_shift = leader_shift % 12;
+    let root = |t: &str| song::parse(t).meta.key.as_deref().and_then(song::key_root).map(|k| k.0);
+    match (root(leader), root(own)) {
+        (Some(l), Some(o)) if l != o => (l + leader_shift - o + 6).rem_euclid(12) - 6,
+        _ => leader_shift,
+    }
 }
 
 /// Listen for leaders' announcements.
@@ -168,16 +223,20 @@ fn listen_beacons(list: Arc<Mutex<Vec<(String, String, f64)>>>) {
             if it.next() != Some("PALCO1") {
                 continue;
             }
-            let port = it.next().unwrap_or("48731");
+            let Some(port) = it.next().and_then(|p| p.parse::<u16>().ok()) else { continue };
             let name = it.next().unwrap_or(tr("Líder")).to_string();
             let addr = format!("{}:{port}", from.ip());
             let t = start.elapsed().as_secs_f64();
             if let Ok(mut l) = list.lock() {
+                // they announce themselves every 2 s
+                l.retain(|x| t - x.2 < 15.0);
+                let full = l.len() >= MAX_LEADERS;
                 match l.iter_mut().find(|x| x.1 == addr) {
                     Some(x) => {
                         x.0 = name;
                         x.2 = t;
                     }
+                    None if full => {}
                     None => l.push((name, addr, t)),
                 }
             }
@@ -258,111 +317,8 @@ fn trigger_name(t: u8) -> String {
     if t >= 128 { crate::tf!("controlador {}", t - 128) } else { crate::tf!("nota {t}") }
 }
 
-// ------------------------------------------------------------ WebDAV
-
-fn b64(input: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in input.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    out
-}
-
-struct Dav {
-    base: String,
-    auth: String,
-}
-
-impl Dav {
-    fn new(url: &str, user: &str, pass: &str) -> Self {
-        let mut base = url.trim().to_string();
-        if !base.ends_with('/') {
-            base.push('/');
-        }
-        Dav { base, auth: format!("Basic {}", b64(format!("{user}:{pass}").as_bytes())) }
-    }
-
-    fn agent() -> ureq::Agent {
-        ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(60)).build()
-    }
-
-    fn put(&self, name: &str, body: &[u8]) -> Result<(), String> {
-        Self::agent().put(&format!("{}{}", self.base, name)).set("Authorization", &self.auth).send_bytes(body).map(|_| ()).map_err(|e| e.to_string())
-    }
-
-    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        match Self::agent().get(&format!("{}{}", self.base, name)).set("Authorization", &self.auth).call() {
-            Ok(r) => {
-                let mut v = Vec::new();
-                std::io::Read::read_to_end(&mut r.into_reader(), &mut v).map_err(|e| e.to_string())?;
-                Ok(Some(v))
-            }
-            Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    fn exists(&self, name: &str) -> bool {
-        Self::agent().head(&format!("{}{}", self.base, name)).set("Authorization", &self.auth).call().is_ok()
-    }
-
-    fn mkcol(&self, name: &str) {
-        let _ = Self::agent().request("MKCOL", &format!("{}{}", self.base, name)).set("Authorization", &self.auth).call();
-    }
-}
-
-const CLOUD_FILE: &str = "palco-biblioteca.json";
-
-fn file_name(path: &str) -> String {
-    std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("f").to_string()
-}
-
-/// Upload the library (without the cloud password) and attached files not there yet.
-fn cloud_send(dav: &Dav, mut lib: Library) -> Result<usize, String> {
-    lib.settings.cloud_pass.clear();
-    let json = serde_json::to_vec_pretty(&lib).map_err(|e| e.to_string())?;
-    dav.put(CLOUD_FILE, &json)?;
-    dav.mkcol("anexos/");
-    let mut n = 0;
-    for s in &lib.songs {
-        for f in &s.files {
-            let name = format!("anexos/{}", file_name(&f.path));
-            if !dav.exists(&name) {
-                if let Ok(b) = std::fs::read(&f.path) {
-                    dav.put(&name, &b)?;
-                    n += 1;
-                }
-            }
-        }
-    }
-    Ok(n)
-}
-
-/// Download the library and the attached files missing here.
-fn cloud_get(dav: &Dav, have: &std::collections::HashSet<String>) -> Result<(Library, Vec<(String, Vec<u8>)>), String> {
-    let bytes = dav.get(CLOUD_FILE)?.ok_or(tr("ainda não há biblioteca na nuvem"))?;
-    let lib: Library = serde_json::from_slice(&bytes).map_err(|e| crate::tf!("ficheiro da nuvem ilegível: {e}"))?;
-    let mut files = Vec::new();
-    for s in &lib.songs {
-        for f in &s.files {
-            let name = file_name(&f.path);
-            if !have.contains(&name) {
-                if let Ok(Some(b)) = dav.get(&format!("anexos/{name}")) {
-                    files.push((name, b));
-                }
-            }
-        }
-    }
-    Ok((lib, files))
-}
-
-/// Add what the other library has and this one doesn't: songs (by text),
-/// sets and folders (by name). Returns how many were added.
+/// Add a set package's songs (by text) and sets (by name) that are not here yet, as new
+/// ones. Returns how many were added. (Copies of the same library: `crate::sync`.)
 pub fn merge_libraries(into: &mut Library, other: &Library, files_dir: &std::path::Path) -> usize {
     let mut n = 0;
     let mut map = std::collections::HashMap::new();
@@ -375,6 +331,8 @@ pub fn merge_libraries(into: &mut Library, other: &Library, files_dir: &std::pat
         if let Some(m) = into.song_mut(id) {
             let mut c = s.clone();
             c.id = id;
+            c.uid = m.uid.clone();
+            c.synced = None;
             for f in &mut c.files {
                 f.path = files_dir.join(file_name(&f.path)).to_string_lossy().into_owned();
             }
@@ -388,6 +346,8 @@ pub fn merge_libraries(into: &mut Library, other: &Library, files_dir: &std::pat
             continue;
         }
         let mut c = set.clone();
+        c.uid = sync::new_uid();
+        c.synced = None;
         c.songs = c.songs.iter().filter_map(|id| map.get(id).copied()).collect();
         c.keys = c.keys.iter().filter_map(|(id, k)| map.get(id).map(|m| (*m, *k))).collect();
         into.sets.push(c);
@@ -410,7 +370,7 @@ impl PalcoApp {
                     page: self.page,
                     half: self.sheet.half,
                     scroll: (self.scroll_offset / 10.0).round() * 10.0,
-                    transpose: self.song_transpose(&song),
+                    transpose: if self.lib.settings.perform_transposition { self.song_transpose(&song) } else { 0 },
                     set: self.active_set.and_then(|i| self.lib.sets.get(i)).map(|s| s.name.clone()),
                     pos: self.set_pos,
                     from: self.lib.settings.band_name.clone(),
@@ -510,12 +470,12 @@ impl PalcoApp {
             self.pause_set();
             self.open_song(id, now);
         }
+        self.conn.lead_key = Some((id, st.text, st.transpose));
         self.page = st.page;
         self.sheet.half = st.half;
         if (self.scroll_offset - st.scroll).abs() > 5.0 {
             self.set_scroll = Some(st.scroll);
         }
-        let _ = st.transpose;
     }
 
     pub(super) fn band_panel(&mut self, ui: &mut Ui, now: f64) {
@@ -597,6 +557,7 @@ impl PalcoApp {
                         s.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                     self.conn.inbox = None;
+                    self.conn.lead_key = None;
                     self.conn.role = 0;
                 }
             }
@@ -774,6 +735,11 @@ impl PalcoApp {
 
     /// 1 send, 2 get and merge then send, 3 get and replace.
     fn cloud_start(&mut self, what: u8) {
+        // sending right after getting is one sync: what it had to say stays
+        if self.conn.cloud_rx.is_none() && !self.conn.joining {
+            self.conn.cloud_note.clear();
+        }
+        sync::ensure_identities(&mut self.lib);
         let s = &self.lib.settings;
         if s.cloud_url.trim().is_empty() {
             self.conn.cloud_status = tr("Falta o endereço da pasta").into();
@@ -781,17 +747,30 @@ impl PalcoApp {
         }
         let dav = Dav::new(&s.cloud_url, &s.cloud_user, &s.cloud_pass);
         let lib = self.lib.clone();
-        let have: std::collections::HashSet<String> = self.lib.songs.iter().flat_map(|s| s.files.iter().map(|f| file_name(&f.path))).collect();
+        let dir = self.files_dir();
         let (tx, rx) = channel();
         self.conn.cloud_rx = Some(rx);
         self.conn.cloud_status = tr("A sincronizar…").into();
         std::thread::spawn(move || {
             let r = match what {
-                1 => cloud_send(&dav, lib).map(CloudDone::Sent),
-                _ => cloud_get(&dav, &have).map(|(l, f)| CloudDone::Got(Box::new(l), f, what == 3)),
+                1 => cloud::send(&dav, &lib).map(CloudDone::Sent),
+                _ => cloud::get(&dav, &dir).map(|(l, failed)| CloudDone::Got(Box::new(l), failed, what == 3)),
             };
             let _ = tx.send(r);
         });
+    }
+
+    fn files_failed(&mut self, names: &[String]) {
+        if !names.is_empty() {
+            self.add_cloud_note(crate::tf!("Ficheiros que não passaram (demasiado grandes ou sem espaço?): {}", names.join(", ")));
+        }
+    }
+
+    fn add_cloud_note(&mut self, text: String) {
+        if !self.conn.cloud_note.is_empty() {
+            self.conn.cloud_note += "\n";
+        }
+        self.conn.cloud_note += &text;
     }
 
     fn cloud_finished(&mut self, r: Result<CloudDone, String>, now: f64) {
@@ -800,41 +779,73 @@ impl PalcoApp {
                 self.conn.cloud_status = crate::tf!("Erro: {e}");
                 self.toast(crate::tf!("Nuvem: {e}"), now);
             }
-            Ok(CloudDone::Sent(n)) => {
+            Ok(CloudDone::Sent(sent)) => {
+                let n = sent.files;
+                sync::mark_synced(&mut self.lib, &sent.versions);
+                self.files_failed(&sent.failed);
+                self.dirty = true;
                 self.conn.cloud_status = crate::tf!("Enviado ({} ficheiro(s) novo(s)) — {}", n, library::format_date_time(library::unix_now()));
                 self.toast(tr("Biblioteca enviada para a nuvem"), now);
             }
-            Ok(CloudDone::Got(other, files, replace)) => {
-                let dir = self.files_dir.clone().unwrap_or_else(|| std::env::temp_dir().join("palco-anexos"));
-                let _ = std::fs::create_dir_all(&dir);
-                for (name, bytes) in &files {
-                    let _ = std::fs::write(dir.join(name), bytes);
-                }
+            Ok(CloudDone::Got(other, failed, replace)) => {
+                let dir = self.files_dir();
+                self.files_failed(&failed);
+                let set_uid = |app: &Self, i: Option<usize>| i.and_then(|i| app.lib.sets.get(i)).map(|s| s.uid.clone());
+                let active = set_uid(self, self.active_set);
                 if replace {
-                    if let Some(d) = &self.export_dir {
-                        let _ = std::fs::create_dir_all(d);
-                        let _ = std::fs::write(d.join("palco-antes-da-nuvem.json"), serde_json::to_string_pretty(&self.lib).unwrap_or_default());
+                    if let Err(e) = self.keep_copy("palco-antes-da-nuvem.json") {
+                        self.conn.cloud_status = crate::tf!("Nada foi trocado: não consegui guardar antes a biblioteca atual ({e})");
+                        return;
                     }
-                    let keep = self.lib.settings.clone();
                     let mut l = *other;
-                    for s in &mut l.songs {
-                        for f in &mut s.files {
-                            f.path = dir.join(file_name(&f.path)).to_string_lossy().into_owned();
+                    for f in l.songs.iter_mut().chain(l.trash.iter_mut().map(|t| &mut t.song)).flat_map(|s| &mut s.files) {
+                        f.path = dir.join(file_name(&f.path)).to_string_lossy().into_owned();
+                    }
+                    l.settings = self.lib.settings.clone();
+                    let held = sync::versions(&l);
+                    sync::mark_synced(&mut l, &held);
+                    self.lib = l;
+                    self.conn.cloud_status = tr("Biblioteca trazida da nuvem").into();
+                } else {
+                    let mut joined = self.lib.clone();
+                    let o = sync::merge(&mut joined, &other, &dir);
+                    if o.updated + o.removed > 0 {
+                        // what changes or goes stays in a copy
+                        if let Err(e) = self.keep_copy("palco-antes-da-nuvem.json") {
+                            self.conn.cloud_status = crate::tf!("Nada foi trocado: não consegui guardar antes a biblioteca atual ({e})");
+                            return;
                         }
                     }
-                    l.settings = keep;
-                    self.lib = l;
-                    self.active_set = None;
-                    self.paused_set = None;
+                    self.lib = joined;
+                    self.conn.cloud_status = crate::tf!("Da nuvem: {} novo(s), {} atualizado(s), {} apagado(s)", o.added, o.updated, o.removed);
+                    if o.conflicts > 0 {
+                        self.add_cloud_note(crate::tf!("{} mudado(s) aqui e noutro aparelho: ficou a versão deste. A outra está na Reciclagem (músicas) ou num alinhamento com \"(2)\" no nome.", o.conflicts));
+                    }
+                }
+                // sets may have come, gone or changed places
+                self.paused_set = None;
+                self.set_view = None;
+                self.active_set = active.and_then(|u| self.lib.sets.iter().position(|s| s.uid == u));
+                if let Some(set) = self.active_set.and_then(|i| self.lib.sets.get(i)) {
+                    match set.songs.iter().position(|id| Some(*id) == self.current) {
+                        Some(p) if set.songs.get(self.set_pos).copied() != self.current => self.set_pos = p,
+                        Some(_) => {}
+                        None => self.active_set = None,
+                    }
+                }
+                if self.current_song().is_none() {
+                    self.current = None;
                     if let Some(id) = self.lib.songs.first().map(|s| s.id) {
                         self.open_song(id, now);
                     }
-                    self.conn.cloud_status = tr("Biblioteca trazida da nuvem").into();
-                } else {
-                    let n = merge_libraries(&mut self.lib, &other, &dir);
-                    self.conn.cloud_status = crate::tf!("{n} música(s)/alinhamento(s) novo(s) da nuvem");
+                }
+                if !replace {
                     // and send back what only this device has
+                    let got = self.conn.cloud_status.clone();
+                    self.conn.joining = true;
                     self.cloud_start(1);
+                    self.conn.joining = false;
+                    self.conn.cloud_status = got;
                 }
                 self.dirty = true;
                 self.toast(self.conn.cloud_status.clone(), now);
@@ -855,6 +866,9 @@ impl PalcoApp {
         if ch {
             self.dirty = true;
         }
+        if self.lib.settings.cloud_url.trim_start().to_lowercase().starts_with("http://") {
+            ui.label(RichText::new(tr("Este endereço não é seguro: a palavra-passe segue sem proteção. Use https://.")).color(Color32::from_rgb(0xFF, 0x8A, 0x65)));
+        }
         let busy = self.conn.cloud_rx.is_some();
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -872,7 +886,10 @@ impl PalcoApp {
         if !self.conn.cloud_status.is_empty() {
             ui.label(&self.conn.cloud_status);
         }
-        ui.label(RichText::new(tr("\"Juntar\" acrescenta as músicas e alinhamentos que faltam de cada lado; nada é apagado. \"Substituir\" guarda antes uma cópia da biblioteca deste aparelho.")).size(12.0).color(DARK_LABEL));
+        if !self.conn.cloud_note.is_empty() {
+            ui.label(RichText::new(&self.conn.cloud_note).color(APP_COLOR));
+        }
+        ui.label(RichText::new(tr("\"Sincronizar\" leva para todos os aparelhos o que foi acrescentado, mudado ou apagado em cada um. O que for apagado fica na Reciclagem. \"Substituir\" guarda antes uma cópia da biblioteca deste aparelho.")).size(12.0).color(DARK_LABEL));
         let _ = now;
     }
 }
@@ -899,12 +916,6 @@ mod tests {
     }
 
     #[test]
-    fn base64() {
-        assert_eq!(b64(b"ana:segredo"), "YW5hOnNlZ3JlZG8=");
-        assert_eq!(b64(b"a"), "YQ==");
-    }
-
-    #[test]
     fn band_state_goes_from_leader_to_follower() {
         // leader side on a free local port
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -918,6 +929,45 @@ mod tests {
         let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
         assert_eq!(got, st);
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_message_in_slow_pieces_still_arrives() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let rx = start_follower(l.local_addr().unwrap().to_string(), stop.clone());
+        let (mut s, _) = l.accept().unwrap();
+        let st = BandState { title: "Canção".into(), ..Default::default() };
+        let line = serde_json::to_vec(&st).unwrap();
+        // cut in the middle of the "ç", with a pause longer than the read timeout
+        let cut = line.iter().position(|b| *b >= 0x80).unwrap() + 1;
+        s.write_all(&line[..cut]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1300));
+        s.write_all(&line[cut..]).unwrap();
+        s.write_all(b"\n").unwrap();
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(4)).unwrap(), st);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[test]
+    fn an_endless_line_is_refused() {
+        let mut l = Lines::default();
+        assert_eq!(l.push(b"a\nb").unwrap(), vec![b"a\n".to_vec()]);
+        assert!(l.push(&vec![b'x'; MAX_LINE]).is_err());
+    }
+
+    #[test]
+    fn followers_play_in_the_leaders_key() {
+        let c = "Um\nKey: C\n[C]Lá\n";
+        assert_eq!(follow_transpose(c, 2, c), 2, "same version");
+        assert_eq!(follow_transpose(c, 2, "Um\nKey: D\n[D]Lá\n"), 0, "already written in D");
+        assert_eq!(follow_transpose(c, 0, "Um\nKey: A\n[A]Lá\n"), 3, "A up to C");
+        assert_eq!(follow_transpose(c, -3, "Um\n[C]Lá\n"), -3, "no key to compare");
+        for wild in [i32::MIN, i32::MAX] {
+            for own in [c, "Um\nKey: D\n", "Um\n"] {
+                assert!((-11..=11).contains(&follow_transpose(c, wild, own)));
+            }
+        }
     }
 
     #[test]

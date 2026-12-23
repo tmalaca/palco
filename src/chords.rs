@@ -320,7 +320,7 @@ pub fn draw_fretboard(p: &Painter, rect: Rect, f: &Fingering, fg: Color32, accen
             }
             fr => {
                 let row = fr - top_fret;
-                if (0..frets_shown as i32).contains(&row) {
+                if (0..frets_shown).contains(&row) {
                     p.circle_filled(pos2(x, grid.top() + sy * (row as f32 + 0.5)), (sx * 0.36).min(sy * 0.36), accent);
                 }
             }

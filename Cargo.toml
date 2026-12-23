@@ -2,6 +2,7 @@
 name = "palco"
 version = "0.3.0"
 edition = "2021"
+rust-version = "1.88"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
 license = "MIT"
 
@@ -48,6 +49,9 @@ winit = "0.30"
 
 [profile.release]
 opt-level = 2
+
+[dev-dependencies]
+egui_kittest = { version = "0.31", features = ["eframe", "wgpu"] }
 
 # Android package (built with `cargo apk build --lib`)
 [package.metadata.android]

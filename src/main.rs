@@ -52,5 +52,5 @@ fn main() -> eframe::Result<()> {
     }
 
     let data_dir = dirs::data_dir().map(|d| d.join("Palco"));
-    palco::run(options, palco::Launch { data_dir, screenshot, open })
+    palco::run(options, palco::Launch { data_dir, export_dir: None, screenshot, open })
 }

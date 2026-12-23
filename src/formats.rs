@@ -171,13 +171,17 @@ pub const BUNDLE_EXT: &str = "palco";
 
 /// A set and its songs as one file to send to another device (attachments not included).
 pub fn make_bundle(lib: &Library, si: usize) -> Option<String> {
-    let set = lib.sets.get(si)?.clone();
+    let mut set = lib.sets.get(si)?.clone();
+    set.uid.clear();
+    set.synced = None;
     let songs: Vec<Song> = set
         .songs
         .iter()
         .filter_map(|id| lib.song(*id))
         .map(|s| {
             let mut c = s.clone();
+            c.uid.clear();
+            c.synced = None;
             c.files.clear();
             c.sheet = false;
             c

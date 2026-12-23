@@ -505,7 +505,7 @@ impl PalcoApp {
     // ------------------------------------------------------------ backup restore / folder import
 
     fn backup_file(&self) -> Option<PathBuf> {
-        self.export_dir.as_ref().map(|d| d.join("palco-copia-de-seguranca.json"))
+        self.export_dir.as_ref().map(|d| d.join(BACKUP_FILE))
     }
 
     pub(super) fn restore_panel(&mut self, ui: &mut Ui, now: f64) {
@@ -536,10 +536,11 @@ impl PalcoApp {
                         .color(DARK_LABEL),
                 );
                 if primary_button(ui, tr("Restaurar esta cópia"), SECONDARY) {
-                    if let Some(dir) = &self.export_dir {
-                        let _ = std::fs::write(dir.join("palco-antes-de-restaurar.json"), serde_json::to_string_pretty(&self.lib).unwrap_or_default());
+                    if let Err(e) = self.keep_copy("palco-antes-de-restaurar.json") {
+                        self.toast(crate::tf!("Nada foi trocado: não consegui guardar antes a biblioteca atual ({e})"), now);
+                        return;
                     }
-                    self.lib = b.clone();
+                    self.lib.restore_from(b.clone());
                     self.dirty = true;
                     self.active_set = None;
                     if let Some(id) = self.lib.songs.first().map(|s| s.id) {
