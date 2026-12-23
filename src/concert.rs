@@ -18,10 +18,51 @@ pub(crate) struct Readiness {
     pub missing: Vec<String>,
 }
 
+/// Rehearsal tempo after a step, within what the metronome plays.
+pub(crate) fn step_tempo(bpm: f32, step: f32) -> f32 {
+    (bpm + step).clamp(30., 260.)
+}
+
+/// One pass over the part being rehearsed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pass {
+    pub start: f64,
+    pub page: usize,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Loop {
+    /// A new part or tempo: the bar starts now.
+    Begin(Pass),
+    /// The next pass begins on the bar line just crossed; the metronome keeps its own clock.
+    Again(Pass),
+    Playing(Pass),
+}
+
+/// Seconds in a pass of `bars` bars.
+pub(crate) fn pass_length(bars: u32, beats_per_bar: u32, bpm: f32) -> f64 {
+    60. * bars.max(1) as f64 * beats_per_bar.max(1) as f64 / bpm.max(1.) as f64
+}
+
+pub(crate) fn rehearse(current: Option<Pass>, page: usize, now: f64, length: f64) -> Loop {
+    match current {
+        Some(pass) if pass.page == page => {
+            let passes = ((now - pass.start) / length).floor();
+            if passes >= 1. {
+                Loop::Again(Pass { start: pass.start + passes * length, page })
+            } else {
+                Loop::Playing(pass)
+            }
+        }
+        _ => Loop::Begin(Pass { start: now, page }),
+    }
+}
+
 impl Library {
+    /// The set the person chose (a folder too), else the next concert, else the first set with songs.
     pub(crate) fn featured_set(&self, selected: Option<&str>, today: &str) -> Option<usize> {
         selected
-            .and_then(|uid| self.sets.iter().position(|s| s.uid == uid && !s.folder && !s.songs.is_empty()))
+            .and_then(|uid| self.sets.iter().position(|s| s.uid == uid && !s.songs.is_empty()))
             .or_else(|| self.next_concert(today))
             .or_else(|| self.set_order(false).into_iter().find(|&i| !self.sets[i].songs.is_empty()))
     }
@@ -153,6 +194,28 @@ mod tests {
         assert!(matches!(result[0].as_ref(),Some(r) if r.key.is_none() && r.no_duration && r.missing == ["part.pdf"]));
         assert!(result[1].is_none());
         assert!(l.preflight(i, |_| true)[0].as_ref().unwrap().missing.is_empty());
+    }
+    #[test]
+    fn rehearsal_tempo_stays_within_the_metronome() {
+        assert_eq!(step_tempo(120., 5.), 125.);
+        assert_eq!(step_tempo(32., -5.), 30.);
+        assert_eq!(step_tempo(258., 5.), 260.);
+    }
+    #[test]
+    fn a_pass_lasts_whole_bars() {
+        assert_eq!(pass_length(1, 4, 120.), 2.);
+        assert_eq!(pass_length(64, 3, 90.), 128.);
+        assert_eq!(pass_length(4, 6, 60.), 24.);
+    }
+    #[test]
+    fn passes_follow_each_other_on_the_bar_line() {
+        let first = Pass { start: 10., page: 1 };
+        assert_eq!(rehearse(None, 1, 10., 2.), Loop::Begin(first));
+        assert_eq!(rehearse(Some(first), 1, 11.9, 2.), Loop::Playing(first));
+        assert_eq!(rehearse(Some(first), 1, 12.3, 2.), Loop::Again(Pass { start: 12., page: 1 }));
+        // The screen was away for a while.
+        assert_eq!(rehearse(Some(first), 1, 17., 2.), Loop::Again(Pass { start: 16., page: 1 }));
+        assert_eq!(rehearse(Some(first), 2, 11., 2.), Loop::Begin(Pass { start: 11., page: 2 }));
     }
     #[test]
     fn upcoming_skips_past_dates_and_folders() {

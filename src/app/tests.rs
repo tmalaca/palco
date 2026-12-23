@@ -102,7 +102,7 @@ fn starting_a_loop_restarts_the_bar() {
     a.metro.running = true;
     a.metro.start = -2.;
     h.run_steps(2);
-    assert_eq!(h.state().metro.start, h.state().desk.looping.unwrap().0);
+    assert_eq!(h.state().metro.start, h.state().desk.looping.unwrap().start);
 }
 
 #[test]
@@ -117,5 +117,82 @@ fn backing_track_stays_above_exit_controls() {
         h.run_steps(4);
         let track = h.ctx.memory(|m| m.area_rect(Id::new("track_bar"))).unwrap();
         assert!(track.bottom() < h.ctx.screen_rect().bottom() - 65.);
+    }
+}
+
+#[test]
+fn preparing_a_folder_shows_that_folder() {
+    let mut h = app();
+    let a = h.state_mut();
+    let song = a.lib.sets[0].songs[0];
+    let dated = a.lib.push_set("Concert", false, vec![song]);
+    a.lib.sets[dated].date = "2999-01-01".into();
+    let folder = a.lib.push_set("Folder", true, vec![song]);
+    a.inspect_set(folder);
+    assert_eq!(a.featured(), Some(folder));
+    assert_eq!(a.desk.inspection.as_ref().unwrap().0, a.lib.sets[folder].uid);
+}
+
+#[test]
+fn a_midi_pedal_does_nothing_at_home_but_can_still_be_learned() {
+    let mut h = app();
+    let a = h.state_mut();
+    let press = [0x90, 60, 100];
+    a.conn.midi_learn = 1;
+    a.go_home();
+    a.on_midi(&press, 0.);
+    assert!(a.lib.settings.midi_next.is_some());
+    let before = (a.current, a.page, a.set_pos, a.lib.history.len());
+    a.on_midi(&press, 1.);
+    assert!(a.desk.mode == desk::Mode::Home);
+    assert_eq!((a.current, a.page, a.set_pos, a.lib.history.len()), before);
+    a.desk.mode = desk::Mode::Read;
+    a.on_midi(&press, 2.);
+    assert_ne!((a.current, a.page, a.set_pos, a.lib.history.len()), before);
+}
+
+#[test]
+fn a_loop_boundary_keeps_the_metronome_clock() {
+    let mut h = app();
+    let a = h.state_mut();
+    a.desk.mode = desk::Mode::Practice;
+    a.desk.repeat = true;
+    a.desk.bars = 1;
+    a.metro.running = true;
+    h.run_steps(2);
+    let a = h.state_mut();
+    let span = 60. * a.metro.beats_per_bar as f64 / a.metro.bpm as f64;
+    let pass = a.desk.looping.unwrap();
+    // As if this pass had begun a little more than one bar ago.
+    let earlier = pass.start - span - 0.1;
+    a.desk.looping = Some(crate::concert::Pass { start: earlier, ..pass });
+    a.metro.start = earlier;
+    let epoch = a.metro.epoch;
+    h.run_steps(1);
+    let a = h.state();
+    assert_eq!(a.metro.epoch, epoch, "the audio must not start the bar again");
+    assert_eq!(a.metro.start, earlier);
+    assert!((a.desk.looping.unwrap().start - (earlier + span)).abs() < 1e-6);
+}
+
+#[test]
+fn tapping_twice_in_the_same_place_does_not_leave_the_stage() {
+    use egui_kittest::kittest::Queryable;
+    for (mode, label) in [(desk::Mode::Live, "Em palco"), (desk::Mode::Practice, "Fim")] {
+        let mut h = app();
+        h.state_mut().desk.mode = mode;
+        h.run_steps(3);
+        let b = h.get_by_label(tr(label)).raw_bounds().unwrap();
+        let at = pos2((b.x0 + b.x1) as f32 / 2., (b.y0 + b.y1) as f32 / 2.);
+        for tap in 0..2 {
+            for pressed in [true, false] {
+                h.input_mut().events.push(egui::Event::PointerMoved(at));
+                h.input_mut().events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+                h.run_steps(1);
+            }
+            h.run_steps(2);
+            assert!(tap == 1 || h.state().desk.exit, "the first tap asks");
+        }
+        assert!(h.state().desk.mode == mode);
     }
 }

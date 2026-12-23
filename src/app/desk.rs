@@ -1,5 +1,6 @@
 //! Home, set inspection and temporary performance controls.
 use super::*;
+use crate::concert::{Loop, Pass, pass_length, rehearse, step_tempo};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -18,7 +19,7 @@ pub(super) struct Desk {
     pub inspection: Option<Inspection>,
     pub exit: bool,
     pub favorite: bool,
-    pub looping: Option<(f64, usize)>,
+    pub looping: Option<Pass>,
     pub bars: u32,
 }
 
@@ -95,7 +96,7 @@ impl PalcoApp {
         self.drawing = false;
         self.auto.running = false;
     }
-    fn featured(&self) -> Option<usize> {
+    pub(super) fn featured(&self) -> Option<usize> {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         self.lib.featured_set(self.desk.selected.as_deref(), &today)
     }
@@ -358,7 +359,7 @@ impl PalcoApp {
                         }
                         for (label, step) in [("−5", -5.), ("+5", 5.)] {
                             if action(ui, label, false) {
-                                self.metro.bpm = (self.metro.bpm + step).clamp(30., 260.);
+                                self.metro.bpm = step_tempo(self.metro.bpm, step);
                                 self.desk.looping = None;
                                 self.metro.start = now;
                                 self.metro.epoch += 1;
@@ -377,30 +378,37 @@ impl PalcoApp {
                         );
                     });
                     if self.desk.repeat && self.metro.running {
-                        let (mut start, page) = self.desk.looping.unwrap_or((now, self.page));
-                        let span = 60. * self.desk.bars.max(1) as f64 * self.metro.beats_per_bar as f64 / self.metro.bpm.max(1.) as f64;
-                        if self.desk.looping.is_none() || page != self.page || now - start >= span {
-                            start = now;
-                            self.desk.looping = Some((now, self.page));
-                            self.set_scroll = Some(0.);
-                            self.metro.start = now;
-                            self.metro.epoch += 1;
-                        }
-                        ui.add(egui::ProgressBar::new(((now - start) / span).clamp(0., 1.) as f32));
+                        let length = pass_length(self.desk.bars, self.metro.beats_per_bar, self.metro.bpm);
+                        let pass = match rehearse(self.desk.looping, self.page, now, length) {
+                            Loop::Begin(pass) => {
+                                self.set_scroll = Some(0.);
+                                self.metro.start = now;
+                                self.metro.epoch += 1;
+                                pass
+                            }
+                            Loop::Again(pass) => {
+                                self.set_scroll = Some(0.);
+                                pass
+                            }
+                            Loop::Playing(pass) => pass,
+                        };
+                        self.desk.looping = Some(pass);
+                        ui.add(egui::ProgressBar::new(((now - pass.start) / length).clamp(0., 1.) as f32));
                     } else {
                         self.desk.looping = None;
                     }
                 }
                 ui.horizontal_wrapped(|ui| {
                     if self.desk.exit {
+                        // Where the button that asks was: a double tap must not leave.
+                        if action(ui, tr("Cancelar"), false) {
+                            self.desk.exit = false;
+                        }
                         if action(ui, tr("Sair"), true) {
                             if practice && self.metro.running {
                                 self.toggle_metronome(now)
                             }
                             self.go_home();
-                        }
-                        if action(ui, tr("Cancelar"), false) {
-                            self.desk.exit = false;
                         }
                     } else {
                         if action(ui, if practice { tr("Fim") } else { tr("Em palco") }, false) {

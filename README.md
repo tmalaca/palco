@@ -27,7 +27,7 @@ This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/8
 | ![Home](screenshots/home.png) | ![Rehearsal](screenshots/rehearsal.png) | ![Concert](screenshots/concert.png) |
 
 - Home shows the next dated set or a selected set. Prepare checks keys, durations and local attachment availability. Tap the amber mark in the reader to return. You can also start on your last song.
-- Go on stage hides editing controls. Use the arrows or pedals to move through sections. Tap On stage and confirm Exit to leave.
+- Go on stage hides editing controls. Use the arrows or pedals to move through sections. Tap On stage and confirm Exit to leave. This view shows words and chords only: drawings and sticky notes stay in the normal view.
 - Rehearse holds the selected section and repeats a metronome cycle for a chosen number of bars. Adjust the click in 5 BPM steps. This does not stretch an audio recording.
 - Search combines accent-insensitive terms with a key (`#G`) or chord (`[Am]`). The editor keeps up to ten local text revisions per song. Select a version before typing, review it and save to restore.
 - On a trusted Wi-Fi network, scan the leader's QR with an Android camera that supports custom links. Start with Palco closed, then confirm Follow. You can also paste the link in the address field. Band traffic is unauthenticated.

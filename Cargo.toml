@@ -53,7 +53,8 @@ opt-level = 2
 [dev-dependencies]
 egui_kittest = { version = "0.31", features = ["eframe", "wgpu"] }
 
-# Android package (built with `cargo apk build --lib`)
+# Android package for a plain `cargo apk build --lib`, without the band invitation.
+# What is distributed is built by scripts/apk.sh from android/AndroidManifest.xml.
 [package.metadata.android]
 package = "com.tmalaca.palco"
 # 64-bit ARM (most tablets/phones), 32-bit ARM (older or budget tablets), x86_64 (emulators, a few tablets)

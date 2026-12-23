@@ -558,7 +558,7 @@ impl PalcoApp {
         }
     }
 
-    fn on_midi(&mut self, msg: &[u8], now: f64) {
+    pub(super) fn on_midi(&mut self, msg: &[u8], now: f64) {
         let Some(t) = midi_trigger(msg) else { return };
         self.conn.midi_last = trigger_name(t);
         match self.conn.midi_learn {
@@ -574,6 +574,8 @@ impl PalcoApp {
                 self.dirty = true;
                 self.toast(crate::tf!("Recuar: {}", trigger_name(t)), now);
             }
+            // The song behind the home screen is not being read.
+            _ if self.desk.mode == desk::Mode::Home => {}
             _ => {
                 if Some(t) == self.lib.settings.midi_next {
                     self.turn_or_scroll(1, now);
