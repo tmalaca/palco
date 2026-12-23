@@ -17,9 +17,19 @@ time, with the projector following along), find and replace, CCLI usage report a
 |---|---|---|---|
 | ![song](screenshots/song.png) | ![library](screenshots/library.png) | ![stage](screenshots/stage-mode.png) | ![settings](screenshots/settings-french.png) |
 
-Download the Android app (APK) and the Linux computer version (`palco-<version>-linux-x86_64.tar.gz`: unpack, run `./install.sh`) from the Releases page. A Windows version is planned.
+Download from the Releases page: the Android app (APK); for Linux the `.deb` (Ubuntu, Debian, Mint, Pop!_OS), `.rpm` (Fedora, openSUSE), `.AppImage` (any distribution: make it executable and open it), the Arch package or the `.tar.gz` (unpack, run `./install.sh`) — distributions from 2024 on; for Windows the `-setup.exe` installer.
 
 ## What's new
+
+### 0.5.0
+
+- **Backups to Google Drive, Dropbox…**: Utilities ▸ "Save a backup to Google Drive, Dropbox…" saves everything (songs, sets, sheets and tracks) in one file wherever you choose; Restore ▸ "from a file" brings it back.
+- **Choose the language** the first time the app opens.
+- **Linux packages for every distribution**: .deb (Ubuntu, Debian, Mint…), .rpm (Fedora, openSUSE…), AppImage (any distribution, no install), Arch package and .tar.gz. Windows installer built automatically on GitHub.
+- **Safer library**: if the library file can't be read it is kept aside and the newest backup is brought back, instead of the example songs being saved over it.
+- **Fixes**: no password inside the profiles sent to the cloud; cloud sync no longer doubles edited songs or brings deleted ones back; the band link no longer loses slow messages and followers use the leader's key; the internet import's fallback works in every language.
+- **Sharps or flats**: in Style ▸ Chords choose to keep the chords as written, or show them all with flats (D# → Eb, D#m → Ebm) or all with sharps (Eb → D#); the key, bass notes and printed PDFs follow.
+- **OnSong backups**: a backup made in OnSong (`.backup`) now brings in its songs and also its sets (in their order, with each song's key in the set) and its books (as folders).
 
 ### 0.4.0
 
@@ -154,8 +164,10 @@ that shader without `-O`, drop the repeated `OpExecutionMode … RoundingModeRTE
 
 Linux package: `packaging/linux/make-package.sh` → `dist/palco-<version>-linux-x86_64.tar.gz`
 (program, graphics-card library, icon, menu entry, `install.sh` for the user's own folder). The script builds
-whisper.cpp for any PC with AVX2 (`GGML_NATIVE=OFF`) in its own target folder. A Windows build needs a Windows
-machine or the MinGW cross linker (not set up here).
+whisper.cpp for any PC with AVX2 (`GGML_NATIVE=OFF`) in its own target folder.
+`packaging/linux/make-packages.sh` makes all the Linux packages (.deb, .rpm, .AppImage, Arch, .tar.gz).
+Windows: `.github/workflows/build.yml` builds `palco.exe` on GitHub's Windows machines and the installer
+with Inno Setup (`packaging/windows/palco.iss`); it also runs the tests on every push.
 
 ## Linux sound
 
@@ -173,4 +185,5 @@ Live check of the internet import (needs network): `cargo test --lib live_ -- --
 ## Credits
 
 - AI Studio, downloaded when first used (not part of this repository): [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with [Dawn](https://dawn.googlesource.com/dawn) for the graphics card (BSD-3-Clause, shipped with the computer version); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT); [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense); [Deno](https://github.com/denoland/deno) (MIT).
+- Backups from other apps are read with [SQLite](https://sqlite.org) (public domain) through [rusqlite](https://github.com/rusqlite/rusqlite) (MIT).
 - [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).

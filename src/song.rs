@@ -971,6 +971,36 @@ mod tests {
     }
 
     #[test]
+    fn only_sharps_or_only_flats() {
+        let flat = ChordOpts { shift: 0, flats: Some(true), style: ChordStyle::Alpha, key_root: None, lowercase_minor: 0, decoration: 0 };
+        let sharp = ChordOpts { flats: Some(false), ..flat };
+        let keep = ChordOpts { flats: None, ..flat };
+        // major and minor, sevenths, bass notes
+        assert_eq!(render_chord("D#", &flat), "Eb");
+        assert_eq!(render_chord("D#m", &flat), "Ebm");
+        assert_eq!(render_chord("C#m7", &flat), "Dbm7");
+        assert_eq!(render_chord("F#/A#", &flat), "Gb/Bb");
+        assert_eq!(render_chord("G", &flat), "G");
+        assert_eq!(render_chord("Eb", &sharp), "D#");
+        assert_eq!(render_chord("Bbm", &sharp), "A#m");
+        assert_eq!(render_chord("Abmaj7/C", &sharp), "G#maj7/C");
+        assert_eq!(render_chord("Gb/Bb", &sharp), "F#/A#");
+        // notes without a black key of their own
+        assert_eq!(render_chord("E#", &flat), "F");
+        assert_eq!(render_chord("Cb", &sharp), "B");
+        // as written
+        assert_eq!(render_chord("D#m", &keep), "D#m");
+        assert_eq!(render_chord("Ebm", &keep), "Ebm");
+        // in Dó Ré Mi
+        let sol = ChordOpts { style: ChordStyle::Solfege, ..flat };
+        assert_eq!(render_chord("D#m", &sol), "Mibm");
+        // the key too
+        assert_eq!(transpose_key("D#m", 0, Enharmonic::Flat), "Ebm");
+        assert_eq!(transpose_key("Eb", 0, Enharmonic::Sharp), "D#");
+        assert_eq!(transpose_key("Eb", 0, Enharmonic::Auto), "Eb");
+    }
+
+    #[test]
     fn flat_keys() {
         assert_eq!(transpose_key("C", 5, Enharmonic::Auto), "F");
         assert_eq!(transpose_key("C", 10, Enharmonic::Auto), "Bb");

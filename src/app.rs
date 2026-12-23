@@ -1,6 +1,7 @@
 //! Main screen: menubar, song viewer, live bar and the Songs menu.
 //! The menubar panels live in `app/panels.rs`.
 
+mod backup;
 mod connect;
 mod extras;
 mod media;
@@ -22,7 +23,7 @@ use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, Event, FontFamily, FontId, Frame, Id, Key, Layout, Margin, Order,
     Rect, RichText, ScrollArea, Sense, Shape, Stroke, Ui, UiBuilder, ViewportCommand,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Panel {
@@ -125,6 +126,11 @@ pub(crate) struct Autoscroll {
 pub struct PalcoApp {
     lib: Library,
     data_file: Option<PathBuf>,
+    /// A message that stays until the person closes it (the library could not be read…)
+    alert: Option<String>,
+    /// The library file could not be read and nothing was recovered: no weekly backup
+    /// (it would replace a good one with the example songs)
+    no_backup: bool,
     export_dir: Option<PathBuf>,
     dirty: bool,
     current: Option<u64>,
@@ -169,6 +175,8 @@ pub struct PalcoApp {
     tuner_last_poll: f64,
     tuner_flats: bool,
     shot_mode: bool,
+    /// first start: the language window is open
+    ask_language: bool,
     chord_lookup: String,
     tone: Option<crate::audio::ToneOut>,
     tone_on: bool,
@@ -213,6 +221,8 @@ pub struct PalcoApp {
     paused_set: Option<(usize, usize)>,
     pub(crate) sheet: media::SheetState,
     picks: std::collections::HashMap<i64, media::PickFor>,
+    /// a backup file picked to restore, waiting for the person's "Restore"
+    pending_restore: Option<backup::PendingRestore>,
     /// the view-mode menu under its top-bar button: open, and where the button is
     view_menu: Option<Rect>,
     /// the text-size (magnifier) menu, under its button
@@ -281,23 +291,65 @@ pub(crate) const CHORD_COLORS: [(&str, Color32); 6] = [
     ("Roxo", Color32::from_rgb(0x88, 0x2D, 0xC0)),
 ];
 
+/// The library file could not be read: keep it as it is (copied aside), and take the
+/// newest copy that can be read (the file being written when the app stopped, the
+/// weekly backup, the week before's); else the example songs.
+/// Gives (library, message for the person, whether a copy was recovered).
+fn recover_library(path: &Path, backups: Option<&Path>, err: &str) -> (Library, String, bool) {
+    let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
+    let kept = path.with_file_name(format!("library-ilegivel-{stamp}.json"));
+    let kept_ok = std::fs::copy(path, &kept).is_ok();
+    let mut tries = vec![path.with_extension("tmp")];
+    if let Some(d) = backups {
+        tries.push(d.join("palco-copia-de-seguranca.json"));
+        tries.push(d.join("palco-copia-de-seguranca-anterior.json"));
+    }
+    let found = tries
+        .iter()
+        .filter_map(|p| Library::load(p).filter(|l| !l.songs.is_empty()).map(|l| (p, l)))
+        .max_by_key(|(p, _)| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    let kept_txt = if kept_ok { crate::tf!("O ficheiro original ficou guardado em {}.", kept.display()) } else { String::new() };
+    match found {
+        Some((from, l)) => {
+            let msg = crate::tf!("Não foi possível ler a biblioteca ({err}). Foi recuperada a cópia mais recente ({}), com {} músicas. {kept_txt}", from.display(), l.songs.len());
+            (l, msg, true)
+        }
+        None => {
+            let msg = crate::tf!("Não foi possível ler a biblioteca ({err}) e não há cópia de segurança. Nada foi apagado: a app mostra as músicas de exemplo e não escreve por cima até mudar alguma coisa. {kept_txt}");
+            (Library::seeded(), msg, false)
+        }
+    }
+}
+
 impl PalcoApp {
     pub fn new(cc: &eframe::CreationContext<'_>, launch: Launch) -> Self {
         apply(&cc.egui_ctx);
         let shot = launch.screenshot.is_some();
         let data_file = if shot { None } else { launch.data_dir.as_ref().map(|d| library::library_path(d)) };
         let mut dirty = false;
-        let lib = match data_file.as_ref().and_then(|p| Library::load(p)) {
-            Some(l) => l,
-            None => {
-                dirty = data_file.is_some();
-                Library::seeded()
-            }
-        };
         let export_dir = if shot {
             None
         } else {
             dirs::document_dir().map(|d| d.join("Palco")).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
+        };
+        let mut alert = None;
+        let mut no_backup = false;
+        let lib = match data_file.as_ref().map(|p| (p, Library::load_checked(p))) {
+            None => Library::seeded(),
+            Some((_, library::Loaded::Read(l))) => l,
+            Some((_, library::Loaded::Missing)) => {
+                dirty = true;
+                Library::seeded()
+            }
+            Some((p, library::Loaded::Unreadable(e))) => {
+                let (l, msg, recovered) = recover_library(p, export_dir.as_deref(), &e);
+                alert = Some(msg);
+                dirty = recovered;
+                // nothing recovered: the example songs are shown, but neither the
+                // library file nor the backup is written over until the person changes something
+                no_backup = !recovered;
+                l
+            }
         };
         let bpm = lib.settings.metronome_bpm;
         let mut app = Self {
@@ -306,6 +358,8 @@ impl PalcoApp {
             data_file,
             export_dir,
             dirty,
+            alert,
+            no_backup,
             active_set: None,
             set_pos: 0,
             panel: None,
@@ -348,6 +402,7 @@ impl PalcoApp {
             tag_input: String::new(),
             sheet: Default::default(),
             picks: Default::default(),
+            pending_restore: None,
             view_menu: None,
             zoom_menu: None,
             fonts_classic: None,
@@ -392,6 +447,7 @@ impl PalcoApp {
             tuner_last_poll: 0.0,
             tuner_flats: false,
             shot_mode: shot,
+            ask_language: false,
             chord_lookup: String::new(),
             tone: None,
             tone_on: false,
@@ -434,10 +490,13 @@ impl PalcoApp {
         if let Ok(l) = std::env::var("PALCO_LANG") {
             if let Some(i) = ["en", "pt", "fr", "es"].iter().position(|c| *c == l) {
                 app.lib.settings.language = i;
+                app.lib.settings.language_chosen = true;
                 crate::i18n::set_language(i);
             }
         }
+        app.ask_language = !shot && !app.lib.settings.language_chosen;
         match launch.open.as_deref() {
+            Some("language") => app.ask_language = true,
             Some("songs") => app.songs_open = true,
             Some("sets") => {
                 app.songs_open = true;
@@ -775,9 +834,14 @@ impl PalcoApp {
         self.lib.sets.get(si)?.keys.contains_key(&id).then_some(si)
     }
 
-    /// Transposition of a song as played now: the set's own key if it has
-    /// one, else the song's.
+    /// Transposition of a song as played now: the band leader's while following,
+    /// else the set's own key if it has one, else the song's.
     pub(crate) fn song_transpose(&self, song: &Song) -> i32 {
+        if let Some((id, t)) = self.conn.follow_key {
+            if self.conn.role == 2 && id == song.id {
+                return t;
+            }
+        }
         self.active_set
             .and_then(|si| self.lib.sets.get(si))
             .filter(|set| set.songs.contains(&song.id))
@@ -856,6 +920,8 @@ impl PalcoApp {
         if let Some(p) = &self.data_file {
             let _ = self.lib.save(p);
         }
+        // a change made by the person: from now on this is their library
+        self.no_backup = false;
         self.weekly_backup();
     }
 
@@ -864,12 +930,16 @@ impl PalcoApp {
     fn weekly_backup(&mut self) {
         const WEEK: u64 = 7 * 24 * 3600;
         let now = library::unix_now();
-        if !self.lib.settings.auto_backup || self.shot_mode || now.saturating_sub(self.lib.last_backup) < WEEK {
+        if !self.lib.settings.auto_backup || self.shot_mode || self.no_backup || now.saturating_sub(self.lib.last_backup) < WEEK {
             return;
         }
         let Some(dir) = self.export_dir.clone() else { return };
         self.lib.last_backup = now;
         let path = dir.join("palco-copia-de-seguranca.json");
+        // the week before stays too
+        if path.exists() {
+            let _ = std::fs::copy(&path, dir.join("palco-copia-de-seguranca-anterior.json"));
+        }
         if std::fs::create_dir_all(&dir).is_ok() && self.lib.save(&path).is_ok() {
             if let Some(p) = &self.data_file {
                 let _ = self.lib.save(p);
@@ -3310,6 +3380,43 @@ impl eframe::App for PalcoApp {
             }
             ctx.request_repaint();
         }
+        // the very first start: which language
+        if self.ask_language {
+            egui::Modal::new(egui::Id::new("palco-language")).show(ctx, |ui| {
+                ui.set_width(340.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("Palco").size(26.0).strong().color(APP_COLOR));
+                    ui.add_space(4.0);
+                    for t in ["Choose your language", "Escolha a língua", "Choisissez la langue", "Elija el idioma"] {
+                        ui.label(RichText::new(t).size(14.0).color(DARK_LABEL));
+                    }
+                    ui.add_space(10.0);
+                    for (i, name) in crate::i18n::LANGUAGES.iter().enumerate() {
+                        let b = egui::Button::new(RichText::new(*name).size(18.0)).min_size(vec2(260.0, 46.0));
+                        if ui.add(b).clicked() {
+                            self.lib.settings.language = i;
+                            self.lib.settings.language_chosen = true;
+                            crate::i18n::set_language(i);
+                            self.ask_language = false;
+                            self.dirty = true;
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
+            });
+        }
+        if let Some(msg) = self.alert.clone() {
+            egui::Modal::new(egui::Id::new("palco-alert")).show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(RichText::new(tr("Atenção")).size(18.0).strong());
+                ui.add_space(6.0);
+                ui.label(msg);
+                ui.add_space(10.0);
+                if ui.button(tr("Percebi")).clicked() {
+                    self.alert = None;
+                }
+            });
+        }
         self.save_if_dirty();
         self.handle_screenshot(ctx);
     }
@@ -3329,4 +3436,35 @@ fn section_tint(name: &str, low: bool) -> Option<Color32> {
         return None;
     };
     Some(if low { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 34) } else { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 110) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_library_is_kept_and_recovered() {
+        let dir = std::env::temp_dir().join(format!("palco-recover-{}", std::process::id()));
+        let backups = dir.join("Palco");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&backups).unwrap();
+        let path = dir.join("library.json");
+        std::fs::write(&path, "{ \"songs\": [ broken").unwrap();
+        assert!(matches!(Library::load_checked(&path), library::Loaded::Unreadable(_)));
+        assert!(matches!(Library::load_checked(&dir.join("none.json")), library::Loaded::Missing));
+        // no copy anywhere: the examples, nothing recovered, the file kept aside
+        let (_, msg, ok) = recover_library(&path, Some(&backups), "x");
+        assert!(!ok, "{msg}");
+        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("library-ilegivel-")).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "{ \"songs\": [ broken");
+        // a weekly backup: taken back
+        let mut good = Library::default();
+        good.add_song("Minha\n\n[C]Lá\n".into());
+        good.save(&backups.join("palco-copia-de-seguranca.json")).unwrap();
+        let (l, msg, ok) = recover_library(&path, Some(&backups), "x");
+        assert!(ok, "{msg}");
+        assert_eq!(l.songs.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

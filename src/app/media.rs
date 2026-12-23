@@ -564,6 +564,13 @@ impl PalcoApp {
                     Err(e) => msgs.push(e),
                 },
                 PickFor::NewSongs => {
+                    // a Palco backup (from Google Drive, Dropbox…): offered for restoring
+                    if paths.len() == 1 && self.offer_restore(&src) {
+                        if moved {
+                            let _ = std::fs::remove_file(&src);
+                        }
+                        return;
+                    }
                     let (ids, sets) = self.import_file(&src, true, &mut msgs, &mut info);
                     new_songs.extend(ids);
                     new_sets += sets;

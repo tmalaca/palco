@@ -1,0 +1,114 @@
+# Checks every change, and builds the Windows installer and the Linux packages.
+# Started by hand (Actions ▸ build ▸ Run workflow) or by a version tag (v1.2.3);
+# a tag also attaches the files to that release.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  VULKAN_VERSION: 1.4.309.0
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config cmake
+      - uses: Swatinem/rust-cache@v2
+      # the tests do not need the graphics card
+      - name: Tests
+        run: cargo test --release --lib --no-default-features
+
+  windows:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          vulkan_version: ${{ env.VULKAN_VERSION }}
+          install_runtime: true
+          cache: true
+          stripdown: true
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        shell: pwsh
+        run: |
+          $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+          $env:GGML_NATIVE = "OFF"
+          cargo build --release
+      - name: Installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $src = "target\release\dist-win"
+          New-Item -ItemType Directory -Force $src | Out-Null
+          Copy-Item target\release\palco.exe $src
+          Get-ChildItem target\release\*.dll | Copy-Item -Destination $src
+          # the Vulkan loader, for computers whose graphics driver has none
+          $loader = Get-ChildItem -Recurse "$env:VULKAN_SDK" -Filter vulkan-1.dll -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $loader) { $loader = Get-Item C:\Windows\System32\vulkan-1.dll -ErrorAction SilentlyContinue }
+          if ($loader) { Copy-Item $loader.FullName $src }
+          Get-ChildItem $src
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DVersion=$version" "/DSource=..\..\$src" packaging\windows\palco.iss
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: palco-windows
+          path: dist/*.exe
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.exe
+
+  linux:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config cmake fakeroot zstd libfuse2 libclang-dev glslc libvulkan-dev
+          cargo install cargo-generate-rpm
+          mkdir -p ~/.local/palco-tools/appimage
+          curl -sSL -o ~/.local/palco-tools/appimage/appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl -sSL -o ~/.local/palco-tools/appimage/runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          chmod +x ~/.local/palco-tools/appimage/appimagetool-x86_64.AppImage
+      - uses: Swatinem/rust-cache@v2
+      - name: Packages
+        run: ./packaging/linux/make-packages.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: palco-linux
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+            dist/*.pkg.tar.zst
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+            dist/*.pkg.tar.zst

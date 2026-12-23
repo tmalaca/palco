@@ -64,27 +64,31 @@ impl Job {
 pub fn fetch(url: &str) -> Result<String, String> {
     let url = url.trim();
     let url = if url.starts_with("http://") || url.starts_with("https://") { url.to_string() } else { format!("https://{url}") };
+    // (decided by the answer itself, not by the wording of the message, which is
+    // translated into the app's language)
     match fetch_direct(&url) {
-        Err(e) if e.starts_with("o site recusou") => fetch_like_browser(&url).ok_or(e),
-        other => other,
+        Err((true, e)) => fetch_like_browser(&url).ok_or(e),
+        Err((false, e)) => Err(e),
+        Ok(b) => Ok(b),
     }
 }
 
-fn fetch_direct(url: &str) -> Result<String, String> {
+/// The page, or (the site blocks apps, the message).
+fn fetch_direct(url: &str) -> Result<String, (bool, String)> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(25)).user_agent(UA).build();
     let resp = agent
         .get(url)
         .set("Accept-Language", "pt-PT,pt;q=0.9,en;q=0.8")
         .call()
         .map_err(|e| match e {
-            ureq::Error::Status(403, _) | ureq::Error::Status(429, _) => tr("o site recusou o pedido (bloqueia aplicações)").to_string(),
-            ureq::Error::Status(404, _) => tr("página não encontrada").to_string(),
-            ureq::Error::Status(c, _) => crate::tf!("o site respondeu com o erro {c}"),
-            ureq::Error::Transport(t) => crate::tf!("sem ligação ({})", t.kind()),
+            ureq::Error::Status(403, _) | ureq::Error::Status(429, _) => (true, tr("o site recusou o pedido (bloqueia aplicações)").to_string()),
+            ureq::Error::Status(404, _) => (false, tr("página não encontrada").to_string()),
+            ureq::Error::Status(c, _) => (false, crate::tf!("o site respondeu com o erro {c}")),
+            ureq::Error::Transport(t) => (false, crate::tf!("sem ligação ({})", t.kind())),
         })?;
     let mut body = String::new();
     use std::io::Read;
-    resp.into_reader().take(MAX_BYTES).read_to_string(&mut body).map_err(|e| e.to_string())?;
+    resp.into_reader().take(MAX_BYTES).read_to_string(&mut body).map_err(|e| (false, e.to_string()))?;
     Ok(body)
 }
 

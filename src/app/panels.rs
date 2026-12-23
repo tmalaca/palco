@@ -505,6 +505,10 @@ impl PalcoApp {
         if toggle_row(ui, tr("Cópia de segurança automática semanal"), &mut self.lib.settings.auto_backup) {
             self.dirty = true;
         }
+        if menu_row(ui, tr("Guardar cópia no Google Drive, Dropbox…"), "").clicked() {
+            self.save_backup_to(now);
+        }
+        ui.label(RichText::new(tr("Uma cópia completa (músicas, alinhamentos, partituras e faixas) num só ficheiro, guardada onde escolher: Google Drive, Dropbox, OneDrive ou outra app instalada. Para a trazer de volta: Restaurar ▸ de um ficheiro.")).size(12.0).color(DARK_LABEL));
         if menu_row(ui, tr("Fazer cópia de segurança"), "").clicked() {
             let msg = match &self.export_dir {
                 Some(dir) => {
@@ -559,6 +563,7 @@ impl PalcoApp {
                 };
                 segmented(ui, &[tr("Letras"), tr("Números"), tr("Romanos"), tr("Dó Ré Mi")], &mut c, w);
                 st.chord_style = [ChordStyle::Alpha, ChordStyle::Numeric, ChordStyle::Roman, ChordStyle::Solfege][c];
+                sharps_flats(ui, &mut st.enharmonic, w);
                 group_label(ui, tr("Decoração"));
                 segmented(ui, &[tr("Nenhuma"), "[ ]", "( )", "< >", "{ }"], &mut st.decoration, w);
                 group_label(ui, tr("Acordes menores em minúsculas"));
@@ -684,7 +689,12 @@ impl PalcoApp {
                 ui.horizontal_wrapped(|ui| {
                     for i in 0..12 {
                         let target = (root + i).rem_euclid(12);
-                        let name = if song::key_uses_flats(target, minor) { song::FLATS[target as usize] } else { song::SHARPS[target as usize] };
+                        let flats = match self.lib.settings.enharmonic {
+                            Enharmonic::Flat => true,
+                            Enharmonic::Sharp => false,
+                            Enharmonic::Auto => song::key_uses_flats(target, minor),
+                        };
+                        let name = if flats { song::FLATS[target as usize] } else { song::SHARPS[target as usize] };
                         let sel = semis.rem_euclid(12) == i;
                         let b = egui::Button::new(RichText::new(name).color(if sel { Color32::BLACK } else { Color32::WHITE }))
                             .fill(if sel { APP_COLOR } else { SEGMENTED_TRACK })
@@ -734,14 +744,7 @@ impl PalcoApp {
         let names: Vec<&str> = INSTRUMENTS.iter().map(|i| tr(i.0)).collect();
         segmented(ui, &names, &mut idx, w);
         self.lib.settings.instrument = INSTRUMENTS[idx].1;
-        group_label(ui, tr("Preferência enarmónica"));
-        let mut e = match self.lib.settings.enharmonic {
-            Enharmonic::Auto => 0,
-            Enharmonic::Flat => 1,
-            Enharmonic::Sharp => 2,
-        };
-        segmented(ui, &[tr("Automática"), tr("Bemóis (b)"), tr("Sustenidos (#)")], &mut e, w);
-        self.lib.settings.enharmonic = [Enharmonic::Auto, Enharmonic::Flat, Enharmonic::Sharp][e];
+        sharps_flats(ui, &mut self.lib.settings.enharmonic, w);
     }
 
     fn change_transpose(&mut self, d: i32) {
@@ -1248,4 +1251,23 @@ impl PalcoApp {
                 .color(DARK_LABEL),
         );
     }
+}
+
+/// Sharps or flats: as written in the chart, only flats (D# -> Eb, D#m -> Ebm) or only
+/// sharps (Eb -> D#), for every chord, bass note and key shown.
+fn sharps_flats(ui: &mut Ui, e: &mut Enharmonic, w: f32) {
+    group_label(ui, tr("Sustenidos e bemóis"));
+    let mut i = match *e {
+        Enharmonic::Auto => 0,
+        Enharmonic::Flat => 1,
+        Enharmonic::Sharp => 2,
+    };
+    segmented(ui, &[tr("Como na cifra"), tr("Só bemóis (b)"), tr("Só sustenidos (#)")], &mut i, w);
+    *e = [Enharmonic::Auto, Enharmonic::Flat, Enharmonic::Sharp][i];
+    let hint = match *e {
+        Enharmonic::Auto => tr("Os acordes ficam como foram escritos; ao transpor, seguem o tom da música."),
+        Enharmonic::Flat => tr("D# (Ré#) passa a Eb (Mib), C#m a Dbm, F#/A# a Gb/Bb."),
+        Enharmonic::Sharp => tr("Eb (Mib) passa a D# (Ré#), Bbm a A#m, Gb/Bb a F#/A#."),
+    };
+    ui.label(RichText::new(hint).size(12.0).color(DARK_LABEL));
 }

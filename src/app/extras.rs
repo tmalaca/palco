@@ -18,7 +18,7 @@ pub(crate) const PEN_COLORS: [(&str, [u8; 4]); 5] = [
 pub(crate) const PEN_WIDTHS: [f32; 3] = [2.0, 4.0, 9.0];
 const INSTRUMENTS: [&str; 5] = ["Guitarra", "Ukulele", "Piano", "Cavaquinho", "Bandolim"];
 // "" and "xml": OpenSong songs (no extension); "palco": set packages
-const IMPORT_EXT: [&str; 16] = ["onsong", "chordpro", "cho", "chopro", "pro", "crd", "txt", "xml", "palco", "sbp", "sbpbackup", "zip", "osb", "backup", "pdf", ""];
+const IMPORT_EXT: [&str; 17] = ["onsong", "chordpro", "cho", "chopro", "pro", "crd", "txt", "xml", "palco", "sbp", "sbpbackup", "zip", "osb", "backup", "pdf", "palcobackup", ""];
 
 pub(crate) fn pen_color(c: [u8; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
@@ -509,6 +509,40 @@ impl PalcoApp {
     }
 
     pub(super) fn restore_panel(&mut self, ui: &mut Ui, now: f64) {
+        // a backup file picked from Google Drive, Dropbox, a folder…
+        if let Some(p) = &self.pending_restore {
+            let (name, when, songs, sets) = (p.name.clone(), p.when.clone(), p.songs, p.sets);
+            card(ui, |ui| {
+                ui.label(RichText::new(name).size(16.0).strong());
+                if !when.is_empty() {
+                    ui.label(RichText::new(when).size(12.0).color(DARK_LABEL));
+                }
+                ui.label(crate::tf!("{} músicas · {} alinhamentos", songs, sets));
+            });
+            ui.label(RichText::new(tr("Restaurar troca a biblioteca atual pela da cópia. A biblioteca atual é guardada antes, como palco-antes-de-restaurar.json.")).size(12.0).color(DARK_LABEL));
+            ui.horizontal(|ui| {
+                if primary_button(ui, tr("Restaurar esta cópia"), SECONDARY) {
+                    self.restore_pending(now);
+                }
+                if ui.button(tr("Cancelar")).clicked() {
+                    self.pending_restore = None;
+                }
+            });
+            return;
+        }
+        if menu_row(ui, tr("Restaurar de um ficheiro (Google Drive, Dropbox…)"), "").clicked() {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                let start = self.export_dir.clone().unwrap_or_default();
+                if let Some(p) = rfd::FileDialog::new().set_directory(start).add_filter("Palco", &[super::backup::BACKUP_EXT]).pick_file() {
+                    if !self.offer_restore(&p) {
+                        self.toast(tr("Não foi possível ler a cópia"), now);
+                    }
+                }
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.start_pick(super::media::PickFor::NewSongs);
+        }
         let Some(path) = self.backup_file() else {
             ui.label(tr("Sem pasta de cópias neste aparelho."));
             return;

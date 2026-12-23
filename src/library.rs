@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[serde(default)]
 pub struct SongSet {
     pub name: String,
     pub songs: Vec<u64>,
@@ -193,6 +194,9 @@ pub struct Settings {
     pub stage_mode: bool,
     // interface language: 0 English (default), 1 Portuguese, 2 French, 3 Spanish (crate::i18n::LANGUAGES)
     pub language: usize,
+    /// The language was picked on the first start (a library from before has it)
+    #[serde(default = "yes")]
+    pub language_chosen: bool,
     // metronome sound: 0 click, 1 wood, 2 bell, 3 hi-hat, 4 digital (OpenSong metronome sounds)
     pub metronome_sound: usize,
     // tuner instrument (index into audio::TUNINGS; 0 chromatic)
@@ -275,6 +279,7 @@ impl Default for Settings {
             show_clock: false,
             stage_mode: false,
             language: 0,
+            language_chosen: false,
             metronome_sound: 0,
             tuner_instrument: 0,
             sync_device: String::new(),
@@ -303,6 +308,17 @@ pub struct HistoryEntry {
     /// Unix time (seconds).
     pub at: u64,
     pub set: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What reading the library file gave.
+pub enum Loaded {
+    Missing,
+    Read(Library),
+    Unreadable(String),
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
@@ -358,8 +374,23 @@ pub fn format_date_time(t: u64) -> String {
 
 impl Library {
     pub fn load(path: &Path) -> Option<Library> {
-        let data = std::fs::read_to_string(path).ok()?;
-        serde_json::from_str(&data).ok()
+        match Self::load_checked(path) {
+            Loaded::Read(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// The library file: not there yet (first start), read, or there but unreadable
+    /// (then it must not be written over).
+    pub fn load_checked(path: &Path) -> Loaded {
+        match std::fs::read_to_string(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded::Missing,
+            Err(e) => Loaded::Unreadable(e.to_string()),
+            Ok(d) => match serde_json::from_str(&d) {
+                Ok(l) => Loaded::Read(l),
+                Err(e) => Loaded::Unreadable(e.to_string()),
+            },
+        }
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -813,6 +844,7 @@ impl Library {
             midi_next: keep.midi_next,
             midi_prev: keep.midi_prev,
             language: keep.language,
+            language_chosen: keep.language_chosen,
             ..p
         };
     }

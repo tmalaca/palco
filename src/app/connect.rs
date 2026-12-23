@@ -38,6 +38,8 @@ pub struct BandState {
 pub(crate) struct ConnState {
     // band
     pub role: u8, // 0 off, 1 leader, 2 follower
+    /// following: the leader's key for this song (not saved into the song)
+    pub follow_key: Option<(u64, i32)>,
     leader_clients: Option<Arc<Mutex<Vec<TcpStream>>>>,
     leader_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     last_sent: Option<BandState>,
@@ -132,16 +134,20 @@ fn start_follower(addr: String, stop: Arc<std::sync::atomic::AtomicBool>) -> Rec
             if let Some(s) = conn {
                 let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(1)));
                 let mut r = BufReader::new(s);
+                // a message that arrives in pieces (a pause longer than the 1 s read
+                // timeout) is kept until its line ends
                 let mut line = String::new();
                 loop {
                     if stop.load(std::sync::atomic::Ordering::Relaxed) {
                         return;
                     }
-                    line.clear();
                     match r.read_line(&mut line) {
                         Ok(0) => break,
+                        Ok(_) if !line.ends_with('\n') => {}
                         Ok(_) => {
-                            if let Ok(st) = serde_json::from_str::<BandState>(line.trim()) {
+                            let got = serde_json::from_str::<BandState>(line.trim());
+                            line.clear();
+                            if let Ok(st) = got {
                                 if tx.send(st).is_err() {
                                     return;
                                 }
@@ -322,13 +328,22 @@ impl Dav {
 
 const CLOUD_FILE: &str = "palco-biblioteca.json";
 
+/// No password leaves the device: the cloud's, in the settings and in saved profiles.
+pub fn strip_passwords(lib: &mut Library) {
+    lib.settings.cloud_pass.clear();
+    for (_, p) in &mut lib.profiles {
+        p.cloud_pass.clear();
+    }
+}
+
 fn file_name(path: &str) -> String {
     std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("f").to_string()
 }
 
-/// Upload the library (without the cloud password) and attached files not there yet.
+/// Upload the library (without the cloud password, in the settings or in any saved
+/// profile) and attached files not there yet.
 fn cloud_send(dav: &Dav, mut lib: Library) -> Result<usize, String> {
-    lib.settings.cloud_pass.clear();
+    strip_passwords(&mut lib);
     let json = serde_json::to_vec_pretty(&lib).map_err(|e| e.to_string())?;
     dav.put(CLOUD_FILE, &json)?;
     dav.mkcol("anexos/");
@@ -520,6 +535,7 @@ impl PalcoApp {
         self.conn.leader_clients = None;
         self.conn.inbox = None;
         self.conn.role = 0;
+        self.conn.follow_key = None;
     }
 
     fn follow(&mut self, st: BandState, now: f64) {
@@ -568,7 +584,8 @@ impl PalcoApp {
         if (self.scroll_offset - st.scroll).abs() > 5.0 {
             self.set_scroll = Some(st.scroll);
         }
-        let _ = st.transpose;
+        // the leader's key, while following (a transposing instrument still adds its own)
+        self.conn.follow_key = Some((id, st.transpose));
     }
 
     pub(super) fn band_panel(&mut self, ui: &mut Ui, now: f64) {
@@ -858,9 +875,18 @@ impl PalcoApp {
                     }
                     self.conn.cloud_status = tr("Biblioteca trazida da nuvem").into();
                 } else {
-                    let n = merge_libraries(&mut self.lib, &other, &dir);
-                    self.conn.cloud_status = crate::tf!("{n} música(s)/alinhamento(s) novo(s) da nuvem");
-                    // and send back what only this device has
+                    // three-way, like the tablet sync: a song changed on one side is
+                    // changed on the other (not doubled), one deleted stays deleted
+                    let mut other = *other;
+                    crate::sync::ensure_uids(&mut self.lib);
+                    crate::sync::ensure_uids(&mut other);
+                    let key = format!("cloud:{}", self.lib.settings.cloud_url.trim());
+                    let base = self.lib.sync_bases.get(&key).cloned().unwrap_or_default();
+                    let (merged, new_base, sum) = crate::sync::merge(&crate::sync::to_wire(&self.lib), &crate::sync::to_wire(&other), &base);
+                    self.apply_synced(&merged, &dir, now);
+                    self.lib.sync_bases.insert(key, new_base);
+                    self.conn.cloud_status = crate::tf!("Da nuvem: {} novo(s) ou mudado(s), {} apagado(s)", sum.to_computer, sum.deleted);
+                    // and send the result back
                     self.cloud_start(1);
                 }
                 self.dirty = true;
@@ -907,6 +933,61 @@ impl PalcoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A state that arrives in two pieces, 1.5 s apart, is still read whole.
+    #[test]
+    fn a_band_message_in_pieces_is_not_lost() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let st = BandState { title: "Uma".into(), transpose: 3, ..Default::default() };
+        let line = serde_json::to_string(&st).unwrap() + "\n";
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let (a, b) = line.split_at(line.len() / 2);
+            s.write_all(a.as_bytes()).unwrap();
+            s.flush().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            s.write_all(b.as_bytes()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        });
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let rx = start_follower(addr, stop.clone());
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the message");
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!((got.title.as_str(), got.transpose), ("Uma", 3));
+    }
+
+    #[test]
+    fn no_password_goes_to_the_cloud() {
+        let mut lib = Library::default();
+        lib.settings.cloud_pass = "segredo".into();
+        let mut p = lib.settings.clone();
+        p.cloud_pass = "outro".into();
+        lib.profiles.push(("Banda".into(), p));
+        strip_passwords(&mut lib);
+        let json = serde_json::to_string(&lib).unwrap();
+        assert!(!json.contains("segredo") && !json.contains("outro"));
+    }
+
+    /// The cloud merge is the tablet's three-way one: an edit is not a second song,
+    /// a song deleted here does not come back from the cloud.
+    #[test]
+    fn cloud_merge_keeps_edits_and_deletions() {
+        let mut here = Library::default();
+        let a = here.add_song("Uma\n\n[C]la\n".into());
+        here.add_song("Duas\n\n[G]la\n".into());
+        crate::sync::ensure_uids(&mut here);
+        // first sync: the cloud gets the same
+        let (_, base, _) = crate::sync::merge(&crate::sync::to_wire(&here), &crate::sync::to_wire(&here), &Default::default());
+        let cloud = here.clone();
+        // here: the first is edited, the second deleted
+        here.song_mut(a).unwrap().text = "Uma\n\n[D]la\n".into();
+        let b = here.songs[1].id;
+        here.delete_song(b);
+        let (merged, _, _) = crate::sync::merge(&crate::sync::to_wire(&here), &crate::sync::to_wire(&cloud), &base);
+        assert_eq!(merged.songs.len(), 1);
+        assert!(merged.songs[0].song.text.contains("[D]"));
+    }
 
     #[test]
     fn midi_lines() {

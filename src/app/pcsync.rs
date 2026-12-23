@@ -237,7 +237,7 @@ impl PalcoApp {
     }
 
     /// Put a merged library in place and keep the screen sensible.
-    fn apply_synced(&mut self, merged: &sync::WireLib, dir: &std::path::Path, now: f64) {
+    pub(super) fn apply_synced(&mut self, merged: &sync::WireLib, dir: &std::path::Path, now: f64) {
         let set_name = self.active_set.and_then(|i| self.lib.sets.get(i)).map(|s| s.name.clone());
         sync::apply(&mut self.lib, merged, dir);
         self.active_set = set_name.and_then(|n| self.lib.sets.iter().position(|s| s.name == n));
