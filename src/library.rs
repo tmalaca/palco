@@ -641,10 +641,14 @@ impl Library {
     /// Attach a copy called `name`: `src` stays where the person has it.
     pub fn attach_copy(&mut self, id: u64, src: &Path, name: &str, dir: &Path) -> Result<crate::sheet::FileKind, String> {
         let ext = src.extension().and_then(|e| e.to_str()).unwrap_or_default();
-        let tmp = std::env::temp_dir().join(format!("palco-in-{}.{ext}", safe_file_name(name)));
+        let short: String = safe_file_name(name).chars().take(60).collect();
+        let tmp = std::env::temp_dir().join(format!("palco-in-{short}.{ext}"));
         std::fs::copy(src, &tmp).map_err(|e| e.to_string())?;
         let done = self.attach(id, &tmp, dir);
         let _ = std::fs::remove_file(&tmp); // still there only if it could not be used
+        if let (Ok(_), Some(f)) = (&done, self.song_mut(id).and_then(|s| s.files.last_mut())) {
+            f.name = format!("{}.{ext}", name.replace(['/', '\\'], "_"));
+        }
         done
     }
 
@@ -1259,7 +1263,8 @@ mod tests {
         std::fs::write(&take, "som").unwrap();
         let mut lib = Library::default();
         let id = lib.add_song("Uma".into());
-        lib.attach_copy(id, &take, "AC/DC sem voz", &d.join("anexos")).unwrap();
+        lib.attach_copy(id, &take, &format!("AC/DC (ao vivo){}", " x".repeat(200)), &d.join("anexos")).unwrap();
+        assert!(lib.songs[0].files[0].name.starts_with("AC_DC (ao vivo)"));
         assert!(take.exists());
         assert_eq!(std::fs::read(&lib.songs[0].files[0].path).unwrap(), b"som");
         std::fs::remove_dir_all(&d).unwrap();

@@ -162,6 +162,21 @@ pub fn ensure_identities(lib: &mut Library) {
     }));
 }
 
+/// A song both have under two identities (brought in on each) goes by ours in `theirs`.
+pub fn adopt_identities(theirs: &mut Library, ours: &Library) {
+    ensure_identities(theirs);
+    let here: HashSet<&str> = ours.songs.iter().map(|s| s.uid.as_str()).collect();
+    let there: HashSet<String> = theirs.songs.iter().map(|s| s.uid.clone()).collect();
+    let mut by_text: HashMap<&str, &Song> = ours.songs.iter().filter(|s| !s.uid.is_empty() && !there.contains(&s.uid)).map(|s| (s.text.as_str(), s)).collect();
+    for s in theirs.songs.iter_mut().filter(|s| !here.contains(s.uid.as_str())) {
+        if by_text.get(s.text.as_str()).is_some_and(|o| file_names(o) == file_names(s)) {
+            if let Some(o) = by_text.remove(s.text.as_str()) {
+                s.uid.clone_from(&o.uid);
+            }
+        }
+    }
+}
+
 /// Remember that a song is being deleted (call before removing it).
 pub fn bury_song(deleted: &mut Vec<Tombstone>, s: &Song) {
     bury(deleted, &s.uid, [Some(song_version(s)), s.synced]);
@@ -295,6 +310,7 @@ fn merge_songs(local: &mut Library, cloud: &Library, files_dir: &Path, out: &mut
     let mut by_text: HashMap<String, usize> =
         local.songs.iter().enumerate().filter(|(_, s)| !cloud_uids.contains(s.uid.as_str())).map(|(i, s)| (s.text.clone(), i)).collect();
     let deleted = std::mem::take(&mut local.deleted);
+    let mut renamed = Vec::new();
     let mine_buried: Buried = deleted.iter().map(|t| (t.uid.as_str(), t)).collect();
     for theirs in &cloud.songs {
         let version = song_version(theirs);
@@ -305,6 +321,8 @@ fn merge_songs(local: &mut Library, cloud: &Library, files_dir: &Path, out: &mut
             for rev in &mut local.revisions {
                 if rev.uid == local.songs[i].uid { rev.uid.clone_from(&theirs.uid); }
             }
+            // whoever still has it under the old name must not bring it back as another song
+            bury_song(&mut renamed, &local.songs[i]);
             local.songs[i].uid = theirs.uid.clone();
             out.recognized += 1;
             Some(i)
@@ -338,13 +356,19 @@ fn merge_songs(local: &mut Library, cloud: &Library, files_dir: &Path, out: &mut
             }
             Change::Both => {
                 mine.synced = Some(version);
-                new.id = local.new_id();
-                local.trash.insert(0, TrashItem { song: new, deleted: unix_now() });
-                out.conflicts += 1;
+                // a sync cut in the middle meets the same conflict again
+                if !local.trash.iter().any(|t| t.song.uid == new.uid && song_version(&t.song) == version) {
+                    new.id = local.new_id();
+                    local.trash.insert(0, TrashItem { song: new, deleted: unix_now() });
+                    out.conflicts += 1;
+                }
             }
         }
     }
     local.deleted = deleted;
+    for t in renamed {
+        bury(&mut local.deleted, &t.uid, t.versions.into_iter().map(Some));
+    }
     // deleted on another device and not touched here since
     let graves = buried(cloud);
     let gone: Vec<u64> = local
@@ -396,7 +420,11 @@ fn merge_sets(local: &mut Library, cloud: &Library, ids: &HashMap<u64, u64>, bef
             }
             Change::Both => {
                 local.sets[i].synced = Some(version);
-                new.uid = new_uid();
+                // named after what it is: the same conflict met again adds no other copy
+                new.uid = format!("s{:016x}", fnv(&format!("{}\n{version}", theirs.uid)));
+                if mine_buried.contains_key(new.uid.as_str()) || local.sets.iter().chain(&cloud.sets).any(|s| s.uid == new.uid) {
+                    continue;
+                }
                 new.synced = None;
                 new.name = local.free_set_name(&new.name, None);
                 local.sets.push(new);

@@ -945,3 +945,4 @@ Sincronizado com {who}: {} nova(s), {} atualizada(s), {} apagada(s)	Synced with 
 resposta inválida	invalid answer	réponse invalide	respuesta no válida
 À procura de computadores na rede… (no computador, ligue a opção de cima)	Looking for computers on the network… (on the computer, turn on the option above)	Recherche d'ordinateurs sur le réseau… (sur l'ordinateur, activez l'option ci-dessus)	Buscando ordenadores en la red… (en el ordenador, active la opción de arriba)
 o ficheiro descarregado não é o esperado	the downloaded file is not the expected one	le fichier téléchargé n'est pas celui attendu	el archivo descargado no es el esperado
+Faltam {missing} ficheiros na cópia: não foi possível lê-los	{missing} files are missing from the backup: they could not be read	Il manque {missing} fichiers dans la sauvegarde : impossible de les lire	Faltan {missing} archivos en la copia: no se pudieron leer

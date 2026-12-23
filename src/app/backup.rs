@@ -10,9 +10,11 @@ use std::io::{Read, Write};
 pub const BACKUP_EXT: &str = "palcobackup";
 const LIB_ENTRY: &str = "palco-biblioteca.json";
 
-/// The whole library and its attached files, without any password.
-pub fn backup_zip(lib: &Library) -> Result<Vec<u8>, String> {
+/// The whole library (recycle bin too) and its attached files, without any password. Also
+/// how many files could not be read.
+pub fn backup_zip(lib: &Library) -> Result<(Vec<u8>, usize), String> {
     let lib = lib.without_secrets();
+    let mut missing = 0;
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut z = zip::ZipWriter::new(&mut buf);
@@ -20,23 +22,25 @@ pub fn backup_zip(lib: &Library) -> Result<Vec<u8>, String> {
         z.start_file(LIB_ENTRY, opt).map_err(|e| e.to_string())?;
         z.write_all(serde_json::to_string_pretty(&lib).unwrap_or_default().as_bytes()).map_err(|e| e.to_string())?;
         let mut done = std::collections::HashSet::new();
-        for s in &lib.songs {
+        for s in lib.songs.iter().chain(lib.trash.iter().map(|t| &t.song)) {
             for f in &s.files {
                 let name = crate::sync::file_name(&f.path);
                 if !done.insert(name.clone()) {
                     continue;
                 }
-                if let Ok(b) = std::fs::read(&f.path) {
-                    // pictures and sound are already compressed
-                    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
-                    z.start_file(format!("anexos/{name}"), stored).map_err(|e| e.to_string())?;
-                    z.write_all(&b).map_err(|e| e.to_string())?;
-                }
+                let Ok(b) = std::fs::read(&f.path) else {
+                    missing += 1;
+                    continue;
+                };
+                // pictures and sound are already compressed
+                let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+                z.start_file(format!("anexos/{name}"), stored).map_err(|e| e.to_string())?;
+                z.write_all(&b).map_err(|e| e.to_string())?;
             }
         }
         z.finish().map_err(|e| e.to_string())?;
     }
-    Ok(buf.into_inner())
+    Ok((buf.into_inner(), missing))
 }
 
 /// Is this a Palco backup? Then its library (attached files not yet unpacked).
@@ -81,7 +85,7 @@ impl PalcoApp {
 
     /// "Save a backup to…": the file goes where the person chooses.
     pub(super) fn save_backup_to(&mut self, now: f64) {
-        let bytes = match backup_zip(&self.lib) {
+        let (bytes, missing) = match backup_zip(&self.lib) {
             Ok(b) => b,
             Err(e) => {
                 self.toast(crate::tf!("Erro: {e}"), now);
@@ -94,6 +98,10 @@ impl PalcoApp {
             self.toast(crate::tf!("Erro: {e}"), now);
             return;
         }
+        let lacking = if missing > 0 { crate::tf!("Faltam {missing} ficheiros na cópia: não foi possível lê-los") } else { String::new() };
+        if missing > 0 {
+            self.toast(lacking.clone(), now);
+        }
         // phone: the system's save screen (Google Drive, Dropbox… when installed)
         self.next_token += 1;
         if crate::ime::save(self.next_token, &tmp.to_string_lossy(), &name, "application/zip") {
@@ -104,12 +112,13 @@ impl PalcoApp {
             let start = self.export_dir.clone().unwrap_or_default();
             if let Some(dest) = rfd::FileDialog::new().set_title(tr("Guardar cópia de segurança")).set_directory(start).set_file_name(&name).add_filter("Palco", &[BACKUP_EXT]).save_file() {
                 let msg = match std::fs::copy(&tmp, &dest) {
+                    Ok(_) if missing > 0 => lacking,
                     Ok(_) => crate::tf!("Cópia guardada em {}", dest.display()),
                     Err(e) => crate::tf!("Erro: {e}"),
                 };
-                let _ = std::fs::remove_file(&tmp);
                 self.toast(msg, now);
             }
+            let _ = std::fs::remove_file(&tmp); // our own temporary copy, also when cancelled
             return;
         }
         #[allow(unreachable_code)]
@@ -193,7 +202,15 @@ mod tests {
         lib.song_mut(a).unwrap().files.push(crate::song::Attachment { name: "folha.pdf".into(), path: sheet.to_string_lossy().into_owned(), kind: crate::sheet::FileKind::Pdf });
         lib.sets.push(library::SongSet { name: "Domingo".into(), songs: vec![a], ..Default::default() });
         lib.settings.cloud_pass = "segredo".into();
-        let z = backup_zip(&lib).unwrap();
+        let gone = crate::song::Attachment { name: "x.pdf".into(), path: dir.join("x.pdf").to_string_lossy().into_owned(), kind: crate::sheet::FileKind::Pdf };
+        lib.song_mut(a).unwrap().files.push(gone);
+        let old = dir.join("velha.pdf");
+        std::fs::write(&old, b"velha").unwrap();
+        let mut trashed = lib.songs[0].clone();
+        trashed.files[0].path = old.to_string_lossy().into_owned();
+        lib.trash.push(library::TrashItem { song: trashed, deleted: 1 });
+        let (z, missing) = backup_zip(&lib).unwrap();
+        assert_eq!(missing, 1, "said, not hidden");
         assert!(!String::from_utf8_lossy(&z).contains("segredo"));
         unpack_files(&z, &dir.join("restored")).unwrap();
         let mut back = Library::default();
@@ -202,6 +219,7 @@ mod tests {
         let p = std::path::PathBuf::from(&back.songs[0].files[0].path);
         assert!(p.starts_with(dir.join("restored")));
         assert_eq!(std::fs::read(&p).unwrap(), b"%PDF-1.4 x");
+        assert!(dir.join("restored/velha.pdf").exists());
         // a ZIP that is not a Palco backup
         assert!(read_backup(b"PK\x03\x04 nothing").is_none());
         let _ = std::fs::remove_dir_all(&dir);

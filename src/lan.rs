@@ -64,6 +64,17 @@ fn set_seen(lib: &mut Library, seen: &Base) {
     }
 }
 
+/// The deletions `lib` knows of also stand for the versions in `seen`.
+fn cover(lib: &mut Library, seen: &Base) {
+    for grave in &mut lib.deleted {
+        for v in seen.songs.get(&grave.uid).into_iter().chain(seen.sets.get(&grave.uid)) {
+            if !grave.versions.contains(v) {
+                grave.versions.insert(0, *v);
+            }
+        }
+    }
+}
+
 /// Join `theirs` into a copy of `mine`. `base`: what both had after their last sync;
 /// `answered`: what this device had sent, when `theirs` is the answer to it. The answer
 /// already decided the conflicts, so it wins, and a version of ours that lost goes to the
@@ -78,14 +89,13 @@ pub fn join(mine: &Library, theirs: &Library, base: &Base, answered: Option<&Bas
     };
     // a deletion here covers what the other device was last known to have, even if the song
     // was edited before it went; and the other way round
-    for grave in joined.deleted.iter_mut().chain(&mut other.deleted) {
-        for seen in std::iter::once(base).chain(answered) {
-            for v in seen.songs.get(&grave.uid).into_iter().chain(seen.sets.get(&grave.uid)) {
-                if !grave.versions.contains(v) {
-                    grave.versions.insert(0, *v);
-                }
-            }
-        }
+    for seen in std::iter::once(base).chain(answered) {
+        cover(&mut joined, seen);
+        cover(&mut other, seen);
+    }
+    if answered.is_none() {
+        // the computer keeps its names, or each tablet would give the song another one
+        sync::adopt_identities(&mut other, mine);
     }
     set_seen(&mut joined, base);
     set_seen(&mut other, answered.unwrap_or(base));
@@ -103,6 +113,8 @@ pub fn join(mine: &Library, theirs: &Library, base: &Base, answered: Option<&Bas
         }
     }
     set_seen(&mut joined, &cloud);
+    // what went away here, or changed name, also goes from the cloud as it was last seen
+    cover(&mut joined, &cloud);
     (joined, out)
 }
 
@@ -315,6 +327,85 @@ mod tests {
         edit(&mut pc, "A pc", "A pc 2");
         meet(&mut pc, &mut tab);
         assert_eq!(texts(&tab.lib), ["A pc 2", "B tablet"]);
+    }
+
+    /// "Sync" with the cloud: join, then send.
+    fn cloud_sync(d: &mut Device, cloud: &mut Library) {
+        sync::merge(&mut d.lib, cloud, Path::new("/x"));
+        *cloud = outgoing(&d.lib);
+        let v = sync::versions(&d.lib);
+        sync::mark_synced(&mut d.lib, &v);
+    }
+
+    #[test]
+    fn a_song_brought_in_on_each_device_stays_one_with_the_cloud_too() {
+        for cloud_on_the_tablet in [false, true] {
+            for delete in [false, true] {
+                let (mut pc, mut tab, mut cloud) = (device(&["A", "B"]), device(&["A", "B"]), Library::default());
+                cloud_sync(if cloud_on_the_tablet { &mut tab } else { &mut pc }, &mut cloud);
+                meet(&mut pc, &mut tab);
+                let d = if cloud_on_the_tablet { &mut tab } else { &mut pc };
+                if delete {
+                    let id = d.lib.songs.iter().find(|s| s.text == "A").unwrap().id;
+                    d.lib.delete_song(id);
+                } else {
+                    edit(d, "A", "A2");
+                }
+                cloud_sync(d, &mut cloud);
+                meet(&mut pc, &mut tab);
+                let left: &[&str] = if delete { &["B"] } else { &["A2", "B"] };
+                assert_eq!(texts(&cloud), left);
+                assert_eq!(texts(&pc.lib), left);
+            }
+        }
+    }
+
+    #[test]
+    fn a_song_edited_over_wifi_and_then_deleted_leaves_the_cloud() {
+        let (mut pc, mut tab, mut cloud) = (device(&["A", "B"]), device(&[]), Library::default());
+        cloud_sync(&mut pc, &mut cloud);
+        meet(&mut pc, &mut tab);
+        edit(&mut tab, "A", "A2");
+        meet(&mut pc, &mut tab);
+        let id = tab.lib.songs.iter().find(|s| s.text == "A2").unwrap().id;
+        tab.lib.delete_song(id);
+        meet(&mut pc, &mut tab);
+        cloud_sync(&mut pc, &mut cloud);
+        assert_eq!(texts(&cloud), ["B"]);
+    }
+
+    #[test]
+    fn two_tablets_with_their_own_copy_of_a_song_do_not_double_it() {
+        let (mut pc, mut a, mut b) = (device(&["A"]), device(&["A"]), device(&["A"]));
+        meet(&mut pc, &mut a);
+        meet(&mut pc, &mut b);
+        edit(&mut pc, "A", "A2");
+        meet(&mut pc, &mut a);
+        meet(&mut pc, &mut b);
+        edit(&mut a, "A2", "A3");
+        meet(&mut pc, &mut a);
+        meet(&mut pc, &mut b);
+        assert_eq!(texts(&b.lib), ["A3"]);
+    }
+
+    #[test]
+    fn trying_again_after_a_lost_answer_adds_no_more_copies() {
+        let (mut pc, mut tab) = (device(&["A", "B"]), device(&[]));
+        let mut set = SongSet::new("Domingo");
+        set.songs = vec![pc.lib.songs[0].id];
+        pc.lib.sets.push(set);
+        meet(&mut pc, &mut tab);
+        pc.lib.sets[0].notes = "pc".into();
+        tab.lib.sets[0].notes = "tablet".into();
+        edit(&mut pc, "A", "A pc");
+        edit(&mut tab, "A", "A tablet");
+        for _ in 0..3 {
+            let _lost = ask(&mut pc, &tab);
+        }
+        meet(&mut pc, &mut tab);
+        assert_eq!((pc.lib.sets.len(), pc.lib.trash.len()), (2, 1));
+        assert_eq!(tab.lib.sets.len(), 2);
+        assert!(tab.lib.sets.iter().any(|s| s.notes == "tablet"));
     }
 
     #[test]
