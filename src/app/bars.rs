@@ -90,6 +90,9 @@ impl PalcoApp {
                 }
                 // Trailing, right to left: Settings, Style, Annotations, Attachments, Organizer, Messages
                 let mut trailing = vec![(Icon::Settings, Panel::Utilities), (Icon::Sliders, Panel::Style)];
+                if self.current.is_some() {
+                    trailing.push((Icon::Edit, Panel::Editor));
+                }
                 if wide {
                     trailing.push((Icon::Annotate, Panel::Annotations));
                     trailing.push((Icon::Attach, Panel::Attachments));
@@ -267,12 +270,20 @@ impl PalcoApp {
     }
 
     pub(super) fn menubar_button(&mut self, ui: &mut Ui, r: Rect, icon: Icon, panel: Panel) {
-        let resp = ui.interact(r, Id::new(("mb", icon as u8)), Sense::click());
+        let mut resp = ui.interact(r, Id::new(("mb", icon as u8)), Sense::click());
+        if panel == Panel::Editor {
+            resp = resp.on_hover_text(tr("Editar música"));
+        }
         let active = self.panel == Some(panel);
         button_light(ui, r.shrink2(vec2(3.0, 8.0)), &resp, active);
         draw_icon(ui.painter(), icon, r.center(), if active { APP_COLOR } else { MENUBAR_FG });
         if resp.clicked() {
-            self.panel = if active { None } else { Some(panel) };
+            if panel == Panel::Editor && !active {
+                // with the open song's text
+                self.begin_edit(self.current);
+            } else {
+                self.panel = if active { None } else { Some(panel) };
+            }
             if safe_rect(ui.ctx()).width() < WIDE {
                 self.songs_open = false;
             }

@@ -106,6 +106,7 @@ impl PalcoApp {
             set_view: None,
             new_set_name: String::new(),
             editor_text: String::new(),
+            editor_drag: false,
             editor_song: None,
             import_text: String::new(),
             import_convert: true,
@@ -131,6 +132,7 @@ impl PalcoApp {
             accent_seen: -10.0,
             ime_on: false,
             set_pick: false,
+            pick_folder: None,
             set_search: String::new(),
             set_undo: None,
             placeholder_name: String::new(),
@@ -394,9 +396,20 @@ impl PalcoApp {
             Some("restore") => app.panel = Some(Panel::Restore),
             Some("web") => app.panel = Some(Panel::WebImport),
             Some("drawing") => app.drawing = true,
-            Some("editor") => {
+            Some("about") => app.panel = Some(Panel::About),
+            Some("setpick") => {
+                if let Some(i) = app.lib.sets.iter().position(|s| !s.folder && s.parent.is_none()) {
+                    app.songs_open = true;
+                    app.songs_tab = 1;
+                    app.set_view = Some(i);
+                    app.set_pick = true;
+                    app.pick_folder = app.lib.sets.iter().find(|s| s.folder && !s.songs.is_empty()).map(|s| s.name.clone());
+                }
+            }
+            Some("editor") | Some("editordrag") => {
                 let c = app.current;
                 app.begin_edit(c);
+                app.editor_drag = launch.open.as_deref() == Some("editordrag");
             }
             Some("practice") => {
                 if let Some(id) = app.lib.songs.iter().find(|s| s.text.starts_with("Canção")).map(|s| s.id) {

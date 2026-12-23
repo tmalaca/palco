@@ -6,7 +6,9 @@ mod backup;
 mod band;
 mod bars;
 mod desk;
+mod chordmove;
 mod connect;
+mod editor;
 mod extras;
 mod follower;
 mod glow;
@@ -17,6 +19,7 @@ mod panels;
 mod pcsync;
 mod present;
 mod saving;
+mod setpick;
 mod songs;
 mod stage;
 #[cfg(feature = "studio")]
@@ -163,6 +166,8 @@ pub struct PalcoApp {
     set_view: Option<usize>,
     new_set_name: String,
     editor_text: String,
+    /// the editor shows the chords as boxes to drag instead of the text
+    editor_drag: bool,
     /// song in the editor: id, uid and its text when editing began (none: a new song)
     editor_song: Option<(u64, String, String)>,
     import_text: String,
@@ -231,6 +236,8 @@ pub struct PalcoApp {
     ime_on: bool,
     /// Set/folder screen: picking songs to add, and its search text.
     set_pick: bool,
+    /// While picking songs for a set: only those of this folder.
+    pick_folder: Option<String>,
     set_search: String,
     /// Order of a set before "Ordenar"/"Baralhar", so it can be undone.
     set_undo: Option<(usize, Vec<u64>)>,

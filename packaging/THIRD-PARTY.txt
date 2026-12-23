@@ -2,5 +2,7 @@ Palco's computer version includes these libraries.
 
 ONNX Runtime — MIT License, Copyright (c) Microsoft Corporation.
 whisper.cpp / ggml — MIT License, Copyright (c) 2023-2024 The ggml authors.
+ChordMini chord model (BTC, downloaded on first use of the AI Studio) — MIT License,
+Copyright (c) 2026 ChordMini contributors (https://github.com/ptnghia-j/ChordMini).
 (The MIT License text is in LICENSE.)
 

@@ -25,15 +25,6 @@ pub(super) fn primary_button(ui: &mut Ui, label: &str, fill: Color32) -> bool {
 }
 
 impl PalcoApp {
-    pub(super) fn begin_edit(&mut self, id: Option<u64>) {
-        self.editor_song = id.and_then(|i| self.lib.song(i)).map(|s| (s.id, s.uid.clone(), s.text.clone()));
-        self.editor_text = match &self.editor_song {
-            Some((_, _, text)) => text.clone(),
-            None => tr(library::NEW_SONG_TEMPLATE).to_string(),
-        };
-        self.panel = Some(Panel::Editor);
-    }
-
     pub(super) fn panels(&mut self, ctx: &egui::Context, now: f64) {
         let Some(panel) = self.panel else { return };
         let title = match panel {
@@ -102,6 +93,8 @@ impl PalcoApp {
             Panel::WebImport => self.web_panel(ui, now),
             Panel::About => {
                 ui.label(RichText::new("Palco").size(26.0).strong());
+                ui.label(RichText::new(crate::tf!("Versão {v}", v = env!("CARGO_PKG_VERSION"))).size(15.0).color(DARK_LABEL));
+                ui.add_space(4.0);
                 ui.label(tr("Caderno de músicas para músicos: cifras, alinhamentos, transposição, capo, metrónomo e rolagem automática."));
                 ui.add_space(8.0);
                 ui.label(RichText::new(tr("As músicas ficam guardadas neste aparelho.")).color(DARK_LABEL));
@@ -139,6 +132,15 @@ impl PalcoApp {
         if menu_row(ui, tr("Copiar só a letra"), "").clicked() {
             ui.ctx().copy_text(song::to_plain_lyrics(&song.text));
             copied = Some(tr("Letra copiada"));
+        }
+        if menu_row(ui, tr("Enviar para o Cifra Club"), "›").on_hover_text(tr("Copia a cifra com os acordes por cima da letra e abre a página do Cifra Club onde se enviam cifras: cole-a lá.")).clicked() {
+            // chord sites take charts only through their own page: to paste it there
+            ui.ctx().copy_text(crate::formats::to_chords_over_lyrics(&song.text));
+            let url = "https://www.cifraclub.com.br/enviar/";
+            if !self.shot_mode && !crate::ime::open_url(url) {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+            copied = Some(tr("Cifra copiada. No Cifra Club, entre na sua conta e cole-a no campo da cifra."));
         }
         if let Some(c) = copied {
             self.toast(c, now);
@@ -977,54 +979,6 @@ impl PalcoApp {
         let words = msg.split_whitespace().count().max(1) as f32;
         let dur = (words * self.lib.settings.flash_per_word).max(2.5);
         self.flash = Some((msg, now + dur as f64));
-    }
-
-    fn editor_panel(&mut self, ui: &mut Ui, now: f64) {
-        self.revisions(ui);
-        ui.horizontal_wrapped(|ui| {
-            for (label, ins) in [("[ ]", "[]"), (tr("Verso:"), tr("\nVerso:\n")), (tr("Refrão:"), tr("\nRefrão:\n")), (tr("Ponte:"), tr("\nPonte:\n")), ("Key:", "\nKey: "), ("( )", "()")] {
-                if ui.button(label).clicked() {
-                    self.editor_text.push_str(ins);
-                }
-            }
-            if ui.button(tr("Converter acordes por cima")).on_hover_text(tr("Passa acordes escritos na linha de cima para dentro da letra")).clicked() {
-                self.editor_text = song::convert_chords_over_lyrics(&self.editor_text);
-            }
-        });
-        ui.add(egui::TextEdit::multiline(&mut self.editor_text).margin(FIELD_MARGIN).font(FontId::monospace(15.0)).desired_width(f32::INFINITY).desired_rows(22).code_editor());
-        ui.label(
-            RichText::new(tr("1.ª linha: título · 2.ª linha: artista · \"Key: G\", \"Tempo: 90\", \"Time: 4/4\", \"Capo: 2\", \"Duration: 3:30\" · secções terminam com \":\" · acordes entre [ ] · * negrito, / itálico, &red: cor, >yellow: realce"))
-                .size(12.0)
-                .color(DARK_LABEL),
-        );
-        ui.horizontal(|ui| {
-            if primary_button(ui, tr("Guardar"), APP_COLOR) {
-                self.save_editor(now);
-                self.panel = None;
-            }
-            if ui.button(tr("Cancelar")).clicked() {
-                self.panel = None;
-            }
-        });
-    }
-
-    fn save_editor(&mut self, now: f64) {
-        let text = self.editor_text.clone();
-        if text.trim().is_empty() {
-            return;
-        }
-        let had = self.lib.songs.len();
-        let id = match &self.editor_song {
-            Some((id, uid, base)) => self.lib.save_edit(*id, uid, base, text),
-            None => self.lib.add_song(text),
-        };
-        self.editor_song = self.lib.song(id).map(|s| (s.id, s.uid.clone(), s.text.clone()));
-        if self.lib.songs.len() > had {
-            self.active_set = None;
-            self.open_song(id, now);
-        }
-        self.dirty = true;
-        self.toast(tr("Música guardada"), now);
     }
 
     fn import_panel(&mut self, ui: &mut Ui, now: f64) {

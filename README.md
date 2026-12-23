@@ -17,19 +17,22 @@ time, with the projector following along), find and replace, CCLI usage report a
 |---|---|---|---|
 | ![song](screenshots/song.png) | ![library](screenshots/library.png) | ![stage](screenshots/stage-mode.png) | ![settings](screenshots/settings-french.png) |
 
-## Palco 0.5.0 beta
+## Palco 0.5.5 beta
 
 This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/86311da).
 [Beta downloads](https://github.com/tmalaca/palco/releases) · [Site source](site/index.html)
 
-### New in the 0.5.0 beta
+### New in the 0.5.5 beta
 
-These come from [the original Palco 0.4.0 and 0.5.0](https://github.com/cp1975-byte/palco), fitted to this edition.
+These come from [the original Palco 0.4.0 to 0.5.5](https://github.com/cp1975-byte/palco), fitted to this edition.
 
 - **Computer and tablet** (Utilities): the same songs, sets and attachments on both over the Wi-Fi, without a cloud. On the computer turn on "Let other devices sync with this one", which is off at first, and type its 6-digit code on the tablet. A song changed on both sides keeps the computer's version, and the other goes to the recycle bin. The connection is not encrypted: use a network you trust. Both devices need this edition.
-- **AI Studio** (Mac and Windows): turns an MP3 or WAV into a chord chart, on the computer itself. The first use downloads two models, some 640 MB. A link works only if yt-dlp is installed on the computer; Palco does not download programs.
+- **AI Studio** (Mac and Windows): turns an MP3 or WAV into a chord chart, on the computer itself. Before the song is created, drag each chord to its syllable. The first use downloads three models, some 650 MB. A link works only if yt-dlp is installed on the computer; Palco does not download programs.
 - **Backups in one file** for Google Drive, Dropbox or any folder: songs, sets, sheets and tracks, without passwords. Restore ▸ "from a file" brings it back.
 - **OnSong backups** (`.backup`) bring their sets and books too.
+- **Move chords by dragging them** in the song editor, with the mouse or a finger: tap a letter to put a chord there, or a chord to change or delete it.
+- **Sets**: pick songs folder by folder, and use a song's menu (hold it, or right-click) to edit it, mark it as favourite or add it to other sets and folders. On wide screens a wrench in the top bar edits the open song.
+- **Send to Cifra Club** (Share): copies the chart with the chords above the lyrics and opens the site's page, to paste it there.
 - **Sharps or flats**: keep the chords as written, or show them all with flats or all with sharps.
 - **Choose the language** the first time the app opens.
 
@@ -155,9 +158,9 @@ phone's app settings if it is not asked for).
 ## Computer: AI Studio and sync
 
 The AI Studio is in the Mac and Windows packages. To build it, add `--features studio`: it needs cmake,
-a C++ compiler and libclang (`LIBCLANG_PATH`). On first use it downloads two models (about 640 MB), checked by
-SHA-256, into `modelos` in the app's data folder: MDX-Net "Voc_FT" (voice separation, run with ONNX Runtime) and
-Whisper large-v3-turbo (words, run with whisper.cpp). Everything then works offline, on the processor.
+a C++ compiler and libclang (`LIBCLANG_PATH`). On first use it downloads three models (about 650 MB), checked by
+SHA-256, into `modelos` in the app's data folder: MDX-Net "Voc_FT" (voice separation) and ChordMini BTC (chords), both
+run with ONNX Runtime, and Whisper large-v3-turbo (words, run with whisper.cpp). Everything then works offline, on the processor.
 `PALCO_TIMES=1` prints how long each stage takes. Links are fetched with
 [yt-dlp](https://github.com/yt-dlp/yt-dlp), if it is installed on the computer (YouTube also needs Deno or Node).
 Palco downloads no programs. Only use recordings you have the right to use.
@@ -185,7 +188,7 @@ Live check of the internet import (needs network): `cargo test --lib live_ -- --
 
 ## Credits
 
-- AI Studio: [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT).
+- AI Studio: [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT); the chord model from [ChordMini](https://github.com/ptnghia-j/ChordMini) (MIT).
 - Backups from other apps are read with [SQLite](https://sqlite.org) (public domain) through [rusqlite](https://github.com/rusqlite/rusqlite) (MIT).
 - [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).
 - [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) typeface by The Bricolage Grotesque Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/BricolageGrotesque-LICENSE.txt`).

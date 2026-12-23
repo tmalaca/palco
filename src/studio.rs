@@ -117,6 +117,8 @@ pub struct Analysis {
     /// pitch-class energy of the band per beat, and where each of those beats starts
     pub chroma: Vec<[f32; 12]>,
     pub chroma_t: Vec<f32>,
+    /// where sung syllables start in the voice: (time, strength)
+    pub onsets: Vec<(f32, f32)>,
 }
 
 /// Time step of `peaks` and `voice`.
@@ -260,6 +262,65 @@ fn onset_envelope(x: &[f32]) -> Vec<f32> {
     out.iter().map(|v| v / sd).collect()
 }
 
+/// Time step of the voice's syllable search.
+const SYL_DT: f32 = 0.01;
+
+/// Where sung syllables start in the separated voice: (time, strength).
+/// A syllable is a new vowel: sound in the vowel range (200–4000 Hz) that
+/// rises, or whose colour changes, after a dip or a consonant.
+pub fn voice_onsets(voice: &[f32], rate: u32) -> Vec<(f32, f32)> {
+    let hop = ((rate as f32 * SYL_DT) as usize).max(1);
+    let n = if rate > 30_000 { 2048 } else { 1024 };
+    let spec = spectra(voice, n, hop);
+    if spec.len() < 3 {
+        return Vec::new();
+    }
+    let bin = |hz: f32| ((hz / rate as f32 * n as f32) as usize).min(n / 2);
+    let (lo, hi) = (bin(200.0), bin(4000.0));
+    // loudness of the vowel range, in dB, and how much new sound comes in
+    let energy: Vec<f32> = spec.iter().map(|s| 10.0 * (s[lo..hi].iter().map(|m| m * m).sum::<f32>() + 1e-9).log10()).collect();
+    let loud = percentile(&energy, 0.9);
+    let mut flux = vec![0f32; spec.len()];
+    for f in 1..spec.len() {
+        let (a, b) = (&spec[f], &spec[f - 1]);
+        flux[f] = (lo..hi).map(|k| ((1.0 + 100.0 * a[k]).ln() - (1.0 + 100.0 * b[k]).ln()).max(0.0)).sum::<f32>();
+    }
+    // a frame's rise in loudness over the next 40 ms against the 40 ms before
+    let rise: Vec<f32> = (0..energy.len())
+        .map(|f| {
+            let before = energy[f.saturating_sub(4)..f.max(1)].iter().cloned().fold(f32::MAX, f32::min);
+            let after = energy[f..(f + 4).min(energy.len())].iter().cloned().fold(f32::MIN, f32::max);
+            (after - before).max(0.0)
+        })
+        .collect();
+    let fsd = (flux.iter().map(|v| v * v).sum::<f32>() / flux.len() as f32).sqrt().max(1e-6);
+    let score: Vec<f32> = (0..flux.len()).map(|f| flux[f] / fsd + rise[f] / 4.0).collect();
+    // peaks: the highest within 60 ms, above the local level, with the voice heard just after
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    for f in 1..score.len() - 1 {
+        let (a, b) = (f.saturating_sub(6), (f + 7).min(score.len()));
+        if score[a..b].iter().any(|v| *v > score[f]) || score[f] <= 0.0 {
+            continue;
+        }
+        let (wa, wb) = (f.saturating_sub(50), (f + 50).min(score.len()));
+        let local = mean(&score[wa..wb]);
+        let heard = energy[f..(f + 8).min(energy.len())].iter().cloned().fold(f32::MIN, f32::max) > loud - 30.0;
+        if score[f] > 1.1 * local + 0.3 && heard {
+            let t = f as f32 * SYL_DT + n as f32 / 2.0 / rate as f32 - 0.5 * SYL_DT;
+            if let Some(last) = out.last_mut() {
+                if t - last.0 < 0.07 {
+                    if score[f] > last.1 {
+                        *last = (t, score[f]);
+                    }
+                    continue;
+                }
+            }
+            out.push((t, score[f]));
+        }
+    }
+    out
+}
+
 fn autocorr(env: &[f32], lag: f32) -> f32 {
     let l0 = lag.floor() as usize;
     let t = lag - l0 as f32;
@@ -286,7 +347,22 @@ fn estimate_tempo(env: &[f32], fps: f32) -> f32 {
         }
         bpm += 0.5;
     }
+    // a slow pulse with the half beat as clear: the beat is the faster one
+    // (finer chord changes; the chart shows the tempo musicians count)
+    let lag = fps * 60.0 / best.1;
+    let ratio = env_ratio(autocorr(env, lag / 2.0), autocorr(env, lag));
+    if best.1 < 80.0 && ratio >= 0.35 {
+        return best.1 * 2.0;
+    }
     best.1
+}
+
+fn env_ratio(a: f32, b: f32) -> f32 {
+    if b > 1e-9 {
+        a / b
+    } else {
+        0.0
+    }
 }
 
 /// Beat times: the hits that best keep to the tempo (dynamic programming).
@@ -304,7 +380,9 @@ fn track_beats(env: &[f32], fps: f32, bpm: f32) -> Vec<f32> {
         if i > lo {
             for prev in i.saturating_sub(hi)..=i - lo {
                 let d = (i - prev) as f32 / p;
-                let s = score[prev] - 100.0 * d.ln().powi(2) * 0.04;
+                // keeping close to the tempo matters: a looser walk slides onto
+                // off-beat accents (3+3+2 rhythms gave two thirds of the tempo)
+                let s = score[prev] - 20.0 * d.ln().powi(2);
                 if back[prev] != usize::MAX || prev < hi {
                     if best.1 == usize::MAX || s > best.0 {
                         best = (s, prev);
@@ -483,6 +561,72 @@ fn in_key(s: usize, key: (usize, bool)) -> f32 {
     usual
 }
 
+/// Songs repeat: a beat whose surroundings sound like another stretch of the
+/// song (a chorus coming back) takes the other's chord evidence too, so the
+/// repeats agree and one muddy pass is outvoted by the clear ones.
+fn with_repeats(scores: &[[f32; N_STATES]], tb: &[[f32; 12]], bb: &[[f32; 12]]) -> Vec<[f32; N_STATES]> {
+    let n = scores.len();
+    // 9 beats around each beat; up to 6 other stretches alike enough
+    let (half, thr, top) = (4usize, 0.7f32, 6usize);
+    if n < 4 * half {
+        return scores.to_vec();
+    }
+    // each beat's chroma, scaled to 1
+    let unit: Vec<[f32; 12]> = tb
+        .iter()
+        .zip(bb)
+        .map(|(t, b)| {
+            let mut c = [0f32; 12];
+            for k in 0..12 {
+                c[k] = t[k] + 0.5 * b[k];
+            }
+            let m = mean(&c);
+            for v in c.iter_mut() {
+                *v -= m;
+            }
+            let l = c.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
+            c.map(|v| v / l)
+        })
+        .collect();
+    let dot = |a: usize, b: usize| (0..12).map(|k| unit[a][k] * unit[b][k]).sum::<f32>();
+    // how alike the stretches around i and j are
+    let ctx = |i: usize, j: usize| -> f32 {
+        let mut s = 0.0;
+        let mut c = 0;
+        for d in -(half as isize)..=(half as isize) {
+            let (a, b) = (i as isize + d, j as isize + d);
+            if a >= 0 && b >= 0 && (a as usize) < n && (b as usize) < n {
+                s += dot(a as usize, b as usize);
+                c += 1;
+            }
+        }
+        if c == 0 { 0.0 } else { s / c as f32 }
+    };
+    let mut out = scores.to_vec();
+    for i in 0..n {
+        let mut near: Vec<(f32, usize)> = (0..n).filter(|j| j.abs_diff(i) >= 2 * half).map(|j| (ctx(i, j), j)).filter(|x| x.0 > thr).collect();
+        near.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // one match per stretch: not the neighbours of a match already taken
+        let mut taken: Vec<usize> = Vec::new();
+        for (_, j) in near {
+            if taken.iter().all(|t| t.abs_diff(j) > half) {
+                taken.push(j);
+                if taken.len() >= top {
+                    break;
+                }
+            }
+        }
+        if taken.is_empty() {
+            continue;
+        }
+        let w = 1.0 / (1 + taken.len()) as f32;
+        for s in 0..N_STATES {
+            out[i][s] = w * (scores[i][s] + taken.iter().map(|j| scores[*j][s]).sum::<f32>());
+        }
+    }
+    out
+}
+
 /// The most likely chord per beat (Viterbi): changing costs `change`
 /// (less on a downbeat), chords of the key are favoured.
 fn viterbi(scores: &[[f32; N_STATES]], key: Option<(usize, bool)>, change: f32, downbeat: Option<(usize, usize)>) -> Vec<usize> {
@@ -498,7 +642,7 @@ fn viterbi(scores: &[[f32; N_STATES]], key: Option<(usize, bool)>, change: f32, 
     }
     for i in 1..n {
         let pen = match downbeat {
-            Some((m, ph)) if m > 0 && i % m == ph % m => change * 0.35,
+            Some((m, ph)) if m > 0 && i % m == ph % m => change * 0.1,
             Some(_) => change * 1.3,
             None => change,
         };
@@ -579,6 +723,12 @@ pub struct ChordResult {
 }
 
 pub fn detect_chords(x: &[f32], rate: u32, beats: &[f32], duration: f32) -> ChordResult {
+    detect_chords_with(x, rate, beats, duration, None)
+}
+
+/// With the ChordMini model's chances (`model`) the chords come from it; the
+/// band's pitch classes still find the repeats, the key and the bar lines.
+pub fn detect_chords_with(x: &[f32], rate: u32, beats: &[f32], duration: f32, model: Option<&FrameChords>) -> ChordResult {
     let mono = resample_mono(x, rate, CHROMA_RATE);
     let (tr, bs) = chroma(&mono);
     let mut bounds = vec![0.0];
@@ -588,7 +738,11 @@ pub fn detect_chords(x: &[f32], rate: u32, beats: &[f32], duration: f32) -> Chor
     let bb = per_beat(&bs, &bounds);
     let energy: Vec<f32> = tb.iter().map(|c| c.iter().sum::<f32>()).collect();
     let quiet_level = percentile(&energy, 0.9) * 0.08;
-    let scores: Vec<[f32; N_STATES]> = tb.iter().zip(&bb).zip(&energy).map(|((t, b), e)| beat_scores(t, b, *e < quiet_level)).collect();
+    let scores: Vec<[f32; N_STATES]> = match model {
+        Some(fc) if !fc.probs.is_empty() => model_scores(fc, &bounds),
+        _ => tb.iter().zip(&bb).zip(&energy).map(|((t, b), e)| beat_scores(t, b, *e < quiet_level)).collect(),
+    };
+    let scores = with_repeats(&scores, &tb, &bb);
     let mut sum = [0f32; 12];
     for c in &tb {
         for k in 0..12 {
@@ -633,6 +787,114 @@ pub fn detect_chords(x: &[f32], rate: u32, beats: &[f32], duration: f32) -> Chor
         .collect();
     bounds.pop();
     ChordResult { spans, key, meter, downbeat, chroma, chroma_t: bounds }
+}
+
+// ------------------------------------------------------------ ChordMini (learned chords)
+
+/// What the ChordMini model hears: the constant-Q spectrum librosa gives
+/// for `cqt(sr=22050, hop_length=2048, fmin=C1, n_bins=144, bins_per_octave=24)`,
+/// as log(|C| + 1e-6), one row per frame (every `CQT_DT` seconds).
+pub const CQT_BINS: usize = 144;
+pub const CQT_DT: f32 = 2048.0 / 22_050.0;
+
+pub fn cqt_features(x: &[f32], rate: u32) -> Vec<[f32; CQT_BINS]> {
+    // worked out at 11025 Hz (hop 1024), one octave at a time, each lower
+    // octave on a signal halved again (as librosa does)
+    const R0: f32 = 11_025.0;
+    const BPO: usize = 24;
+    let mut y = resample_mono(x, rate, R0 as u32);
+    if y.is_empty() {
+        return Vec::new();
+    }
+    let frames = 1 + y.len() / 1024;
+    let mut out = vec![[0f32; CQT_BINS]; frames];
+    let r = 2f32.powf(2.0 / BPO as f32);
+    let q = (r + 1.0) / (r - 1.0);
+    let fmin = 32.703_197_f32;
+    for o in 0..CQT_BINS / BPO {
+        let rate_o = R0 / (1u32 << o) as f32;
+        let hop = 1024usize >> o;
+        let n = y.len() as isize;
+        for k in CQT_BINS - BPO * (o + 1)..CQT_BINS - BPO * o {
+            let f = fmin * 2f32.powf(k as f32 / BPO as f32);
+            let l_full = q * R0 / f;
+            let l = l_full / (1u32 << o) as f32;
+            let (a, b) = ((-l / 2.0).floor() as isize, (l / 2.0).floor() as isize);
+            let len = (b - a) as usize;
+            let mut wsum = 0.0f32;
+            let kern: Vec<(f32, f32)> = (0..len)
+                .map(|m| {
+                    let w = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * m as f32 / len as f32).cos();
+                    wsum += w;
+                    let ph = 2.0 * std::f32::consts::PI * f * (a + m as isize) as f32 / rate_o;
+                    (w * ph.cos(), w * ph.sin())
+                })
+                .collect();
+            // librosa's scaling: the same level whatever the length
+            let scale = std::f32::consts::SQRT_2 * l_full.sqrt() / wsum.max(1e-9);
+            for (t, row) in out.iter_mut().enumerate() {
+                let c = (t * hop) as isize;
+                let (mut re, mut im) = (0.0f32, 0.0f32);
+                let from = (c + a).max(0);
+                let to = (c + b).min(n);
+                for i in from..to {
+                    let (kr, ki) = kern[(i - c - a) as usize];
+                    let v = y[i as usize];
+                    re += v * kr;
+                    im += v * ki;
+                }
+                row[k] = ((re * re + im * im).sqrt() * scale + 1e-6).ln();
+            }
+        }
+        if hop.is_multiple_of(2) {
+            y = resample_mono(&y, 2, 1);
+        }
+    }
+    out
+}
+
+/// The model's 170 answers per frame folded into ours: each root's major-like
+/// chords (major, 7, maj7, 6, sus, aug) and minor-like ones (minor, m7, dim…);
+/// "no chord" and "other" go to the last state.
+pub fn chordmini_states(p: &[f32]) -> [f32; N_STATES] {
+    // per root, in the model's order: min maj dim aug min6 maj6 min7 minmaj7 maj7 7 dim7 hdim7 sus2 sus4
+    const MINOR: [bool; 14] = [true, false, true, false, true, false, true, true, false, false, true, true, false, false];
+    let mut s = [0f32; N_STATES];
+    for (i, v) in p.iter().enumerate().take(170) {
+        if i >= 168 {
+            s[24] += v;
+        } else {
+            let (root, q) = (i / 14, i % 14);
+            s[if MINOR[q] { 12 + root } else { root }] += v;
+        }
+    }
+    s
+}
+
+/// The model's chord chances, one row per `dt` seconds.
+pub struct FrameChords {
+    pub dt: f32,
+    pub probs: Vec<[f32; N_STATES]>,
+}
+
+/// Per beat, the model's average chances (scaled like `beat_scores`).
+fn model_scores(fc: &FrameChords, bounds: &[f32]) -> Vec<[f32; N_STATES]> {
+    let n = fc.probs.len();
+    bounds
+        .windows(2)
+        .map(|w| {
+            let a = ((w[0] / fc.dt).round() as usize).min(n.saturating_sub(1));
+            let b = ((w[1] / fc.dt).round() as usize).clamp(a + 1, n.max(a + 1));
+            let mut s = [0f32; N_STATES];
+            for p in fc.probs.iter().take(b).skip(a) {
+                for k in 0..N_STATES {
+                    s[k] += p[k];
+                }
+            }
+            let c = (b - a).min(n.saturating_sub(a)).max(1) as f32;
+            s.map(|v| 2.0 * v / c)
+        })
+        .collect()
 }
 
 /// Tempo (BPM) and beat times of a recording.
@@ -1484,19 +1746,84 @@ pub fn syllable_starts(w: &str) -> Vec<usize> {
     starts
 }
 
-/// The syllable of `w` being sung at time `t` (its byte offset): short
-/// syllables first, a held word holds its last one.
-fn syllable_at(w: &Word, t: f32) -> usize {
-    let text = w.text.trim();
-    let syl = syllable_starts(text);
+/// When each syllable of `w` is sung: (byte offset, time). The syllable
+/// starts heard in the voice (`onsets`) are matched to the syllables in
+/// order, near where an even spread would put them; a syllable with no
+/// start heard goes between its neighbours. `until` is when the next word
+/// starts, `after` when the last syllable before it was sung.
+pub fn syllable_times(w: &Word, after: f32, until: Option<f32>, onsets: &[(f32, f32)]) -> Vec<(usize, f32)> {
+    let syl = syllable_starts(w.text.trim());
     let n = syl.len();
-    if n <= 1 || t <= w.start {
-        return 0;
+    let end = until.map(|u| u.min(w.end.max(w.start + 0.05))).unwrap_or(w.end).max(w.start + 0.05);
+    // the first syllable: the voice start nearest the word's start
+    let t0 = onsets
+        .iter()
+        .filter(|o| o.0 >= (w.start - 0.1).max(after + 0.06) && o.0 <= (w.start + 0.15).min(end - 0.02))
+        .min_by(|a, b| (a.0 - w.start).abs().total_cmp(&(b.0 - w.start).abs()))
+        .map(|o| o.0)
+        .unwrap_or(w.start);
+    if n <= 1 {
+        return vec![(0, t0)];
     }
-    let dur = (w.end - w.start).max(0.05);
+    let dur = (end - t0).max(0.05);
+    // short syllables first, a held word holds its last one
     let step = if dur > 0.3 * n as f32 + 0.3 { 0.22 } else { dur / n as f32 };
-    let k = (((t - w.start) / step) as usize).min(n - 1);
-    syl[k]
+    let expect = |k: usize| t0 + k as f32 * step;
+    let heard: Vec<(f32, f32)> = onsets.iter().copied().filter(|o| o.0 > t0 + 0.06 && o.0 < end - 0.03).collect();
+    let cand: Vec<f32> = heard.iter().map(|o| o.0).collect();
+    // best ordered matching of syllables 1..n to the starts heard: the even
+    // spread is only a weak guess, a clear start left over costs more than a faint one
+    const MISS: f32 = 0.3;
+    let leave = |j: usize| 0.08 * (heard[j].1 / 5.0).clamp(0.3, 1.5);
+    let (s, m) = (n - 1, cand.len());
+    let mut cost = vec![vec![f32::MAX; m + 1]; s + 1];
+    let mut from = vec![vec![0u8; m + 1]; s + 1];
+    for j in 0..=m {
+        cost[0][j] = if j == 0 { 0.0 } else { cost[0][j - 1] + leave(j - 1) };
+    }
+    for k in 1..=s {
+        cost[k][0] = k as f32 * MISS;
+        from[k][0] = 1;
+        for j in 1..=m {
+            let skip_start = cost[k][j - 1] + leave(j - 1);
+            let skip_syl = cost[k - 1][j] + MISS;
+            let take = cost[k - 1][j - 1] + 0.3 * (cand[j - 1] - expect(k)).abs();
+            let (best, f) = if take <= skip_start && take <= skip_syl { (take, 2) } else if skip_syl <= skip_start { (skip_syl, 1) } else { (skip_start, 0) };
+            cost[k][j] = best;
+            from[k][j] = f;
+        }
+    }
+    let mut times: Vec<Option<f32>> = vec![None; n];
+    times[0] = Some(t0);
+    let (mut k, mut j) = (s, m);
+    while k > 0 {
+        match from[k][j] {
+            2 => {
+                times[k] = Some(cand[j - 1]);
+                k -= 1;
+                j -= 1;
+            }
+            1 => k -= 1,
+            _ => j -= 1,
+        }
+    }
+    // syllables with no start heard: spread between the known ones
+    let known: Vec<(usize, f32)> = times.iter().enumerate().filter_map(|(k, t)| t.map(|t| (k, t))).collect();
+    let mut out = Vec::with_capacity(n);
+    for k in 0..n {
+        let t = match times[k] {
+            Some(t) => t,
+            None => {
+                let (pk, pt) = known.iter().rev().find(|x| x.0 < k).copied().unwrap_or((0, t0));
+                match known.iter().find(|x| x.0 > k) {
+                    Some(&(nk, nt)) => pt + (nt - pt) * (k - pk) as f32 / (nk - pk) as f32,
+                    None => pt + (k - pk) as f32 * step.min((end - pt) / (n - pk) as f32),
+                }
+            }
+        };
+        out.push((syl[k], t));
+    }
+    out
 }
 
 fn section_of_exact(secs: &[Section], t: f32) -> Option<usize> {
@@ -1541,6 +1868,9 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
             if near != strict && !starts_phrase { strict } else { near }
         })
         .collect();
+    // a chord is written where it changes only: one still sounding from the
+    // last line (or the last part) is not written again
+    let mut last_chord: Option<String> = None;
     for (si, sec) in a.sections.iter().enumerate() {
         out += &format!("\n{}:\n", titles[si]);
         // chords sounding in this part (the one already sounding at its start too)
@@ -1556,6 +1886,7 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
             let line: Vec<String> = chords.iter().map(|c| format!("[{}]", c.1)).collect();
             if !line.is_empty() {
                 out += &format!("{}\n", line.join(" "));
+                last_chord = chords.last().map(|c| c.1.clone());
             }
             continue;
         }
@@ -1568,36 +1899,58 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
         // (word, byte offset in it) -> (time, chord)
         let mut at: std::collections::BTreeMap<(usize, usize), (f32, String)> = std::collections::BTreeMap::new();
         let mut trailing: Vec<String> = Vec::new();
+        // every syllable of the part and when it is sung
+        let mut syls: Vec<((usize, usize), f32)> = Vec::new();
+        for (p, &i) in in_sec.iter().enumerate() {
+            let until = in_sec.get(p + 1).map(|n| a.words[*n].start);
+            let after = syls.last().map(|x| x.1).unwrap_or(f32::MIN);
+            syls.extend(syllable_times(&a.words[i], after, until, &a.onsets).into_iter().map(|(off, t)| ((i, off), t)));
+        }
+        let syl_time: std::collections::HashMap<(usize, usize), f32> = syls.iter().copied().collect();
+        // a syllable sung on the change (or pushed a little before it) takes it,
+        // even in the middle of a word
+        let early_win = (0.5 * beat).clamp(0.2, 0.35);
         for (t, c) in &chords {
             let tt = t + lead;
             let first_word = in_sec[0];
-            // word times wobble by about 0.2 s: a word starting that close to
-            // the change takes it on its first syllable
-            let near = in_sec
+            let on_it = syls
                 .iter()
-                .copied()
-                .filter(|i| (a.words[*i].start - t).abs() <= 0.25)
-                .min_by(|x, y| (a.words[*x].start - t).abs().total_cmp(&(a.words[*y].start - t).abs()));
-            let slot = if let Some(i) = near {
-                Some((i, 0))
-            } else { match in_sec.iter().rposition(|i| a.words[*i].start <= tt) {
-                None => Some((first_word, 0)),
-                Some(p) => {
-                    let i = in_sec[p];
-                    let w = &a.words[i];
-                    let next = in_sec.get(p + 1).copied();
-                    let finished = tt >= w.end - 0.05;
-                    // a change at the end of a line that leads into the next one
-                    let into_next = last_in_line.contains(&i) && next.is_some_and(|n| a.words[n].start - tt < beat);
-                    match next {
-                        Some(n) if finished || into_next => Some((n, 0)),
-                        None if finished && tt > w.end + beat => None,
-                        _ => Some((i, syllable_at(w, tt))),
+                .filter(|(_, s)| *s >= t - early_win && *s <= t + 0.22)
+                // a little early is likelier than late: singers push
+                .min_by(|x, y| {
+                    let d = |s: f32| if s < *t { (t - s) * 0.8 } else { s - t };
+                    d(x.1).total_cmp(&d(y.1))
+                })
+                .map(|x| x.0);
+            let slot = if let Some(k) = on_it {
+                Some(k)
+            } else {
+                match in_sec.iter().rposition(|i| a.words[*i].start <= tt) {
+                    None => Some((first_word, 0)),
+                    Some(p) => {
+                        let i = in_sec[p];
+                        let w = &a.words[i];
+                        let next = in_sec.get(p + 1).copied();
+                        let finished = tt >= w.end - 0.05;
+                        // a change at the end of a line that leads into the next one
+                        let into_next = last_in_line.contains(&i) && next.is_some_and(|n| a.words[n].start - tt < beat);
+                        match next {
+                            Some(n) if finished || into_next => Some((n, 0)),
+                            None if finished && tt > w.end + beat => None,
+                            // a held word: the syllable being held when the chord changes
+                            _ => Some((i, syls.iter().filter(|x| x.0 .0 == i && x.1 <= tt).last().map(|x| x.0 .1).unwrap_or(0))),
+                        }
                     }
                 }
-            } };
+            };
             match slot {
-                Some(k) => {
+                Some(mut k) => {
+                    // two changes on one syllable: the later one goes to the next
+                    if at.contains_key(&k) {
+                        if let Some(n) = syls.iter().position(|x| x.0 == k).and_then(|p| syls.get(p + 1)) {
+                            k = n.0;
+                        }
+                    }
                     at.insert(k, (*t, c.clone()));
                 }
                 None => trailing.push(c.clone()),
@@ -1609,9 +1962,10 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
             if at.contains_key(&(f, 0)) {
                 continue;
             }
-            let t0 = a.words[f].start;
-            // a change just after the line starts moves to its start
-            let early = at.range((f, 0)..(f, usize::MAX)).next().map(|(k, v)| (*k, v.clone())).filter(|(_, v)| v.0 - t0 < 0.35);
+            let t0 = syl_time.get(&(f, 0)).copied().unwrap_or(a.words[f].start);
+            // a change a hair after the line starts moves to its start (one on
+            // a later syllable of the first word stays there)
+            let early = at.range((f, 0)..(f, usize::MAX)).next().map(|(k, v)| (*k, v.clone())).filter(|(_, v)| v.0 - t0 < 0.12);
             match early {
                 Some((k, v)) => {
                     at.remove(&k);
@@ -1629,14 +1983,13 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
                 continue;
             }
             let mut line = String::new();
-            let mut last_chord: Option<String> = None;
             for i in idx {
                 let text = a.words[i].text.trim();
                 let mut from = 0;
                 for ((_, off), (_, c)) in at.range((i, 0)..(i, usize::MAX)) {
                     let off = (*off).min(text.len());
                     line += &text[from..off];
-                    if last_chord.as_deref() != Some(c.as_str()) || off == 0 && from == 0 && line.trim().is_empty() {
+                    if last_chord.as_deref() != Some(c.as_str()) {
                         line += &format!("[{c}]");
                     }
                     last_chord = Some(c.clone());
@@ -1651,6 +2004,7 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
         if !trailing.is_empty() {
             let line: Vec<String> = trailing.iter().map(|c| format!("[{c}]")).collect();
             out += &format!("{}\n", line.join(" "));
+            last_chord = trailing.last().cloned();
         }
     }
     out
@@ -1661,6 +2015,11 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
 /// Analyse a song from its mix, its voice (if separated) and the sung words.
 /// `mix` and `voice` are mono at `rate`.
 pub fn analyse(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Word>) -> Analysis {
+    analyse_with(mix, voice, rate, words, None)
+}
+
+/// `model`: the ChordMini model's chord chances for the recording, when it ran.
+pub fn analyse_with(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Word>, model: Option<&FrameChords>) -> Analysis {
     let duration = mix.len() as f32 / rate.max(1) as f32;
     let (tempo, beats) = detect_beats(mix, rate);
     // chords from the band without the voice when we have it
@@ -1668,7 +2027,7 @@ pub fn analyse(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Word>) 
         Some(v) => mix.iter().zip(v).map(|(m, v)| m - v).collect(),
         None => mix.to_vec(),
     };
-    let cr = detect_chords(&band, rate, &beats, duration);
+    let cr = detect_chords_with(&band, rate, &beats, duration, model);
     let peaks = levels(mix, rate);
     let voice_lv = match voice {
         Some(v) => levels(v, rate),
@@ -1699,6 +2058,7 @@ pub fn analyse(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Word>) 
         voice: voice_lv,
         chroma: cr.chroma,
         chroma_t: cr.chroma_t,
+        onsets: voice.map(|v| voice_onsets(v, rate)).unwrap_or_default(),
     };
     let (secs, found) = find_sections(&a);
     a.sections = secs;
@@ -1901,19 +2261,56 @@ mod tests {
         assert_eq!(pieces("traz,"), ["traz,"]);
         assert_eq!(pieces("Fala-me"), ["Fa", "la-", "me"]);
         assert_eq!(pieces("amazing"), ["a", "ma", "zing"]);
-        // a held word takes the chord on its held (last) syllable
+        // with no voice heard: short syllables first, the last one held
         let w = Word { text: "lembrávamos".into(), start: 10.0, end: 12.0, brk: 0 };
-        assert_eq!(syllable_at(&w, 11.5), "lembráva".len());
-        assert_eq!(syllable_at(&w, 10.0), 0);
+        let st = syllable_times(&w, f32::MIN, None, &[]);
+        assert_eq!(st.iter().map(|x| x.0).collect::<Vec<_>>(), [0, "lem".len(), "lembrá".len(), "lembráva".len()]);
+        assert!(st.windows(2).all(|p| p[1].1 > p[0].1) && st[3].1 < 11.0, "{st:?}");
     }
 
     #[test]
-    fn every_line_starts_with_a_chord_and_changes_fall_mid_word() {
+    fn syllables_take_the_starts_heard_in_the_voice() {
+        // "chocolatinho" sung unevenly: a long "co", then quick syllables
+        let w = Word { text: "chocolatinho".into(), start: 1.0, end: 3.0, brk: 0 };
+        let heard = [(1.05, 5.0), (1.2, 4.0), (2.0, 6.0), (2.25, 5.0), (2.5, 4.0), (2.9, 1.0)];
+        let st = syllable_times(&w, f32::MIN, Some(3.0), &heard);
+        let times: Vec<f32> = st.iter().map(|x| x.1).collect();
+        assert_eq!(times, [1.05, 1.2, 2.0, 2.25, 2.5], "{st:?}");
+        // a start the last word already used is not taken again
+        let w2 = Word { text: "uma".into(), start: 1.1, end: 1.6, brk: 0 };
+        assert_eq!(syllable_times(&w2, 1.05, None, &[(1.05, 5.0), (1.4, 5.0)]).iter().map(|x| x.1).collect::<Vec<_>>(), [1.1, 1.4]);
+    }
+
+    #[test]
+    fn a_chord_change_in_the_middle_of_a_word_lands_on_its_syllable() {
+        let words = vec![
+            Word { text: "o".into(), start: 0.5, end: 1.0, brk: 0 },
+            Word { text: "chocolatinho".into(), start: 1.0, end: 3.0, brk: 0 },
+            Word { text: "doce".into(), start: 3.0, end: 3.8, brk: 0 },
+        ];
+        // an even spread would put 2.0 s on "co"; the voice says "la" starts there
+        let a = Analysis {
+            duration: 4.0,
+            tempo: 120.0,
+            meter: 4,
+            key: (0, false),
+            chords: vec![ChordSpan { start: 0.0, end: 2.0, root: 0, minor: false }, ChordSpan { start: 2.0, end: 4.0, root: 7, minor: false }],
+            words,
+            sections: vec![Section { start: 0.0, end: 4.0, part: Part::Verse }],
+            onsets: vec![(0.52, 5.0), (1.05, 5.0), (1.2, 4.0), (2.0, 6.0), (2.25, 5.0), (2.5, 4.0), (3.02, 5.0), (3.4, 4.0)],
+            ..Default::default()
+        };
+        let t = chart(&a, "x", "", |p| p.name().to_string());
+        assert!(t.contains("[C]o choco[G]latinho doce"), "{t}");
+    }
+
+    #[test]
+    fn a_chord_is_written_only_where_it_changes() {
         let mut words = Vec::new();
         for (k, t) in ["Um", "dia", "eu", "vou", "Outro", "dia", "eu", "fico"].iter().enumerate() {
             words.push(Word { text: t.to_string(), start: 1.0 + k as f32 * 0.5, end: 1.5 + k as f32 * 0.5, brk: if k % 4 == 0 { 1 } else { 0 } });
         }
-        // G for both lines, D changes on the second syllable of "fico"
+        // G for both lines (written once), D changes on the second syllable of "fico"
         let a = Analysis {
             duration: 6.0,
             tempo: 120.0,
@@ -1925,7 +2322,7 @@ mod tests {
             ..Default::default()
         };
         let t = chart(&a, "x", "", |p| p.name().to_string());
-        assert!(t.contains("Verso:\n[G]Um dia eu vou\n[G]Outro dia eu fi[D]co\n"), "{t}");
+        assert!(t.contains("Verso:\n[G]Um dia eu vou\nOutro dia eu fi[D]co\n"), "{t}");
     }
 
     #[test]
@@ -1938,6 +2335,124 @@ mod tests {
         assert_eq!(heading_part("Solo de mim"), None);
     }
 
+    /// The model's input for a dumped recording, written to PALCO_CQT_OUT (frames × 144, f32).
+    #[test]
+    #[ignore]
+    fn dumped_cqt() {
+        let Some(dir) = std::env::var_os("PALCO_STUDIO_DUMP").map(std::path::PathBuf::from) else { return };
+        let mix: Vec<f32> = std::fs::read(dir.join("mix.f32")).unwrap().chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let t = std::time::Instant::now();
+        let f = cqt_features(&mix, 44_100);
+        eprintln!("{} frames in {:.2} s", f.len(), t.elapsed().as_secs_f32());
+        let bytes: Vec<u8> = f.iter().flat_map(|r| r.iter().flat_map(|v| v.to_le_bytes())).collect();
+        std::fs::write(std::env::var("PALCO_CQT_OUT").unwrap(), bytes).unwrap();
+    }
+
+    #[test]
+    fn a_pure_tone_lights_its_own_cqt_bin() {
+        // A4 = 440 Hz is bin 24 * log2(440 / C1) = 24 * 3.75 = 90
+        let x: Vec<f32> = (0..44_100 * 3).map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 44_100.0).sin() * 0.5).collect();
+        let f = cqt_features(&x, 44_100);
+        let row = &f[f.len() / 2];
+        let best = (0..CQT_BINS).max_by(|a, b| row[*a].total_cmp(&row[*b])).unwrap();
+        assert_eq!(best, 90);
+    }
+
+    #[test]
+    fn the_models_answers_fold_into_major_and_minor() {
+        let mut p = vec![0f32; 170];
+        p[9 * 14] = 0.5; // A:min
+        p[7 * 14 + 9] = 0.3; // G:7
+        p[169] = 0.2; // N
+        let s = chordmini_states(&p);
+        assert_eq!((s[12 + 9], s[7], s[24]), (0.5, 0.3, 0.2));
+    }
+
+    /// Repeats of one part should get the same chords: PALCO_REPEATS="t1,t2,…" and PALCO_REPEAT_LEN.
+    #[cfg(feature = "studio")]
+    #[test]
+    #[ignore]
+    fn dumped_consistency() {
+        let Some(dir) = std::env::var_os("PALCO_STUDIO_DUMP").map(std::path::PathBuf::from) else { return };
+        let raw = |n: &str| std::fs::read(dir.join(n)).unwrap().chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<f32>>();
+        let (mix, voice) = (raw("mix.f32"), raw("voice.f32"));
+        let starts: Vec<f32> = std::env::var("PALCO_REPEATS").unwrap().split(',').map(|x| x.parse().unwrap()).collect();
+        let len: f32 = std::env::var("PALCO_REPEAT_LEN").unwrap().parse().unwrap();
+        let duration = mix.len() as f32 / 44_100.0;
+        let (_, beats) = detect_beats(&mix, 44_100);
+        let band: Vec<f32> = mix.iter().zip(&voice).map(|(m, v)| m - v).collect();
+        let frames = std::env::var_os("PALCO_CHORD_MODEL").filter(|m| !m.is_empty()).map(|m| crate::studio_engine::chord_frames(std::path::Path::new(&m), &mix, 44_100, 4).unwrap());
+        let cr = detect_chords_with(&band, 44_100, &beats, duration, frames.as_ref());
+        let at = |t: f32| cr.spans.iter().find(|c| c.start <= t && t < c.end).map(|c| chord_name(c, cr.key)).unwrap_or("-".into());
+        let (mut same, mut all) = (0, 0);
+        for k in 0..(len / 0.1) as usize {
+            let names: Vec<String> = starts.iter().map(|s| at(s + k as f32 * 0.1)).collect();
+            for i in 0..names.len() {
+                for j in i + 1..names.len() {
+                    all += 1;
+                    same += (names[i] == names[j]) as usize;
+                }
+            }
+        }
+        for s in &starts {
+            let seq: Vec<String> = cr.spans.iter().filter(|c| c.end > *s && c.start < s + len).map(|c| format!("{}@{:.1}", chord_name(c, cr.key), (c.start - s).max(0.0))).collect();
+            eprintln!("{s:>7.2}: {}", seq.join(" "));
+        }
+        eprintln!("AGREE {:.3}", same as f32 / all.max(1) as f32);
+    }
+
+    /// Tempo candidates of a dumped recording (PALCO_STUDIO_DUMP).
+    #[test]
+    #[ignore]
+    fn dumped_tempo() {
+        let Some(dir) = std::env::var_os("PALCO_STUDIO_DUMP").map(std::path::PathBuf::from) else { return };
+        let mix: Vec<f32> = std::fs::read(dir.join("mix.f32")).unwrap().chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let mono = resample_mono(&mix, 44_100, ONSET_RATE);
+        let env = onset_envelope(&mono);
+        let fps = ONSET_RATE as f32 / ONSET_HOP as f32;
+        for bpm in [60.0, 67.5, 80.0, 89.0, 90.0, 101.0, 110.0, 120.0, 128.0, 135.0, 140.0, 178.0] {
+            let lag = fps * 60.0 / bpm;
+            let r: Vec<String> = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0].iter().map(|m| format!("x{m}={:.3}", autocorr(&env, lag * m))).collect();
+            eprintln!("{bpm:>6} {}", r.join(" "));
+        }
+        eprintln!("estimate {}", estimate_tempo(&env, fps));
+        let (t, b) = detect_beats(&mix, 44_100);
+        eprintln!("tempo {t}, {} beats", b.len());
+    }
+
+    /// How well the syllable search lines up with the heard words of a dumped recording.
+    #[test]
+    #[ignore]
+    fn dumped_onsets() {
+        let Some(dir) = std::env::var_os("PALCO_STUDIO_DUMP").map(std::path::PathBuf::from) else { return };
+        let voice: Vec<f32> = std::fs::read(dir.join("voice.f32")).unwrap().chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let words: Vec<Word> = serde_json::from_slice(&std::fs::read(dir.join("words.json")).unwrap()).unwrap();
+        let t = std::time::Instant::now();
+        let on = voice_onsets(&voice, 44_100);
+        eprintln!("{} onsets in {:.2} s", on.len(), t.elapsed().as_secs_f32());
+        let mut d: Vec<f32> = words.iter().map(|w| on.iter().map(|o| o.0 - w.start).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(9.0)).collect();
+        let near = d.iter().filter(|x| x.abs() < 0.08).count();
+        let syl: usize = words.iter().map(|w| syllable_starts(w.text.trim()).len()).sum();
+        d.sort_by(|a, b| a.total_cmp(b));
+        eprintln!("words {} syllables {} ; onset within 80 ms of a word start: {} ; median offset {:.3}", words.len(), syl, near, d[d.len() / 2]);
+        let (mut exact, mut err) = (0, 0usize);
+        for (i, w) in words.iter().enumerate() {
+            let end = words.get(i + 1).map(|x| x.start).unwrap_or(w.end).min(w.end + 0.3);
+            let c = on.iter().filter(|o| o.0 >= w.start - 0.05 && o.0 < end - 0.05).count();
+            let n = syllable_starts(w.text.trim()).len();
+            exact += (c == n) as usize;
+            err += c.abs_diff(n);
+        }
+        eprintln!("SCORE exact {exact} / {} ; count error {err}", words.len());
+        if std::env::var_os("PALCO_STUDIO_DEBUG").is_some() {
+            for w in &words {
+                let inside: Vec<String> = on.iter().filter(|o| o.0 >= w.start - 0.1 && o.0 < w.end).map(|o| format!("{:.2}({:.1})", o.0, o.1)).collect();
+                eprintln!("{:>6.2} {:>6.2} {:<14} {} | {}", w.start, w.end, w.text, syllable_starts(w.text.trim()).len(), inside.join(" "));
+            }
+        }
+    }
+
+    #[cfg(feature = "studio")]
     #[test]
     #[ignore]
     fn dumped_recording() {
@@ -1954,7 +2469,14 @@ mod tests {
                 }
             }
         }
-        let a = analyse(&mix, Some(&voice), 44_100, words);
+        // PALCO_CHORD_MODEL=<onnx>: the chords from the ChordMini model
+        let frames = std::env::var_os("PALCO_CHORD_MODEL").filter(|m| !m.is_empty()).map(|m| crate::studio_engine::chord_frames(std::path::Path::new(&m), &mix, 44_100, 4).unwrap());
+        let a = analyse_with(&mix, Some(&voice), 44_100, words, frames.as_ref());
+        if std::env::var_os("PALCO_STUDIO_DEBUG").is_some() {
+            for c in &a.chords {
+                eprintln!("{:>7.2} {:>7.2} {}", c.start, c.end, chord_name(c, a.key));
+            }
+        }
         eprintln!("tempo {} meter {} key {} chorus {}", a.tempo, a.meter, key_name(a.key), a.chorus_found);
         for s in &a.sections {
             eprintln!("{:>6.1}–{:>6.1} {}", s.start, s.end, s.part.name());

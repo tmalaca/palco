@@ -231,9 +231,72 @@ pub fn replace_text(text: &str, find: &str, with: &str, case: bool) -> (String, 
     (out, n)
 }
 
+/// The chart as chord sites show it (Cifra Club and the like): "Tom: X",
+/// then each part as "[Name]" and the chords on their own line above the
+/// words, each over its letter. The title and artist are left out (those
+/// sites ask for them in their own boxes).
+pub fn to_chords_over_lyrics(text: &str) -> String {
+    let key = song::parse(text).meta.key;
+    let mut out: Vec<String> = Vec::new();
+    if let Some(k) = key.filter(|k| !k.trim().is_empty()) {
+        out.push(format!("Tom: {}", k.trim()));
+        out.push(String::new());
+    }
+    // the title block ends at the first empty line
+    let body = match text.split_once("\n\n") {
+        Some((_, b)) => b,
+        None => "",
+    };
+    for l in body.lines() {
+        let t = l.trim();
+        if t.ends_with(':') && !t.contains('[') && t.len() <= 40 {
+            out.push(format!("[{}]", t.trim_end_matches(':').trim()));
+            continue;
+        }
+        if !t.contains('[') {
+            out.push(l.trim_end().to_string());
+            continue;
+        }
+        // words without the chords, and each chord at its letter
+        let mut words = String::new();
+        let mut at: Vec<(usize, String)> = Vec::new();
+        let mut rest = l;
+        while let Some(a) = rest.find('[') {
+            let Some(b) = rest[a..].find(']') else { break };
+            words += &rest[..a];
+            at.push((words.chars().count(), rest[a + 1..a + b].to_string()));
+            rest = &rest[a + b + 1..];
+        }
+        words += rest;
+        let mut chords = String::new();
+        for (i, c) in at {
+            let n = chords.chars().count();
+            // a chord too close to the last one moves right, one space after it
+            let col = if n == 0 { i } else { i.max(n + 1) };
+            chords += &" ".repeat(col - n);
+            chords += &c;
+        }
+        out.push(chords.trim_end().to_string());
+        if !words.trim().is_empty() {
+            out.push(words.trim_end().to_string());
+        }
+    }
+    let mut s = out.join("\n");
+    while s.ends_with("\n\n") {
+        s.pop();
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chart_as_chord_sites_show_it() {
+        let site = to_chords_over_lyrics("Song\nArtist\nKey: G\n\nVerse 1:\n[G]Amazing [C]grace\nHow [D]sw[G]eet\n\nSolo:\n[G] [D]");
+        assert_eq!(site, "Tom: G\n\n[Verse 1]\nG       C\nAmazing grace\n    D G\nHow sweet\n\n[Solo]\nG D");
+    }
 
     const OS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <song>

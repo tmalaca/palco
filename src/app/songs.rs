@@ -370,6 +370,7 @@ impl PalcoApp {
         let sr = ui.available_rect_before_wrap().shrink2(vec2(10.0, 0.0));
         let mut sui = ui.new_child(UiBuilder::new().max_rect(sr).layout(Layout::top_down(Align::Min)));
         search_field(&mut sui, &mut self.search, tr("Título, letra, [Am], #G…"));
+        sui.label(RichText::new(setpick::more_options_hint()).size(12.0).color(DARK_LABEL));
         let sh = sui.min_rect().height();
         ui.add_space(sh + 8.0);
         let q = self.search.trim().to_lowercase();
@@ -777,7 +778,7 @@ impl PalcoApp {
                 (t, 0) => format!(" · {}", song::format_duration(t)),
                 (t, m) => crate::tf!(" · {} (+{m} sem duração)", song::format_duration(t)),
             };
-            crate::tf!("{} músicas{time} · arraste as riscas à direita para mudar a ordem · toque sem largar para mais opções", self.lib.sets[si].songs.len())
+            crate::tf!("{} músicas{time} · arraste as riscas à direita para mudar a ordem", self.lib.sets[si].songs.len())
         };
         ui.label(RichText::new(info).size(12.5).color(DARK_LABEL));
         let hint = if self.set_pick {
@@ -789,6 +790,9 @@ impl PalcoApp {
             if set.folder { tr("Pesquisar nesta pasta").to_string() } else { tr("Pesquisar neste alinhamento").to_string() }
         };
         search_field(ui, &mut self.set_search, &hint);
+        if !self.set_pick {
+            ui.label(RichText::new(setpick::more_options_hint()).size(12.0).color(DARK_LABEL));
+        }
         ui.add_space(6.0);
         let q = self.set_search.trim().to_string();
         let matches = |lib: &Library, id: u64| -> bool {
@@ -807,7 +811,7 @@ impl PalcoApp {
 
         if self.set_pick {
             // picker: tap to add at the end, tap again to take out
-            let pool: Vec<u64> = self.lib.pick_pool(si).into_iter().filter(|id| matches(&self.lib, *id)).collect();
+            let pool: Vec<u64> = self.pick_songs(ui, si).into_iter().filter(|id| matches(&self.lib, *id)).collect();
             let mut toggle: Option<u64> = None;
             ScrollArea::vertical().id_salt("set_pick").auto_shrink([false, false]).show(ui, |ui| {
                 for id in &pool {
@@ -841,6 +845,7 @@ impl PalcoApp {
         let numbers = self.s().set_show_numbers || set.folder;
         let mut open: Option<usize> = None;
         let mut action: Option<(usize, u8)> = None;
+        let mut asked: Option<setpick::Ask> = None;
         let mut moved = None;
         let mut child_open: Option<usize> = None;
         let children: Vec<(usize, String, usize)> = if set.folder {
@@ -868,6 +873,7 @@ impl PalcoApp {
                     open = Some(i);
                 }
                 resp.context_menu(|ui| {
+                    setpick::song_menu(ui, &self.lib, si, set.songs[i], &mut asked);
                     if !set.folder {
                         let own = set.keys.contains_key(&set.songs[i]);
                         ui.menu_button(if own { tr("Tom neste alinhamento (próprio)") } else { tr("Tom neste alinhamento") }, |ui| {
@@ -953,6 +959,11 @@ impl PalcoApp {
             self.open_song(set.songs[i], now);
             if !wide {
                 *close = true;
+            }
+        }
+        if let Some(ask) = asked {
+            if self.song_asked(ui.ctx(), ask, now) {
+                return;
             }
         }
         if let Some((i, a)) = action {

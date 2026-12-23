@@ -8,8 +8,8 @@ use palco::{app::PalcoApp, library::Library, Launch};
 use std::path::{Path, PathBuf};
 
 /// No screen here may use the microphone, MIDI or the network.
-const SCREENS: [&str; 32] = [
-    "home","check","live","rehearse","sync","language",
+const SCREENS: [&str; 35] = [
+    "editordrag","setpick","about","home","check","live","rehearse","sync","language",
     "", "songs", "sets", "folder", "groups", "artist", "settings", "style", "chords", "profiles", "cloud", "trash", "history", "replace", "stage",
     "stage2", "paper", "paperstage", "noset", "stagenoset", "classic", "scroll", "editor", "page2", "viewmenu", "zoommenu",
 ];
