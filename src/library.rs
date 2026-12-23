@@ -114,6 +114,8 @@ pub struct Settings {
     pub line_spacing: f32,
     // Display
     pub low_light: bool,
+    /// no slides or fades
+    pub reduce_motion: bool,
     pub show_metadata: bool,
     pub show_notes: bool,
     // Metronome
@@ -184,6 +186,8 @@ pub struct Settings {
     pub cloud_url: String,
     pub cloud_user: String,
     pub cloud_pass: String,
+    /// the server that password was typed for (`login::server_of`)
+    pub cloud_pass_for: String,
     pub cloud_auto: bool,
     // projector: lyric lines per slide (OpenSong "Lines per slide")
     pub present_lines: usize,
@@ -222,7 +226,8 @@ impl Default for Settings {
             monospace: false,
             classic_font: false,
             line_spacing: 1.0,
-            low_light: false,
+            low_light: true,
+            reduce_motion: false,
             show_metadata: true,
             show_notes: true,
             metronome_bpm: 96.0,
@@ -265,6 +270,7 @@ impl Default for Settings {
             cloud_url: String::new(),
             cloud_user: String::new(),
             cloud_pass: String::new(),
+            cloud_pass_for: String::new(),
             cloud_auto: false,
             present_lines: 4,
             autoscroll_track: true,
@@ -315,24 +321,8 @@ pub struct Library {
     pub profiles: Vec<(String, Settings)>,
     /// Deleted songs and sets, so that syncing does not bring them back.
     pub deleted: Vec<crate::sync::Tombstone>,
-}
-
-impl Settings {
-    /// Forget the cloud account.
-    fn clear_login(&mut self) {
-        self.cloud_url.clear();
-        self.cloud_user.clear();
-        self.cloud_pass.clear();
-        self.cloud_auto = false;
-    }
-
-    /// Use the cloud account of `from`.
-    fn copy_login(&mut self, from: &Settings) {
-        self.cloud_url = from.cloud_url.clone();
-        self.cloud_user = from.cloud_user.clone();
-        self.cloud_pass = from.cloud_pass.clone();
-        self.cloud_auto = from.cloud_auto;
-    }
+    /// The cloud folder that every `synced` speaks of.
+    pub synced_with: String,
 }
 
 pub fn unix_now() -> u64 {
@@ -379,28 +369,36 @@ impl Library {
         for (_, p) in &mut self.profiles {
             p.clear_login();
         }
+        self.settings.tidy_login();
     }
 
-    /// A copy that may leave the app's own folder: without the cloud password.
-    pub fn without_secrets(&self) -> Library {
-        let mut l = self.clone();
-        l.settings.cloud_pass.clear();
-        l.settings.cloud_url = url_without_login(&l.settings.cloud_url);
-        for (_, p) in &mut l.profiles {
-            p.clear_login();
+    /// About to sync with the folder at `url`. What was last seen in another one says
+    /// nothing about this one.
+    pub fn use_server(&mut self, url: &str) {
+        let server = crate::login::url_without_login(url.trim()).trim_end_matches('/').to_string();
+        if !self.synced_with.is_empty() && self.synced_with != server {
+            for synced in self.songs.iter_mut().map(|s| &mut s.synced).chain(self.sets.iter_mut().map(|s| &mut s.synced)) {
+                *synced = None;
+            }
         }
-        l
+        self.synced_with = server;
     }
 
-    pub fn has_secrets(&self) -> bool {
-        std::iter::once(&self.settings).chain(self.profiles.iter().map(|p| &p.1)).any(|s| !s.cloud_pass.is_empty() || url_without_login(&s.cloud_url) != s.cloud_url)
+    /// Some song, also in the Trash, still has this attached file.
+    pub fn uses_file(&self, path: &str) -> bool {
+        self.songs.iter().chain(self.trash.iter().map(|t| &t.song)).any(|s| s.files.iter().any(|f| f.path == path))
     }
 
     /// Go back to a backup. This device's cloud account stays, and the backup counts as
     /// a change of the person's to what was here: the next sync sends it instead of
-    /// undoing it.
-    pub fn restore_from(&mut self, mut backup: Library) {
+    /// undoing it. Attached files are looked for in `files_dir`, whatever the backup says.
+    pub fn restore_from(&mut self, mut backup: Library, files_dir: &Path) {
         backup.upgrade();
+        for f in backup.songs.iter_mut().chain(backup.trash.iter_mut().map(|t| &mut t.song)).flat_map(|s| &mut s.files) {
+            // older versions gave longer names than `file_name` does: one that is here stays
+            let here = Path::new(&f.path).file_name().map(|n| files_dir.join(n)).filter(|p| p.is_file());
+            f.path = here.unwrap_or_else(|| files_dir.join(crate::sync::file_name(&f.path))).to_string_lossy().into_owned();
+        }
         backup.settings.copy_login(&self.settings);
         let gone: std::collections::HashSet<String> = self.deleted.iter().map(|t| t.uid.clone()).collect();
         // the cloud's version that this device had seen
@@ -413,6 +411,7 @@ impl Library {
             }
         }
         backup.deleted = std::mem::take(&mut self.deleted);
+        backup.synced_with = std::mem::take(&mut self.synced_with);
         backup.next_id = backup.next_id.max(self.next_id);
         crate::sync::forget_living(&mut backup);
         *self = backup;
@@ -942,16 +941,6 @@ impl Library {
     }
 }
 
-/// "https://user:password@server/folder" → "https://server/folder".
-fn url_without_login(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else { return url.to_string() };
-    let host = rest.find('/').unwrap_or(rest.len());
-    match rest[..host].rfind('@') {
-        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
-        None => url.to_string(),
-    }
-}
-
 pub fn library_path(dir: &Path) -> PathBuf {
     dir.join("library.json")
 }
@@ -1082,9 +1071,9 @@ mod tests {
     #[test]
     fn the_login_in_the_address_is_a_secret_too() {
         let mut lib = Library::default();
-        lib.settings.cloud_url = "https://eu:SEGREDO@nuvem.pt/a@b/".into();
+        lib.settings.cloud_url = "https://eu:SEGREDO@nuvem.pt/a/".into();
         assert!(lib.has_secrets() && !lib.without_secrets().has_secrets());
-        assert_eq!(lib.without_secrets().settings.cloud_url, "https://nuvem.pt/a@b/");
+        assert_eq!(lib.without_secrets().settings.cloud_url, "https://nuvem.pt/a/");
     }
 
     #[test]

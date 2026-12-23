@@ -42,6 +42,7 @@ impl PalcoApp {
 
     pub fn new(cc: &eframe::CreationContext<'_>, launch: Launch) -> Self {
         apply(&cc.egui_ctx);
+        crate::theme::set_fonts(&cc.egui_ctx, false);
         let shot = launch.screenshot.is_some();
         let data_file = if shot { None } else { launch.data_dir.as_ref().map(|d| library::library_path(d)) };
         let export_dir = if shot {
@@ -49,13 +50,17 @@ impl PalcoApp {
         } else {
             launch.export_dir.clone().or_else(|| dirs::document_dir().map(|d| d.join("Palco"))).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
         };
-        let (lib, data_file, notice) = Self::open_library(data_file, export_dir.as_deref());
+        let (mut lib, data_file, notice) = Self::open_library(data_file, export_dir.as_deref());
+        if let Some(login) = launch.login_file.as_deref().and_then(crate::storage::read_login) {
+            lib.restore_login(login);
+        }
         let dirty = data_file.is_some();
         let bpm = lib.settings.metronome_bpm;
         let mut app = Self {
             current: None,
             lib,
             data_file,
+            login_file: launch.login_file,
             export_dir,
             dirty,
             saved_at: f64::NEG_INFINITY,
@@ -310,8 +315,22 @@ impl PalcoApp {
             // the view-mode menu open (placed under its button on the first frame)
             Some("viewmenu") => app.view_menu = Some(Rect::NOTHING),
             Some("zoommenu") => app.zoom_menu = Some(Rect::NOTHING),
-            Some("stage") | Some("stage2") => {
+            // the light page, and the pill shown when no set is playing
+            Some("paper") if shot => app.lib.settings.low_light = false,
+            Some("classic") if shot => app.lib.settings.classic_font = true,
+            Some("scroll") if shot => {
+                app.lib.settings.page_mode = false;
+                app.active_set = None;
+            }
+            Some("noset") if shot => app.active_set = None,
+            Some(o @ ("stage" | "stage2" | "paperstage" | "stagenoset")) => {
                 app.lib.settings.stage_mode = true;
+                if o == "paperstage" {
+                    app.lib.settings.low_light = false;
+                }
+                if o == "stagenoset" {
+                    app.active_set = None;
+                }
                 app.lib.settings.section_colors = true;
                 if launch.open.as_deref() == Some("stage2") {
                     app.page = 1;

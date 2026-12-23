@@ -21,7 +21,7 @@ const AUTO_START: [(&str, f32); 12] = [
 ];
 
 pub(super) fn primary_button(ui: &mut Ui, label: &str, fill: Color32) -> bool {
-    ui.add(egui::Button::new(RichText::new(label).color(Color32::BLACK).size(17.0)).fill(fill).min_size(vec2(120.0, 40.0))).clicked()
+    ui.add(egui::Button::new(RichText::new(label).font(bold(16.0)).color(Color32::BLACK)).fill(fill).corner_radius(CornerRadius::same(12)).min_size(vec2(120.0, 44.0))).clicked()
 }
 
 impl PalcoApp {
@@ -562,7 +562,7 @@ impl PalcoApp {
                 ui.horizontal_wrapped(|ui| {
                     for (i, (name, col)) in CHORD_COLORS.iter().enumerate() {
                         let (r, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
-                        ui.painter().circle_filled(r.center(), 16.0, *col);
+                        ui.painter().circle_filled(r.center(), 16.0, if i > 0 && st.low_light { viewer::on_dark(*col) } else { *col });
                         if st.chord_color == i {
                             ui.painter().circle_stroke(r.center(), 20.0, Stroke::new(2.5_f32, Color32::WHITE));
                         }
@@ -616,6 +616,7 @@ impl PalcoApp {
             _ => {
                 let st = &mut self.lib.settings;
                 toggle_row(ui, tr("Modo de pouca luz (página escura)"), &mut st.low_light);
+                toggle_row(ui, tr("Reduzir o movimento"), &mut st.reduce_motion);
                 toggle_row(ui, tr("Mostrar tom, tempo e compasso"), &mut st.show_metadata);
                 toggle_row(ui, tr("Mostrar notas autocolantes"), &mut st.show_notes);
                 toggle_row(ui, tr("Relógio e bateria na barra de cima"), &mut st.show_clock);
@@ -753,7 +754,7 @@ impl PalcoApp {
         if let Some(s) = self.lib.song_mut(id) {
             changed = ui
                 .add(
-                    egui::TextEdit::multiline(&mut s.notes)
+                    egui::TextEdit::multiline(&mut s.notes).margin(FIELD_MARGIN)
                         .desired_rows(6)
                         .desired_width(f32::INFINITY)
                         .hint_text(tr("Ex.: entrada só com piano, baixar no 2.º refrão…")),
@@ -836,7 +837,7 @@ impl PalcoApp {
                     tags.remove(i);
                     changed = true;
                 }
-                let r = ui.add(egui::TextEdit::singleline(&mut self.tag_input).hint_text(tr("Nova etiqueta")).desired_width(140.0));
+                let r = ui.add(egui::TextEdit::singleline(&mut self.tag_input).margin(FIELD_MARGIN).hint_text(tr("Nova etiqueta")).desired_width(140.0));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.button("+").clicked() || enter) && !self.tag_input.trim().is_empty() {
                     for t in self.tag_input.split(',').map(str::trim).filter(|t| !t.is_empty()) {
@@ -925,7 +926,7 @@ impl PalcoApp {
         }
         ui.add_space(4.0);
         let resp = ui.add(
-            egui::TextEdit::singleline(&mut self.message_text)
+            egui::TextEdit::singleline(&mut self.message_text).margin(FIELD_MARGIN)
                 .hint_text(tr("Ex.: Repetir o refrão"))
                 .desired_width(f32::INFINITY)
                 .font(FontId::proportional(18.0)),
@@ -985,7 +986,7 @@ impl PalcoApp {
                 self.editor_text = song::convert_chords_over_lyrics(&self.editor_text);
             }
         });
-        ui.add(egui::TextEdit::multiline(&mut self.editor_text).font(FontId::monospace(15.0)).desired_width(f32::INFINITY).desired_rows(22).code_editor());
+        ui.add(egui::TextEdit::multiline(&mut self.editor_text).margin(FIELD_MARGIN).font(FontId::monospace(15.0)).desired_width(f32::INFINITY).desired_rows(22).code_editor());
         ui.label(
             RichText::new(tr("1.ª linha: título · 2.ª linha: artista · \"Key: G\", \"Tempo: 90\", \"Time: 4/4\", \"Capo: 2\", \"Duration: 3:30\" · secções terminam com \":\" · acordes entre [ ] · * negrito, / itálico, &red: cor, >yellow: realce"))
                 .size(12.0)
@@ -1040,7 +1041,7 @@ impl PalcoApp {
                 .size(13.0)
                 .color(DARK_LABEL),
         );
-        ui.add(egui::TextEdit::multiline(&mut self.import_text).font(FontId::monospace(14.0)).desired_rows(14).desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::multiline(&mut self.import_text).margin(FIELD_MARGIN).font(FontId::monospace(14.0)).desired_rows(14).desired_width(f32::INFINITY));
         ui.checkbox(&mut self.import_convert, tr("Converter acordes escritos por cima da letra"));
         if primary_button(ui, tr("Adicionar à biblioteca"), APP_COLOR) {
             let mut last = None;

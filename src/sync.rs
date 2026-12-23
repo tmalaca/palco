@@ -35,11 +35,13 @@ pub struct Outcome {
     pub updated: usize,
     pub removed: usize,
     pub conflicts: usize,
+    /// songs here that turned out to be the cloud's and took its identity
+    pub recognized: usize,
 }
 
 impl Outcome {
     pub fn changed(&self) -> bool {
-        *self != Outcome::default()
+        self.added + self.updated + self.removed + self.conflicts > 0
     }
 }
 
@@ -96,6 +98,12 @@ pub fn song_version(s: &Song) -> u64 {
     fnv(&serde_json::to_string(&c).unwrap_or_default())
 }
 
+fn file_names(s: &Song) -> Vec<String> {
+    let mut v: Vec<String> = s.files.iter().map(|f| file_name(&f.path)).collect();
+    v.sort();
+    v
+}
+
 fn uids(lib: &Library) -> HashMap<u64, &str> {
     lib.songs.iter().map(|s| (s.id, s.uid.as_str())).collect()
 }
@@ -137,7 +145,8 @@ pub fn ensure_identities(lib: &mut Library) {
         }
     }
     fill(lib.songs.iter_mut().map(|s| {
-        let base = format!("t{:016x}", fnv(&s.text));
+        // with files, only a copy with the same files is the same song
+        let base = format!("t{:016x}", fnv(&std::iter::once(s.text.clone()).chain(file_names(s)).collect::<Vec<_>>().join("\n")));
         (&mut s.uid, base)
     }));
     fill(lib.sets.iter_mut().map(|s| {
@@ -194,7 +203,9 @@ pub fn mark_synced(lib: &mut Library, sent: &Versions) {
 /// Sending `local` now would undo something in the cloud's copy that this device has not
 /// seen yet.
 pub fn cloud_is_ahead(local: &Library, cloud: &Library) -> bool {
-    merge(&mut local.clone(), cloud, Path::new("")).changed()
+    // sent under another identity, a song the cloud already has would double later
+    let o = merge(&mut local.clone(), cloud, Path::new(""));
+    o.changed() || o.recognized > 0
 }
 
 /// Add the deletions the other library knows of, except of what is alive here.
@@ -281,8 +292,11 @@ fn merge_songs(local: &mut Library, cloud: &Library, files_dir: &Path, out: &mut
     for theirs in &cloud.songs {
         let version = song_version(theirs);
         let found = by_uid.get(&theirs.uid).copied().or_else(|| {
-            let i = by_text.remove(&theirs.text)?;
+            // the same words with other files (two scans called "scan") are two songs
+            let i = by_text.get(&theirs.text).copied().filter(|i| file_names(&local.songs[*i]) == file_names(theirs))?;
+            by_text.remove(&theirs.text);
             local.songs[i].uid = theirs.uid.clone();
+            out.recognized += 1;
             Some(i)
         });
         let mut new = theirs.clone();
@@ -445,6 +459,65 @@ mod tests {
         l.songs.iter().find(|s| s.text.starts_with(title)).unwrap().id
     }
 
+    fn with_file(l: &mut Library, text: &str, path: &str) {
+        let id = l.add_song(text.into());
+        l.song_mut(id).unwrap().files.push(crate::song::Attachment { name: "scan.pdf".into(), path: path.into(), kind: crate::sheet::FileKind::Pdf });
+    }
+
+    #[test]
+    fn two_scans_with_the_same_name_are_two_songs() {
+        for legacy in [false, true] {
+            let (mut a, mut b, mut cloud) = (Library::default(), Library::default(), Library::default());
+            with_file(&mut a, "scan\n", "/a/1111-scan.pdf");
+            with_file(&mut b, "scan\n", "/b/2222-scan.pdf");
+            if legacy {
+                a.songs[0].uid.clear();
+                b.songs[0].uid.clear();
+            }
+            sync(&mut a, &mut cloud);
+            sync(&mut b, &mut cloud);
+            sync(&mut a, &mut cloud);
+            for l in [&a, &b] {
+                let mut files: Vec<String> = l.songs.iter().flat_map(file_names).collect();
+                files.sort();
+                assert_eq!(files, ["1111-scan.pdf", "2222-scan.pdf"]);
+                assert!(l.trash.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn sending_alone_does_not_double_a_song_written_on_both_devices() {
+        let (mut a, mut b, mut cloud) = (Library::default(), Library::default(), Library::default());
+        a.add_song("Igual\n".into());
+        b.add_song("Igual\n".into());
+        sync(&mut a, &mut cloud);
+        ensure_identities(&mut b);
+        assert!(cloud_is_ahead(&b, &cloud), "sent as it is, it would take the cloud's identity away");
+        sync(&mut b, &mut cloud);
+        assert!(!cloud_is_ahead(&b, &cloud));
+        edit(&mut a, "Igual", "Igual\nmais\n");
+        sync(&mut a, &mut cloud);
+        sync(&mut b, &mut cloud);
+        assert_eq!((texts(&a), texts(&b)), (vec!["Igual\nmais\n"], vec!["Igual\nmais\n"]));
+    }
+
+    #[test]
+    fn an_old_copy_on_another_server_does_not_undo_newer_songs() {
+        let mut a = Library::default();
+        let (mut one, mut two) = (Library::default(), Library::default());
+        a.add_song("Um\n".into());
+        a.use_server("https://um.pt/");
+        sync(&mut a, &mut one);
+        a.use_server("https://dois.pt/");
+        edit(&mut a, "Um", "Um\nnova\n");
+        sync(&mut a, &mut two);
+        a.use_server("https://um.pt/");
+        sync(&mut a, &mut one);
+        assert_eq!(texts(&a), ["Um\nnova\n"]);
+        assert_eq!(a.trash[0].song.text, "Um\n");
+    }
+
     #[test]
     fn an_edit_replaces_the_song_on_the_other_device() {
         let mut w = world();
@@ -604,7 +677,7 @@ mod tests {
         let id = id_of(&w.a, "Dois");
         w.a.delete_song(id);
         sync(&mut w.a, &mut w.cloud);
-        w.a.restore_from(backup);
+        w.a.restore_from(backup, Path::new("/anexos"));
         for _ in 0..2 {
             sync(&mut w.a, &mut w.cloud);
             sync(&mut w.b, &mut w.cloud);

@@ -1,0 +1,50 @@
+//! The app itself, drawn nowhere.
+
+use super::*;
+use egui_kittest::Harness;
+
+/// The app with the example songs. Nothing is read or saved.
+pub(super) fn app() -> Harness<'static, PalcoApp> {
+    let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None };
+    let mut h = Harness::builder().with_size(vec2(430.0, 900.0)).build_eframe(|cc| PalcoApp::new(cc, launch));
+    h.run_steps(3);
+    h
+}
+
+/// Where the rows of a song stand: rows, then the top and bottom of each section.
+fn places(h: &mut Harness<'static, PalcoApp>, text: &str, width: f32) -> Vec<i32> {
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    app.lib.settings.low_light = false;
+    app.lib.songs[0].text = text.into();
+    let song = app.lib.songs[0].clone();
+    let mut out = Vec::new();
+    let _ = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let l = app.layout_song(ui, &song, &song::parse(&song.text), width, 1.0);
+            let words = l.ops.iter().filter_map(|o| match o {
+                Op::Text { pos, text, .. } if text.starts_with("fim") => Some(pos.x),
+                _ => None,
+            });
+            out = l.rows.iter().copied().chain(l.sections.iter().flat_map(|s| [s.1, s.2])).chain(words).map(|y| y.round() as i32).collect();
+        });
+    });
+    out
+}
+
+const LONG: &str = "Uma canção com um título mesmo muito comprido para caber\nUm artista, outro artista e ainda mais outro artista convidado\nKey: F#m\nTempo: 120\nTime: 4/4\n\nVerso 1:\n[F#m7(b5)]A [G#m7(b5)]b [Bbmaj7/D]c [Ebsus4]d [F#m7(b5)]e [G#m7]fim\nQuando a [Bm7(b5)]noite [E7(#9)]cai de[Amaj7]vagar sobre a ci[F#m7(b5)]dade inteira fim\n\nRefrão:\n[D]Canta\n";
+
+const GOLDEN: [(f32, &[i32]); 3] = [
+    (394.0, &[427, 485, 543, 600, 706, 398, 669, 677, 764, 103, 267]),
+    (584.0, &[254, 312, 370, 446, 225, 408, 416, 503, 496, 67]),
+    (900.0, &[188, 246, 352, 159, 315, 323, 410, 496, 628]),
+];
+
+/// Old drawings are kept in page coordinates, so words may not move. Measured in 0.3.0.
+#[test]
+fn words_stand_where_they_always_did() {
+    let mut h = app();
+    for (width, before) in GOLDEN {
+        assert_eq!(places(&mut h, LONG, width), before, "{width} points wide");
+    }
+}

@@ -9,7 +9,7 @@ impl PalcoApp {
         if let Some((beat, on)) = self.metro_state(now) {
             if on {
                 let c = if beat == 0 { APP_COLOR } else { GRAY };
-                bg = lerp_color(MENUBAR_BG, c, 0.55);
+                bg = lerp_color(MENUBAR_BG, c, 0.4);
             }
         }
         egui::TopBottomPanel::top("menubar")
@@ -21,20 +21,20 @@ impl PalcoApp {
                 let mut x = full.left() + 4.0;
                 // Leading: Songs (with its label), Share, Video, Playback, Pedals
                 // room for the label in every language ("Songs", "Canciones"…)
-                let label_w = ui.fonts(|f| f.layout_no_wrap(tr("Músicas").to_string(), FontId::proportional(19.0), Color32::WHITE).size().x);
-                let songs_w = (label_w + 40.0).max(100.0);
+                let label_w = ui.fonts(|f| f.layout_no_wrap(tr("Músicas").to_string(), bold(16.0), Color32::WHITE).size().x);
+                let songs_w = label_w + 36.0;
                 let r = Rect::from_min_size(pos2(x, full.top()), vec2(songs_w, MENUBAR_H));
                 let resp = ui.interact(r, Id::new("mb_songs"), Sense::click());
                 let col = if self.songs_open { APP_COLOR } else { MENUBAR_FG };
-                if resp.hovered() {
-                    ui.painter().rect_filled(r.shrink(4.0), CornerRadius::same(6), Color32::from_white_alpha(14));
-                }
-                ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, tr("Músicas"), FontId::proportional(19.0), col);
+                let pill = r.shrink2(vec2(4.0, 9.0));
+                ui.painter().rect_filled(pill, CornerRadius::same(12), SEGMENTED_TRACK);
+                button_light(ui, pill, &resp, self.songs_open);
+                bold_text(ui.painter(), pill.center(), Align2::CENTER_CENTER, tr("Músicas"), 16.0, col);
                 if resp.clicked() {
                     self.songs_open = !self.songs_open;
                     self.panel = None;
                 }
-                x += songs_w - 16.0;
+                x += songs_w + 4.0;
                 // view mode (scroll / pages / stage / sheet): its icon shows the mode in use
                 {
                     let r = Rect::from_min_size(pos2(x, full.top()), vec2(44.0, MENUBAR_H));
@@ -43,9 +43,7 @@ impl PalcoApp {
                         self.view_menu = Some(r);
                     }
                     let open = self.view_menu.is_some();
-                    if resp.hovered() || open {
-                        ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(if open { 26 } else { 14 }));
-                    }
+                    button_light(ui, r.shrink2(vec2(3.0, 8.0)), &resp, open);
                     draw_icon(ui.painter(), self.view_icon(), r.center(), if open { APP_COLOR } else { MENUBAR_FG });
                     if resp.clicked() {
                         self.view_menu = if open { None } else { Some(r) };
@@ -62,9 +60,7 @@ impl PalcoApp {
                         self.zoom_menu = Some(r);
                     }
                     let open = self.zoom_menu.is_some();
-                    if resp.hovered() || open {
-                        ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(if open { 26 } else { 14 }));
-                    }
+                    button_light(ui, r.shrink2(vec2(3.0, 8.0)), &resp, open);
                     draw_icon(ui.painter(), Icon::Zoom, r.center(), if open { APP_COLOR } else { MENUBAR_FG });
                     if resp.clicked() {
                         self.zoom_menu = if open { None } else { Some(r) };
@@ -127,10 +123,10 @@ impl PalcoApp {
                     if let Some(song) = self.current_song() {
                         let t = song::parse(&song.text).meta.title;
                         let mid = Rect::from_min_max(pos2(x + 8.0, full.top()), pos2(rx - 8.0, full.bottom()));
-                        let size = if wide { 23.0 } else { 18.0 };
-                        let tw = ui.painter().layout_no_wrap(t.clone(), FontId::proportional(size), Color32::WHITE).size().x;
+                        let size = if wide { 17.0 } else { 16.0 };
+                        let tw = ui.painter().layout_no_wrap(t.clone(), bold(size), Color32::WHITE).size().x;
                         let cx = (full.center().x - tw / 2.0).clamp(mid.left(), (mid.right() - tw).max(mid.left()));
-                        bold_text(&ui.painter().with_clip_rect(mid), pos2(cx, mid.center().y), Align2::LEFT_CENTER, &t, size, Color32::WHITE);
+                        bold_text(&ui.painter().with_clip_rect(mid), pos2(cx, mid.center().y), Align2::LEFT_CENTER, &t, size, MENUBAR_FG);
                     }
                 }
             });
@@ -159,7 +155,7 @@ impl PalcoApp {
         let current = self.view_icon();
         let mut choice = None;
         let area = egui::Area::new(Id::new("view_menu")).order(egui::Order::Foreground).fixed_pos(pos2(btn.left().min(safe_rect(ctx).right() - 360.0).max(safe_rect(ctx).left() + 4.0), btn.bottom() + 2.0)).show(ctx, |ui| {
-            Frame::default().fill(Color32::from_rgb(0x24, 0x24, 0x24)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(6)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
+            Frame::default().fill(RAISED_BG).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::same(6)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
                 ui.set_width(340.0);
                 ui.label(RichText::new(tr("Modo de visualização")).size(13.0).color(DARK_LABEL));
                 let mut rows = vec![
@@ -174,12 +170,12 @@ impl PalcoApp {
                     let (r, resp) = ui.allocate_exact_size(vec2(340.0, 52.0), Sense::click());
                     let sel = icon == current;
                     if sel || resp.hovered() {
-                        ui.painter().rect_filled(r, CornerRadius::same(6), if sel { Color32::from_rgba_unmultiplied(0x2D, 0xC6, 0xB4, 40) } else { Color32::from_white_alpha(12) });
+                        ui.painter().rect_filled(r, CornerRadius::same(10), if sel { LIST_SELECTED } else { Color32::from_white_alpha(12) });
                     }
                     let col = if sel { APP_COLOR } else { Color32::WHITE };
                     draw_icon(ui.painter(), icon, pos2(r.left() + 24.0, r.center().y), col);
                     ui.painter().text(pos2(r.left() + 50.0, r.center().y - 9.0), Align2::LEFT_CENTER, name, FontId::proportional(17.0), col);
-                    ui.painter().text(pos2(r.left() + 50.0, r.center().y + 11.0), Align2::LEFT_CENTER, hint, FontId::proportional(12.0), DARK_LABEL);
+                    ui.painter().text(pos2(r.left() + 50.0, r.center().y + 11.0), Align2::LEFT_CENTER, hint, FontId::proportional(13.0), DARK_LABEL);
                     if resp.clicked() {
                         choice = Some(icon);
                     }
@@ -221,7 +217,7 @@ impl PalcoApp {
         let before = self.current_song().and_then(|s| s.zoom).unwrap_or(general);
         let mut scale = before;
         let area = egui::Area::new(Id::new("zoom_menu")).order(egui::Order::Foreground).fixed_pos(pos2(btn.left().min(safe_rect(ctx).right() - 320.0).max(safe_rect(ctx).left() + 4.0), btn.bottom() + 2.0)).show(ctx, |ui| {
-            Frame::default().fill(Color32::from_rgb(0x24, 0x24, 0x24)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
+            Frame::default().fill(RAISED_BG).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::same(10)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
                 ui.set_width(300.0);
                 ui.label(RichText::new(tr("Tamanho do texto")).size(13.0).color(DARK_LABEL));
                 ui.add_space(6.0);
@@ -267,9 +263,7 @@ impl PalcoApp {
     pub(super) fn menubar_button(&mut self, ui: &mut Ui, r: Rect, icon: Icon, panel: Panel) {
         let resp = ui.interact(r, Id::new(("mb", icon as u8)), Sense::click());
         let active = self.panel == Some(panel);
-        if resp.hovered() || active {
-            ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(if active { 26 } else { 14 }));
-        }
+        button_light(ui, r.shrink2(vec2(3.0, 8.0)), &resp, active);
         draw_icon(ui.painter(), icon, r.center(), if active { APP_COLOR } else { MENUBAR_FG });
         if resp.clicked() {
             self.panel = if active { None } else { Some(panel) };
@@ -288,7 +282,7 @@ impl PalcoApp {
             .show_separator_line(false)
             .show(ctx, |ui| {
                 let full = ui.max_rect();
-                ui.painter().line_segment([full.left_top(), full.right_top()], Stroke::new(1.0_f32, MENU_DARK_STROKE));
+                ui.painter().line_segment([full.left_top(), full.right_top()], Stroke::new(1.0_f32, LIST_LINE));
                 // left: previous / position / next
                 let mut x = full.left() + 4.0;
                 let prev = Rect::from_min_size(pos2(x, full.top()), vec2(40.0, LIVEBAR_H));
@@ -302,24 +296,20 @@ impl PalcoApp {
                         let pos = format!("{}/{}", (self.set_pos + 1).min(set.songs.len()), set.songs.len());
                         let name = set.name.clone();
                         let pg = ui.painter().layout_no_wrap(pos, FontId::proportional(14.0), DARK_LABEL);
-                        let ng = ui.painter().layout_no_wrap(name.clone(), FontId::proportional(14.0), APP_COLOR);
                         let max_w = (full.width() * 0.3).clamp(90.0, 260.0);
-                        let w = (ng.size().x + 8.0 + pg.size().x + 12.0).clamp(44.0, max_w);
+                        // cut with "…" when it does not fit
+                        let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), bold(14.0), APP_COLOR);
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(max_w - pg.size().x - 14.0);
+                        let ng = ui.painter().layout_job(job);
+                        let w = ng.size().x + pg.size().x + 14.0;
                         let r = Rect::from_min_size(pos2(x, full.top()), vec2(w, LIVEBAR_H));
                         let resp = ui.interact(r, Id::new("lb_set"), Sense::click()).on_hover_text(crate::tf!("Alinhamento em uso: {name}"));
                         if resp.hovered() {
                             ui.painter().rect_filled(r.shrink2(vec2(0.0, 6.0)), CornerRadius::same(6), Color32::from_white_alpha(14));
                         }
-                        let name_room = (w - pg.size().x - 14.0).max(0.0);
-                        let clip = ui.painter().with_clip_rect(Rect::from_min_size(pos2(x + 4.0, full.top()), vec2(name_room, LIVEBAR_H)));
                         let cy = full.center().y;
-                        clip.galley(pos2(x + 4.0, cy - ng.size().y / 2.0), ng.clone(), APP_COLOR);
-                        if ng.size().x > name_room {
-                            // fade the cut end of a long name
-                            let fade = Rect::from_min_max(pos2(x + 4.0 + name_room - 14.0, full.top()), pos2(x + 4.0 + name_room, full.bottom()));
-                            ui.painter().rect_filled(fade, CornerRadius::ZERO, MENUBAR_BG.gamma_multiply(0.85));
-                        }
-                        let px = (x + 4.0 + ng.size().x.min(name_room) + 6.0).min(r.right() - pg.size().x - 4.0);
+                        let px = x + 4.0 + ng.size().x + 6.0;
+                        ui.painter().galley(pos2(x + 4.0, cy - ng.size().y / 2.0), ng, APP_COLOR);
                         ui.painter().galley(pos2(px, cy - pg.size().y / 2.0), pg, DARK_LABEL);
                         if resp.clicked() {
                             self.songs_open = true;
@@ -340,52 +330,18 @@ impl PalcoApp {
                 }
                 x += 44.0;
 
-                // right: metronome and autoscroll
+                // right: next page or autoscroll, metronome and, with room, the band
+                let wide = full.width() >= WIDE;
                 let mut rx = full.right() - 6.0;
-                let mr = Rect::from_min_size(pos2(rx - 46.0, full.top()), vec2(46.0, LIVEBAR_H));
-                let mresp = ui.interact(mr, Id::new("lb_metro"), Sense::click());
-                let (beat, on) = self.metro_state(now).unwrap_or((0, false));
-                let dot = if on {
-                    if beat == 0 {
-                        APP_COLOR
-                    } else {
-                        GRAY
+                for t in [Transport::Next, Transport::Metronome, Transport::Band] {
+                    if t == Transport::Band && !wide {
+                        continue;
                     }
-                } else {
-                    Color32::from_rgb(0x55, 0x55, 0x55)
-                };
-                ui.painter().circle_filled(pos2(mr.center().x, mr.center().y - 6.0), 6.0, dot);
-                ui.painter().text(
-                    pos2(mr.center().x, mr.center().y + 10.0),
-                    Align2::CENTER_CENTER,
-                    format!("{:.0}", self.metro.bpm),
-                    FontId::proportional(11.0),
-                    if self.metro.running { Color32::WHITE } else { DARK_LABEL },
-                );
-                if mresp.clicked() {
-                    self.toggle_metronome(now);
+                    let w = if t == Transport::Metronome && wide { 104.0 } else { 50.0 };
+                    self.transport_button(ui, Rect::from_min_size(pos2(rx - w, full.top()), vec2(w, LIVEBAR_H)), t, now);
+                    rx -= w;
                 }
-                rx -= 50.0;
-                let ar = Rect::from_min_size(pos2(rx - 46.0, full.top()), vec2(46.0, LIVEBAR_H));
-                let aresp = ui.interact(ar, Id::new("lb_auto"), Sense::click());
-                let ac = if self.auto.running { APP_COLOR } else { Color32::WHITE };
-                let c = ar.center();
-                ui.painter().line_segment([pos2(c.x, c.y - 11.0), pos2(c.x, c.y + 3.0)], Stroke::new(2.0_f32, ac));
-                ui.painter().add(Shape::convex_polygon(vec![pos2(c.x - 6.0, c.y + 1.0), pos2(c.x + 6.0, c.y + 1.0), pos2(c.x, c.y + 9.0)], ac, Stroke::NONE));
-                if self.auto.running && self.content_h > self.view_h {
-                    let p = (self.scroll_offset / (self.content_h - self.view_h)).clamp(0.0, 1.0);
-                    let bar = Rect::from_min_size(pos2(ar.left() + 8.0, ar.bottom() - 7.0), vec2(30.0, 3.0));
-                    ui.painter().rect_filled(bar, CornerRadius::same(1), Color32::from_gray(70));
-                    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(30.0 * p, 3.0)), CornerRadius::same(1), APP_COLOR);
-                }
-                if aresp.clicked() {
-                    if self.auto.running {
-                        self.auto.running = false;
-                    } else {
-                        self.start_autoscroll(now, 0.0);
-                    }
-                }
-                rx -= 50.0;
+                rx -= 6.0;
 
                 // next song of the set (SongbookPro "Next song (Compact)"); tap to go
                 if self.s().show_next_song && rx - x > 420.0 {
@@ -408,9 +364,9 @@ impl PalcoApp {
                     if !text.is_empty() {
                         let w = ((rx - x) * 0.4).min(260.0);
                         let r = Rect::from_min_max(pos2(rx - w, full.top()), pos2(rx - 6.0, full.bottom()));
-                        let g = ui.painter().layout_no_wrap(text.clone(), FontId::proportional(13.0), Color32::from_gray(190));
+                        let g = ui.painter().layout_no_wrap(text.clone(), FontId::proportional(14.0), DARK_LABEL);
                         let clip = ui.painter().with_clip_rect(r);
-                        clip.galley(pos2((r.right() - g.size().x).max(r.left()), r.center().y - g.size().y / 2.0), g, Color32::WHITE);
+                        clip.galley(pos2((r.right() - g.size().x).max(r.left()), r.center().y - g.size().y / 2.0), g, DARK_LABEL);
                         if ui.interact(r, Id::new("lb_next_song"), Sense::click()).on_hover_text(text).clicked() {
                             self.step_song(1, now);
                         }
@@ -419,7 +375,7 @@ impl PalcoApp {
                 }
 
                 // middle: section shortcuts
-                let mid = Rect::from_min_max(pos2(x + 4.0, full.top() + 6.0), pos2(rx - 4.0, full.bottom() - 6.0));
+                let mid = Rect::from_min_max(pos2(x + 4.0, full.top() + 8.0), pos2(rx - 4.0, full.bottom() - 8.0));
                 if mid.width() > 40.0 {
                     let mut child = ui.new_child(UiBuilder::new().max_rect(mid).layout(Layout::left_to_right(Align::Center)));
                     let paused = self.paused_set.filter(|_| self.active_set.is_none()).and_then(|(si, pos)| self.lib.sets.get(si).map(|s| (s.name.clone(), pos)));
@@ -429,16 +385,16 @@ impl PalcoApp {
                         if let Some((name, pos)) = &paused {
                             let b = egui::Button::new(RichText::new(crate::tf!("‹ Voltar a {name} (n.º {})", pos + 1)).size(13.0).color(Color32::BLACK))
                                 .fill(APP_COLOR)
-                                .min_size(vec2(34.0, 28.0));
+                                .min_size(vec2(44.0, 38.0));
                             resume = ui.add(b).clicked();
                         }
                         let secs = self.sections_y.clone();
                         for (i, (name, y, _)) in secs.iter().enumerate() {
                             let short = abbreviate_section(name);
                             let sel = self.selected_section == Some(i);
-                            let b = egui::Button::new(RichText::new(short).size(13.0).color(if sel { Color32::BLACK } else { Color32::WHITE }))
+                            let b = egui::Button::new(RichText::new(short).font(bold(14.0)).color(if sel { Color32::BLACK } else { MENUBAR_FG }))
                                 .fill(if sel { APP_COLOR } else { SEGMENTED_TRACK })
-                                .min_size(vec2(34.0, 28.0));
+                                .min_size(vec2(44.0, 38.0));
                             if ui.add(b).on_hover_text(name).clicked() {
                                 self.selected_section = Some(i);
                                 if !self.s().stage_mode {
@@ -460,98 +416,104 @@ impl PalcoApp {
             });
     }
 
-    // ------------------------------------------------------------ floating buttons
+    // ------------------------------------------------------------ band, playback, metronome, next
 
-    /// The four round buttons at the bottom right of the original's song
-    /// view: connect, playback, metronome, autoscroll.
+    /// Without the bottom bar, its buttons float in a pill at the bottom right. The page
+    /// keeps that strip free (`pill_visible`), so they never cover a word.
     pub(super) fn floating_buttons(&mut self, ctx: &egui::Context, now: f64) {
-        if self.drawing || self.songs_open {
+        if !self.pill_visible() || self.songs_open {
             return;
         }
         let screen = safe_rect(ctx);
-        let wide = screen.width() >= WIDE;
-        let d = if wide { 60.0 } else { 50.0 };
-        let gap = if wide { 12.0 } else { 10.0 };
-        let bottom = screen.bottom() - if self.live_bar_visible() { LIVEBAR_H } else { 0.0 } - 20.0;
-        let right = screen.right() - 20.0;
-        let origin = pos2(right - 2.0 * d - gap, bottom - 2.0 * d - gap);
-        let (beat, on) = self.metro_state(now).unwrap_or((0, false));
-        egui::Area::new(Id::new("fab")).order(Order::Middle).fixed_pos(origin).show(ctx, |ui| {
-            let cells = [(0, 0, 0u8), (1, 0, 1), (0, 1, 2), (1, 1, 3)];
-            for (cx, cy, which) in cells {
-                let c = pos2(origin.x + d / 2.0 + cx as f32 * (d + gap), origin.y + d / 2.0 + cy as f32 * (d + gap));
-                let r = Rect::from_center_size(c, vec2(d, d));
-                let resp = ui.interact(r, Id::new(("fab", which)), Sense::click());
-                let active = match which {
-                    1 => self.panel == Some(Panel::Playback),
-                    2 => self.metro.running,
-                    3 => self.auto.running,
-                    _ => self.panel == Some(Panel::Share),
-                };
-                let mut fill = if active { APP_COLOR } else { ROUND_BTN };
-                if which == 2 && on {
-                    fill = if beat == 0 { APP_COLOR } else { lerp_color(ROUND_BTN, APP_COLOR, 0.5) };
-                }
-                let alpha = if resp.hovered() { 245 } else { 215 };
-                let fill = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), alpha);
-                let p = ui.painter();
-                p.circle_filled(c, d / 2.0, fill);
-                let fg = Color32::from_rgb(0xE6, 0xE6, 0xE6);
-                let k = d / 60.0;
-                match which {
-                    0 => {
-                        // connect (wifi waves)
-                        p.circle_filled(pos2(c.x, c.y + 11.0 * k), 4.0 * k, fg);
-                        for (i, rad) in [9.0_f32, 17.0, 25.0].iter().enumerate() {
-                            if i == 0 {
-                                continue;
-                            }
-                            let pts: Vec<egui::Pos2> = (0..=16)
-                                .map(|t| {
-                                    let a = std::f32::consts::PI * (1.25 + 0.5 * t as f32 / 16.0);
-                                    pos2(c.x + rad * k * a.cos(), c.y + 11.0 * k + rad * k * a.sin())
-                                })
-                                .collect();
-                            p.add(Shape::line(pts, Stroke::new(4.5 * k, fg)));
-                        }
-                    }
-                    1 => {
-                        let pts = vec![pos2(c.x - 7.0 * k, c.y - 13.0 * k), pos2(c.x + 12.0 * k, c.y), pos2(c.x - 7.0 * k, c.y + 13.0 * k)];
-                        p.add(Shape::convex_polygon(pts, fg, Stroke::NONE));
-                    }
-                    2 => {
-                        let st = Stroke::new(3.5 * k, fg);
-                        let (t, bl, br) = (pos2(c.x, c.y - 16.0 * k), pos2(c.x - 13.0 * k, c.y + 14.0 * k), pos2(c.x + 13.0 * k, c.y + 14.0 * k));
-                        p.line_segment([t, bl], st);
-                        p.line_segment([t, br], st);
-                        p.line_segment([bl, br], st);
-                        p.line_segment([pos2(c.x - 3.0 * k, c.y + 9.0 * k), pos2(c.x + 10.0 * k, c.y - 10.0 * k)], st);
-                    }
-                    _ => {
-                        let st = Stroke::new(6.0 * k, fg);
-                        p.line_segment([pos2(c.x, c.y - 16.0 * k), pos2(c.x, c.y + 12.0 * k)], st);
-                        p.line_segment([pos2(c.x - 13.0 * k, c.y), pos2(c.x, c.y + 14.0 * k)], st);
-                        p.line_segment([pos2(c.x + 13.0 * k, c.y), pos2(c.x, c.y + 14.0 * k)], st);
-                    }
-                }
-                let tip = [tr("Ligar à banda / partilhar"), tr("Faixas de acompanhamento"), tr("Metrónomo"), if self.s().stage_mode && !self.drawing { tr("Secção seguinte") } else if self.page_mode_on() { tr("Página seguinte") } else { tr("Rolagem automática") }][which as usize];
-                if resp.on_hover_text(tip).clicked() {
-                    match which {
-                        0 => self.panel = if self.panel == Some(Panel::Share) { None } else { Some(Panel::Share) },
-                        1 => self.panel = if self.panel == Some(Panel::Playback) { None } else { Some(Panel::Playback) },
-                        2 => self.toggle_metronome(now),
-                        _ if self.page_mode_on() => self.turn_page(1, now),
-                        _ => {
-                            if self.auto.running {
-                                self.auto.running = false;
-                            } else {
-                                self.start_autoscroll(now, 0.0);
-                            }
-                        }
-                    }
-                }
+        let pill = Rect::from_min_size(pos2(screen.right() - PILL_W - 14.0, screen.bottom() - PILL_H - 7.0), vec2(PILL_W, PILL_H));
+        egui::Area::new(Id::new("fab")).order(Order::Middle).fixed_pos(pill.min).show(ctx, |ui| {
+            ui.painter().rect_filled(pill, CornerRadius::same(PILL_H as u8 / 2), MENUBAR_BG);
+            ui.painter().rect_stroke(pill, CornerRadius::same(PILL_H as u8 / 2), Stroke::new(1.0_f32, MENU_DARK_STROKE), egui::StrokeKind::Inside);
+            let w = (PILL_W - 12.0) / 4.0;
+            for (i, t) in [Transport::Band, Transport::Playback, Transport::Metronome, Transport::Next].into_iter().enumerate() {
+                self.transport_button(ui, Rect::from_min_size(pos2(pill.left() + 6.0 + i as f32 * w, pill.top()), vec2(w, PILL_H)), t, now);
             }
         });
+    }
+
+    fn transport_button(&mut self, ui: &mut Ui, r: Rect, which: Transport, now: f64) {
+        let resp = ui.interact(r, Id::new(("transport", which as u8)), Sense::click());
+        let paged = self.page_mode_on();
+        let (tip, active) = match which {
+            Transport::Band => (tr("Ligar à banda"), self.conn.role != 0 || self.panel == Some(Panel::Band)),
+            Transport::Playback => (tr("Faixas de acompanhamento"), self.panel == Some(Panel::Playback)),
+            Transport::Metronome => (tr("Metrónomo"), self.metro.running),
+            Transport::Next if self.s().stage_mode && paged => (tr("Secção seguinte"), false),
+            Transport::Next if paged => (tr("Página seguinte"), false),
+            Transport::Next => (tr("Rolagem automática"), self.auto.running),
+        };
+        button_light(ui, r.shrink2(vec2(2.0, 7.0)), &resp, active);
+        let (p, c) = (ui.painter(), r.center());
+        let col = if active { APP_COLOR } else { MENUBAR_FG };
+        let st = Stroke::new(2.0_f32, col);
+        match which {
+            Transport::Band => {
+                // radio waves
+                p.circle_filled(pos2(c.x, c.y + 7.0), 2.4, col);
+                for rad in [8.0_f32, 15.0] {
+                    let arc = (0..=14).map(|t| {
+                        let a = std::f32::consts::PI * (1.25 + 0.5 * t as f32 / 14.0);
+                        pos2(c.x + rad * a.cos(), c.y + 7.0 + rad * a.sin())
+                    });
+                    p.add(Shape::line(arc.collect(), st));
+                }
+            }
+            Transport::Playback => {
+                p.add(Shape::convex_polygon(vec![pos2(c.x - 5.0, c.y - 8.0), pos2(c.x + 8.0, c.y), pos2(c.x - 5.0, c.y + 8.0)], col, Stroke::NONE));
+            }
+            Transport::Metronome => self.metronome_lamps(p, r, now),
+            Transport::Next if paged => {
+                p.add(Shape::line(vec![pos2(c.x - 4.0, c.y - 9.0), pos2(c.x + 5.0, c.y), pos2(c.x - 4.0, c.y + 9.0)], Stroke::new(2.4_f32, col)));
+            }
+            Transport::Next => {
+                p.line_segment([pos2(c.x, c.y - 9.0), pos2(c.x, c.y + 8.0)], st);
+                p.add(Shape::line(vec![pos2(c.x - 6.0, c.y + 2.0), pos2(c.x, c.y + 8.0), pos2(c.x + 6.0, c.y + 2.0)], st));
+                if self.auto.running && self.content_h > self.view_h {
+                    let done = (self.scroll_offset / (self.content_h - self.view_h)).clamp(0.0, 1.0);
+                    let bar = Rect::from_min_size(pos2(c.x - 15.0, r.bottom() - 10.0), vec2(30.0, 3.0));
+                    p.rect_filled(bar, CornerRadius::same(1), PRESSED);
+                    p.rect_filled(Rect::from_min_size(bar.min, vec2(30.0 * done, 3.0)), CornerRadius::same(1), APP_COLOR);
+                }
+            }
+        }
+        if resp.on_hover_text(tip).clicked() {
+            match which {
+                Transport::Band => self.toggle_panel(Panel::Band),
+                Transport::Playback => self.toggle_panel(Panel::Playback),
+                Transport::Metronome => self.toggle_metronome(now),
+                Transport::Next if paged => self.turn_page(1, now),
+                Transport::Next if self.auto.running => self.auto.running = false,
+                Transport::Next => self.start_autoscroll(now, 0.0),
+            }
+        }
+    }
+
+    fn toggle_panel(&mut self, panel: Panel) {
+        self.panel = if self.panel == Some(panel) { None } else { Some(panel) };
+    }
+
+    /// The tempo under a lamp for every beat of the bar (one lamp when there is little room).
+    fn metronome_lamps(&self, p: &egui::Painter, r: Rect, now: f64) {
+        let beats = self.metro.beats_per_bar.max(1);
+        let lamps = if r.width() > 90.0 && beats <= 8 { beats } else { 1 };
+        let now_on = self.metro_phase(now);
+        for i in 0..lamps {
+            let c = pos2(r.center().x + (i as f32 - (lamps - 1) as f32 / 2.0) * 11.0, r.center().y - 9.0);
+            let lit = match now_on {
+                Some((beat, phase)) if lamps == 1 || beat == i => (1.0 - phase * 0.8) * if lamps == 1 && beat > 0 { 0.55 } else { 1.0 },
+                _ => 0.0,
+            };
+            let rad = if i == 0 { 4.5 } else { 3.5 };
+            p.circle_filled(c, rad * (1.0 + lit), APP_COLOR.gamma_multiply(lit * 0.3));
+            p.circle_filled(c, rad, lerp_color(PRESSED, APP_COLOR, lit));
+        }
+        let col = if self.metro.running { MENUBAR_FG } else { DARK_LABEL };
+        bold_text(p, pos2(r.center().x, r.center().y + 9.0), Align2::CENTER_CENTER, &format!("{:.0}", self.metro.bpm), 14.0, col);
     }
 
     /// The bottom bar (set position, section shortcuts) only shows while a
@@ -559,4 +521,21 @@ impl PalcoApp {
     pub(super) fn live_bar_visible(&self) -> bool {
         !self.full_screen && (self.active_set.is_some() || self.paused_set.is_some() || self.s().show_live_bar)
     }
+
+    pub(super) fn pill_visible(&self) -> bool {
+        !self.full_screen && !self.live_bar_visible() && !self.drawing
+    }
+}
+
+/// The pill of floating buttons.
+pub(super) const PILL_W: f32 = 204.0;
+pub(super) const PILL_H: f32 = 52.0;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Transport {
+    Band,
+    Playback,
+    Metronome,
+    /// next page or section; on the scrolling page, start or stop autoscroll
+    Next,
 }

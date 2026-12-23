@@ -4,14 +4,15 @@
 //! "MIDI Events", "Fired on song load", pedals) and the WebDAV copy of the
 //! library (SongbookPro "Backup & Sync", "Sync.WebDav").
 
+use super::follower::start_follower;
+use super::leader::Leader;
 use super::panels::primary_button;
 use super::*;
 use crate::cloud::{self, Dav};
 use crate::sync::{self, file_name};
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
-use std::sync::mpsc::{channel, Receiver};
+use std::net::UdpSocket;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 pub const BEACON_PORT: u16 = 48730;
@@ -40,8 +41,7 @@ pub struct BandState {
 pub(crate) struct ConnState {
     // band
     pub role: u8, // 0 off, 1 leader, 2 follower
-    leader_clients: Option<Arc<Mutex<Vec<TcpStream>>>>,
-    leader_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    leader: Option<Leader>,
     last_sent: Option<BandState>,
     inbox: Option<Receiver<BandState>>,
     follower_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -49,8 +49,9 @@ pub(crate) struct ConnState {
     beacon_listen: bool,
     pub ip_text: String,
     pub take_songs: bool,
+    /// how much came since following began (`MAX_TAKEN`)
+    taken: usize,
     pub status: String,
-    pub followers: usize,
     /// message the leader is sending, and the last one this follower showed
     pub out_msg: Option<(u64, String)>,
     seen_msg: u64,
@@ -71,9 +72,13 @@ pub(crate) struct ConnState {
     pub cloud_status: String,
     /// what the person should know about the last sync (changes made on two devices)
     pub cloud_note: String,
+    /// address of the sync under way
+    cloud_server: String,
     /// the send that ends a sync is being started
     joining: bool,
     cloud_started: bool,
+    /// the login could not be saved yet
+    pub login_pending: bool,
 }
 
 pub(crate) enum CloudDone {
@@ -91,114 +96,11 @@ pub fn local_ip() -> Option<String> {
     Some(s.local_addr().ok()?.ip().to_string())
 }
 
-/// More than any band has; keeps a noisy network from filling the lists.
-const MAX_FOLLOWERS: usize = 32;
+/// New songs taken from a leader before asking again: 5 MB, or 300 songs.
+const MAX_TAKEN: usize = 5 << 20;
+
+/// Keeps a noisy network from filling the list.
 const MAX_LEADERS: usize = 32;
-
-/// Leader: accept followers and announce itself every 2 s.
-fn start_leader(name: String, stop: Arc<std::sync::atomic::AtomicBool>, clients: Arc<Mutex<Vec<TcpStream>>>) -> Result<(), String> {
-    let listener = TcpListener::bind(("0.0.0.0", LINK_PORT)).map_err(|e| crate::tf!("porta {LINK_PORT} ocupada: {e}"))?;
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let (s1, c1) = (stop.clone(), clients.clone());
-    std::thread::spawn(move || {
-        while !s1.load(std::sync::atomic::Ordering::Relaxed) {
-            match listener.accept() {
-                Ok((sock, _)) => {
-                    let _ = sock.set_nodelay(true);
-                    // on some systems it inherits "non-blocking" from the listener; and a
-                    // follower that stopped reading must not hold the leader's screen
-                    let _ = sock.set_nonblocking(false);
-                    let _ = sock.set_write_timeout(Some(std::time::Duration::from_millis(300)));
-                    if let Ok(mut c) = c1.lock().map_err(|_| ()).and_then(|c| if c.len() < MAX_FOLLOWERS { Ok(c) } else { Err(()) }) {
-                        c.push(sock);
-                    }
-                }
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
-            }
-        }
-    });
-    std::thread::spawn(move || {
-        let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
-        let _ = sock.set_broadcast(true);
-        let msg = format!("PALCO1 {LINK_PORT} {name}");
-        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-            let _ = sock.send_to(msg.as_bytes(), ("255.255.255.255", BEACON_PORT));
-            std::thread::sleep(std::time::Duration::from_secs(2));
-        }
-    });
-    Ok(())
-}
-
-/// Send one state to every follower; drop the ones that left.
-pub fn send_state(clients: &Mutex<Vec<TcpStream>>, st: &BandState) -> usize {
-    let line = serde_json::to_string(st).unwrap_or_default() + "\n";
-    let Ok(mut c) = clients.lock() else { return 0 };
-    c.retain_mut(|s| s.write_all(line.as_bytes()).is_ok());
-    c.len()
-}
-
-/// Longest message accepted from a leader.
-const MAX_LINE: usize = 1 << 20;
-
-/// Puts together the lines of a connection, whatever pieces they arrive in.
-#[derive(Default)]
-struct Lines {
-    pending: Vec<u8>,
-}
-
-impl Lines {
-    /// Add what arrived; returns the lines now complete. `Err`: a line too long to be ours.
-    fn push(&mut self, bytes: &[u8]) -> Result<Vec<Vec<u8>>, ()> {
-        let mut done = Vec::new();
-        for part in bytes.split_inclusive(|b| *b == b'\n') {
-            if self.pending.len() + part.len() > MAX_LINE {
-                return Err(());
-            }
-            self.pending.extend_from_slice(part);
-            if part.ends_with(b"\n") {
-                done.push(std::mem::take(&mut self.pending));
-            }
-        }
-        Ok(done)
-    }
-}
-
-/// Follower: read states from the leader at `addr`.
-fn start_follower(addr: String, stop: Arc<std::sync::atomic::AtomicBool>) -> Receiver<BandState> {
-    // a leader that sends faster than the screen reads has to wait
-    let (tx, rx) = std::sync::mpsc::sync_channel(32);
-    std::thread::spawn(move || {
-        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-            let target = if addr.contains(':') { addr.clone() } else { format!("{addr}:{LINK_PORT}") };
-            let conn = target.parse().ok().and_then(|a| TcpStream::connect_timeout(&a, std::time::Duration::from_secs(3)).ok());
-            if let Some(mut s) = conn {
-                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(1)));
-                let mut lines = Lines::default();
-                let mut buf = [0u8; 8192];
-                loop {
-                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                        return;
-                    }
-                    let n = match s.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => n,
-                        // nothing for a second: keep what came of the line so far
-                        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
-                        Err(_) => break,
-                    };
-                    let Ok(done) = lines.push(&buf[..n]) else { break };
-                    for st in done.iter().filter_map(|l| serde_json::from_slice::<BandState>(l).ok()) {
-                        if tx.send(st).is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_secs(2));
-        }
-    });
-    rx
-}
 
 /// Transposition that makes `own` (the follower's version of the song) sound in the key
 /// the leader is playing. Both versions may be written in different keys.
@@ -361,7 +263,7 @@ impl PalcoApp {
     pub(super) fn conn_tick(&mut self, ctx: &egui::Context, now: f64) {
         // leader: send the state when it changes
         if self.conn.role == 1 {
-            if let (Some(clients), Some(song)) = (self.conn.leader_clients.clone(), self.current_song()) {
+            if let Some(song) = self.current_song() {
                 let m = song::parse(&song.text).meta;
                 let st = BandState {
                     title: m.title,
@@ -376,9 +278,8 @@ impl PalcoApp {
                     from: self.lib.settings.band_name.clone(),
                     msg: self.conn.out_msg.clone(),
                 };
-                let count = clients.lock().map(|c| c.len()).unwrap_or(0);
-                if self.conn.last_sent.as_ref() != Some(&st) || count != self.conn.followers {
-                    self.conn.followers = send_state(&clients, &st);
+                if let Some(leader) = self.conn.leader.as_ref().filter(|_| self.conn.last_sent.as_ref() != Some(&st)) {
+                    leader.send(st.clone());
                     self.conn.last_sent = Some(st);
                 }
             }
@@ -386,12 +287,8 @@ impl PalcoApp {
         }
         // follower: show what the leader shows
         if self.conn.role == 2 {
-            let mut last = None;
-            if let Some(rx) = &self.conn.inbox {
-                while let Ok(st) = rx.try_recv() {
-                    last = Some(st);
-                }
-            }
+            // what fits in the channel, and no more: a flood must not hold the screen
+            let last = self.conn.inbox.as_ref().and_then(|rx| rx.try_iter().take(32).last());
             if let Some(st) = last {
                 self.follow(st, now);
             }
@@ -410,7 +307,10 @@ impl PalcoApp {
             self.on_midi(&m, now);
         }
         // cloud
-        let done = self.conn.cloud_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        let done = self.conn.cloud_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Err(TryRecvError::Disconnected) => Some(Err(tr("a sincronização parou a meio").into())),
+            r => r.ok(),
+        });
         if let Some(r) = done {
             self.conn.cloud_rx = None;
             self.cloud_finished(r, now);
@@ -421,7 +321,11 @@ impl PalcoApp {
         if !self.conn.cloud_started && !self.shot_mode {
             self.conn.cloud_started = true;
             if self.lib.settings.cloud_auto && !self.lib.settings.cloud_url.is_empty() {
-                self.cloud_start(2);
+                if self.lib.may_sync_alone() {
+                    self.cloud_start(2);
+                } else {
+                    self.toast(tr("Para sincronizar ao abrir, carregue primeiro uma vez em \"Sincronizar\", nas definições da nuvem."), now);
+                }
             }
             if self.lib.settings.midi_next.is_some() || self.lib.settings.midi_prev.is_some() {
                 self.midi_start();
@@ -436,7 +340,7 @@ impl PalcoApp {
             if *at != self.conn.seen_msg {
                 self.conn.seen_msg = *at;
                 if library::unix_now().abs_diff(*at) < 60 {
-                    self.show_flash(m.clone(), now);
+                    self.show_flash(m.chars().take(200).collect(), now);
                 }
             }
         }
@@ -455,9 +359,16 @@ impl PalcoApp {
                 })
             })
             .map(|s| s.id);
+        // Charge at least one of the 300 slots, and check the whole song before adding it.
+        let cost = st.text.len().max(MAX_TAKEN / 300);
         let id = match found {
             Some(id) => id,
+            None if self.conn.take_songs && self.conn.taken + cost > MAX_TAKEN => {
+                self.conn.status = tr("O líder já enviou muitas músicas novas. Para receber mais, deixe de seguir e volte a seguir.").into();
+                return;
+            }
             None if self.conn.take_songs => {
+                self.conn.taken += cost;
                 self.dirty = true;
                 self.lib.add_song(st.text.clone())
             }
@@ -482,7 +393,7 @@ impl PalcoApp {
         ui.label(RichText::new(tr("Os aparelhos da banda, na mesma rede WiFi, mostram a mesma música e a mesma página que o líder.")).color(DARK_LABEL));
         ui.horizontal(|ui| {
             ui.label(tr("Nome deste aparelho"));
-            if ui.add(egui::TextEdit::singleline(&mut self.lib.settings.band_name).hint_text(tr("ex.: Teclas")).desired_width(160.0)).changed() {
+            if ui.add(egui::TextEdit::singleline(&mut self.lib.settings.band_name).margin(FIELD_MARGIN).hint_text(tr("ex.: Teclas")).desired_width(160.0)).changed() {
                 self.dirty = true;
             }
         });
@@ -490,14 +401,11 @@ impl PalcoApp {
         match self.conn.role {
             0 => {
                 if primary_button(ui, tr("Ser o líder (os outros seguem este)"), APP_COLOR) {
-                    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                    let clients = Arc::new(Mutex::new(Vec::new()));
                     let name = if self.lib.settings.band_name.is_empty() { "Palco".to_string() } else { self.lib.settings.band_name.clone() };
-                    match start_leader(name, stop.clone(), clients.clone()) {
-                        Ok(()) => {
+                    match Leader::start(name, LINK_PORT, BEACON_PORT) {
+                        Ok(leader) => {
                             self.conn.role = 1;
-                            self.conn.leader_stop = Some(stop);
-                            self.conn.leader_clients = Some(clients);
+                            self.conn.leader = Some(leader);
                             self.conn.last_sent = None;
                         }
                         Err(e) => self.toast(e, now),
@@ -519,7 +427,7 @@ impl PalcoApp {
                     ui.label(RichText::new(tr("À procura de líderes na rede…")).size(12.0).color(DARK_LABEL));
                 }
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.conn.ip_text).hint_text(tr("ou o endereço do líder (ex.: 192.168.1.20)")).desired_width(260.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.conn.ip_text).margin(FIELD_MARGIN).hint_text(tr("ou o endereço do líder (ex.: 192.168.1.20)")).desired_width(260.0));
                     if ui.button(tr("Seguir")).clicked() && !self.conn.ip_text.trim().is_empty() {
                         pick = Some(self.conn.ip_text.trim().to_string());
                     }
@@ -527,6 +435,7 @@ impl PalcoApp {
                 ui.checkbox(&mut self.conn.take_songs, tr("Receber as músicas que este aparelho não tem"));
                 if let Some(addr) = pick {
                     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    self.conn.taken = 0;
                     self.conn.inbox = Some(start_follower(addr.clone(), stop.clone()));
                     self.conn.follower_stop = Some(stop);
                     self.conn.role = 2;
@@ -537,13 +446,10 @@ impl PalcoApp {
                 card(ui, |ui| {
                     ui.label(RichText::new(tr("Este aparelho é o líder")).size(18.0).strong().color(APP_COLOR));
                     ui.label(crate::tf!("Endereço: {ip}"));
-                    ui.label(crate::tf!("{} aparelho(s) a seguir", self.conn.followers));
+                    ui.label(crate::tf!("{} aparelho(s) a seguir", self.conn.leader.as_ref().map(Leader::followers).unwrap_or(0)));
                 });
                 if primary_button(ui, tr("Parar de liderar"), SECONDARY) {
-                    if let Some(s) = self.conn.leader_stop.take() {
-                        s.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    self.conn.leader_clients = None;
+                    self.conn.leader = None;
                     self.conn.role = 0;
                 }
             }
@@ -558,6 +464,7 @@ impl PalcoApp {
                     }
                     self.conn.inbox = None;
                     self.conn.lead_key = None;
+                    self.flash = None;
                     self.conn.role = 0;
                 }
             }
@@ -745,8 +652,21 @@ impl PalcoApp {
             self.conn.cloud_status = tr("Falta o endereço da pasta").into();
             return;
         }
+        if crate::login::unclear(&s.cloud_url) {
+            self.conn.cloud_status = tr("Escreva o utilizador e a palavra-passe nos campos próprios, e não dentro do endereço.").into();
+            return;
+        }
+        if !self.lib.settings.password_fits() {
+            self.dirty = true;
+            self.conn.cloud_status = tr("O endereço mudou de servidor: escreva outra vez a palavra-passe.").into();
+            return;
+        }
+        let s = &self.lib.settings;
         let dav = Dav::new(&s.cloud_url, &s.cloud_user, &s.cloud_pass);
-        let lib = self.lib.clone();
+        // here only once it answers: a mistyped address must not make this device forget
+        self.conn.cloud_server = s.cloud_url.clone();
+        let mut lib = self.lib.clone();
+        lib.use_server(&self.conn.cloud_server);
         let dir = self.files_dir();
         let (tx, rx) = channel();
         self.conn.cloud_rx = Some(rx);
@@ -766,7 +686,7 @@ impl PalcoApp {
         }
     }
 
-    fn add_cloud_note(&mut self, text: String) {
+    pub(super) fn add_cloud_note(&mut self, text: String) {
         if !self.conn.cloud_note.is_empty() {
             self.conn.cloud_note += "\n";
         }
@@ -781,6 +701,7 @@ impl PalcoApp {
             }
             Ok(CloudDone::Sent(sent)) => {
                 let n = sent.files;
+                self.lib.use_server(&self.conn.cloud_server);
                 sync::mark_synced(&mut self.lib, &sent.versions);
                 self.files_failed(&sent.failed);
                 self.dirty = true;
@@ -802,12 +723,15 @@ impl PalcoApp {
                         f.path = dir.join(file_name(&f.path)).to_string_lossy().into_owned();
                     }
                     l.settings = self.lib.settings.clone();
+                    l.synced_with.clear();
+                    l.use_server(&self.conn.cloud_server);
                     let held = sync::versions(&l);
                     sync::mark_synced(&mut l, &held);
                     self.lib = l;
                     self.conn.cloud_status = tr("Biblioteca trazida da nuvem").into();
                 } else {
                     let mut joined = self.lib.clone();
+                    joined.use_server(&self.conn.cloud_server);
                     let o = sync::merge(&mut joined, &other, &dir);
                     if o.updated + o.removed > 0 {
                         // what changes or goes stays in a copy
@@ -839,8 +763,16 @@ impl PalcoApp {
                         self.open_song(id, now);
                     }
                 }
-                if !replace {
-                    // and send back what only this device has
+                // on disk before anything is sent: once the cloud has our version, the other
+                // one of a conflict is only in this library's Trash
+                self.dirty = true;
+                if let Err(e) = self.save_now() {
+                    self.conn.cloud_status = crate::tf!("Não consegui guardar a biblioteca: {e}");
+                    self.toast(self.conn.cloud_status.clone(), now);
+                    return;
+                }
+                // and send back what only this device has, unless the address was edited meanwhile
+                if !replace && self.lib.settings.cloud_url == self.conn.cloud_server {
                     let got = self.conn.cloud_status.clone();
                     self.conn.joining = true;
                     self.cloud_start(1);
@@ -857,10 +789,13 @@ impl PalcoApp {
         ui.label(RichText::new(tr("Guarda a biblioteca (músicas, alinhamentos, partituras e faixas) numa pasta WebDAV — por exemplo Nextcloud, ownCloud, Synology, box.com ou 4shared — e junta-a noutros aparelhos.")).color(DARK_LABEL));
         let s = &mut self.lib.settings;
         let mut ch = false;
-        ch |= ui.add(egui::TextEdit::singleline(&mut s.cloud_url).hint_text("https://servidor/remote.php/dav/files/utilizador/Palco/").desired_width(f32::INFINITY)).changed();
+        ch |= ui.add(egui::TextEdit::singleline(&mut s.cloud_url).margin(FIELD_MARGIN).hint_text("https://servidor/remote.php/dav/files/utilizador/Palco/").desired_width(f32::INFINITY)).changed();
         ui.horizontal(|ui| {
-            ch |= ui.add(egui::TextEdit::singleline(&mut s.cloud_user).hint_text(tr("utilizador")).desired_width(160.0)).changed();
-            ch |= ui.add(egui::TextEdit::singleline(&mut s.cloud_pass).hint_text(tr("palavra-passe de aplicação")).password(true).desired_width(180.0)).changed();
+            ch |= ui.add(egui::TextEdit::singleline(&mut s.cloud_user).margin(FIELD_MARGIN).hint_text(tr("utilizador")).desired_width(160.0)).changed();
+            if ui.add(egui::TextEdit::singleline(&mut s.cloud_pass).margin(FIELD_MARGIN).hint_text(tr("palavra-passe de aplicação")).password(true).desired_width(180.0)).changed() {
+                s.password_typed();
+                ch = true;
+            }
         });
         ch |= ui.checkbox(&mut s.cloud_auto, tr("Sincronizar ao abrir a app")).changed();
         if ch {
@@ -897,6 +832,7 @@ impl PalcoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
 
     #[test]
     fn midi_lines() {
@@ -916,44 +852,79 @@ mod tests {
     }
 
     #[test]
-    fn band_state_goes_from_leader_to_follower() {
-        // leader side on a free local port
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let rx = start_follower(format!("127.0.0.1:{port}"), stop.clone());
-        let (sock, _) = listener.accept().unwrap();
-        let clients = Mutex::new(vec![sock]);
-        let st = BandState { title: "Canção".into(), text: "Canção\n[G]Olá\n".into(), page: 2, half: true, msg: Some((5, "Repetir o refrão".into())), ..Default::default() };
-        assert_eq!(send_state(&clients, &st), 1);
-        let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        assert_eq!(got, st);
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    #[test]
-    fn a_message_in_slow_pieces_still_arrives() {
+    fn another_server_never_gets_the_password() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let rx = start_follower(l.local_addr().unwrap().to_string(), stop.clone());
-        let (mut s, _) = l.accept().unwrap();
-        let st = BandState { title: "Canção".into(), ..Default::default() };
-        let line = serde_json::to_vec(&st).unwrap();
-        // cut in the middle of the "ç", with a pause longer than the read timeout
-        let cut = line.iter().position(|b| *b >= 0x80).unwrap() + 1;
-        s.write_all(&line[..cut]).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(1300));
-        s.write_all(&line[cut..]).unwrap();
-        s.write_all(b"\n").unwrap();
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(4)).unwrap(), st);
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        l.set_nonblocking(true).unwrap();
+        let mut h = crate::app::tests::app();
+        let app = h.state_mut();
+        let s = &mut app.lib.settings;
+        (s.cloud_url, s.cloud_pass, s.cloud_auto) = ("https://nuvem.pt/".into(), "SEGREDO".into(), true);
+        s.password_typed();
+        app.lib.use_server("https://nuvem.pt/");
+        app.lib.settings.cloud_url = format!("http://{}/", l.local_addr().unwrap());
+        assert!(!app.lib.may_sync_alone());
+        app.cloud_start(2);
+        assert!(app.conn.cloud_rx.is_none() && app.lib.settings.cloud_pass.is_empty());
+        assert!(l.accept().is_err(), "nobody was called");
     }
 
     #[test]
-    fn an_endless_line_is_refused() {
-        let mut l = Lines::default();
-        assert_eq!(l.push(b"a\nb").unwrap(), vec![b"a\n".to_vec()]);
-        assert!(l.push(&vec![b'x'; MAX_LINE]).is_err());
+    fn a_leader_cannot_fill_the_library() {
+        let mut h = crate::app::tests::app();
+        let app = h.state_mut();
+        app.follow(BandState { msg: Some((library::unix_now(), "a ".repeat(500_000))), ..Default::default() }, 0.0);
+        assert!(app.flash.as_ref().is_some_and(|f| f.0.len() == 200 && f.1 < 60.0));
+        app.conn.take_songs = true;
+        let before = app.lib.songs.len();
+        for n in 0..299 {
+            app.follow(BandState { title: format!("N{n}"), text: format!("N{n}\n"), ..Default::default() }, 0.0);
+        }
+        app.follow(BandState { title: "Long".into(), text: "Long\n".repeat(5000), ..Default::default() }, 0.0);
+        assert_eq!(app.lib.songs.len() - before, 299);
+        for title in ["Last", "Extra"] {
+            app.follow(BandState { title: title.into(), text: format!("{title}\n"), ..Default::default() }, 0.0);
+        }
+        assert_eq!(app.lib.songs.len() - before, 300);
+    }
+
+    #[test]
+    fn a_mistyped_address_changes_nothing() {
+        let mut h = crate::app::tests::app();
+        let app = h.state_mut();
+        app.lib.use_server("https://nuvem.pt/");
+        app.lib.songs[0].synced = Some(7);
+        app.lib.settings.cloud_url = "http://127.0.0.1:9/engano".into();
+        app.cloud_start(2);
+        app.cloud_finished(Err("não responde".into()), 0.0);
+        assert_eq!((app.lib.songs[0].synced, app.lib.synced_with.as_str()), (Some(7), "https://nuvem.pt"));
+        // another folder that does answer is another story
+        app.cloud_finished(Ok(CloudDone::Got(Box::default(), Vec::new(), false)), 0.0);
+        assert_eq!((app.lib.songs[0].synced, app.lib.synced_with.as_str()), (None, "http://127.0.0.1:9/engano"));
+    }
+
+    #[test]
+    fn nothing_is_sent_before_what_came_is_saved() {
+        let not_a_folder = std::env::temp_dir().join(format!("palco-test-{}", sync::new_uid()));
+        std::fs::write(&not_a_folder, "").unwrap();
+        for (file, sent) in [(not_a_folder.join("library.json"), false), (not_a_folder.with_extension("json"), true)] {
+            let mut h = crate::app::tests::app();
+            let app = h.state_mut();
+            app.data_file = Some(file);
+            app.lib.settings.cloud_url = "http://127.0.0.1:9/".into();
+            app.conn.cloud_server = app.lib.settings.cloud_url.clone();
+            app.cloud_finished(Ok(CloudDone::Got(Box::default(), Vec::new(), false)), 0.0);
+            assert_eq!(app.conn.cloud_rx.is_some(), sent);
+        }
+    }
+
+    #[test]
+    fn an_address_edited_during_a_sync_gets_nothing() {
+        let mut h = crate::app::tests::app();
+        let app = h.state_mut();
+        app.conn.cloud_server = "https://nuvem.pt/".into();
+        app.lib.settings.cloud_url = "http://ana:CHAVE@127.0.0.1:9/".into();
+        app.cloud_finished(Ok(CloudDone::Got(Box::default(), Vec::new(), false)), 0.0);
+        assert!(app.conn.cloud_rx.is_none());
     }
 
     #[test]

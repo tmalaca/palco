@@ -1,5 +1,6 @@
 //! The song on screen: scrolling view, pages, swipes and the chart's layout.
 
+use super::glow::cue_bars;
 use super::*;
 
 /// A song laid out as one long column (content coordinates from the top).
@@ -50,7 +51,11 @@ impl PalcoApp {
 
     pub(super) fn viewer(&mut self, ctx: &egui::Context, now: f64) {
         let low = self.s().low_light;
-        let page_bg = if low { Color32::BLACK } else { PAGE_BG };
+        let page_bg = if low { PAGE_DARK } else { PAGE_BG };
+        if self.pill_visible() {
+            // the pill has its own strip, in every view
+            egui::TopBottomPanel::bottom("pill_strip").exact_height(PILL_H + 14.0).show_separator_line(false).frame(Frame::default().fill(page_bg)).show(ctx, |_| {});
+        }
         egui::CentralPanel::default().frame(Frame::default().fill(page_bg)).show(ctx, |ui| {
             let Some(song) = self.current_song() else {
                 ui.centered_and_justified(|ui| {
@@ -65,6 +70,8 @@ impl PalcoApp {
             }
             let parsed = song::parse(&song.text);
             let parsed = if self.s().follow_flow { song::apply_flow(&parsed).unwrap_or(parsed) } else { parsed };
+            let light = self.song_light(&song, &parsed.meta);
+            self.paint_light(ui.painter(), ui.max_rect(), light, now);
             if self.s().stage_mode && !self.drawing {
                 self.stage_view(ui, &song, &parsed, now);
                 return;
@@ -73,6 +80,7 @@ impl PalcoApp {
                 self.page_view(ui, &song, &parsed, now);
                 return;
             }
+            let (opacity, slide) = self.page_entrance(ctx);
             let mut sa = ScrollArea::vertical().id_salt("viewer").auto_shrink([false, false]).drag_to_scroll(!self.drawing);
             if let Some(y) = self.set_scroll.take() {
                 let max = (self.content_h - self.view_h).max(0.0);
@@ -88,12 +96,13 @@ impl PalcoApp {
                 let SongLayout { ops, height, sections, diagrams, .. } = self.layout_song(ui, &song, &parsed, content_w, 1.0);
                 let sense = if self.drawing { Sense::click_and_drag() } else { Sense::click() };
                 let (rect, resp) = ui.allocate_exact_size(vec2(avail, height + 80.0), sense);
-                let painter = ui.painter_at(rect);
-                let origin = pos2(left, top);
+                let mut painter = ui.painter_at(rect);
+                painter.multiply_opacity(opacity);
+                let origin = pos2(left + slide, top);
                 if let Some(i) = self.selected_section {
                     if let Some((_, y0, y1)) = sections.get(i) {
                         let bar = Rect::from_min_max(pos2(left - 12.0, origin.y + y0), pos2(left - 7.0, origin.y + y1));
-                        painter.rect_filled(bar, CornerRadius::same(2), section_color());
+                        painter.rect_filled(bar, CornerRadius::same(2), rgb(light));
                     }
                 }
                 for op in ops {
@@ -105,7 +114,7 @@ impl PalcoApp {
                     extras::draw_diagram(&painter, r.translate(origin.to_vec2()), n, inst, fg, APP_COLOR);
                 }
                 self.paint_strokes(&painter, &song, origin);
-                self.handle_pen(&resp, origin);
+                self.handle_pen(&resp, pos2(left, top));
                 if resp.clicked() && !self.drawing {
                     if let Some(p) = resp.interact_pointer_pos() {
                         let ly = p.y - origin.y;
@@ -191,7 +200,7 @@ impl PalcoApp {
         let wide = full.width() >= WIDE;
         let margin = if wide { 36.0 } else { 16.0 };
         let gap = 40.0;
-        let footer = 30.0;
+        let footer = 34.0;
         let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + 8.0), pos2(full.right() - margin, full.bottom() - footer));
         let ncols = crate::pages::column_count(self.s().page_columns, area.width(), area.height());
         let col_w = ((area.width() - gap * (ncols as f32 - 1.0)) / ncols as f32).min(900.0);
@@ -240,9 +249,12 @@ impl PalcoApp {
         self.sections_y = l.sections.clone();
 
         let resp = ui.interact(full, Id::new("page_view"), Sense::click());
-        let painter = ui.painter_at(full);
+        let mut painter = ui.painter_at(full);
+        let still = painter.clone();
+        let (opacity, slide) = self.page_entrance(ui.ctx());
+        painter.multiply_opacity(opacity);
         let total_w = col_w * ncols as f32 + gap * (ncols as f32 - 1.0);
-        let x0 = area.left() + (area.width() - total_w) / 2.0;
+        let x0 = area.left() + (area.width() - total_w) / 2.0 + slide;
         let low = self.s().low_light;
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let inst = self.s().diagram_instrument;
@@ -269,34 +281,22 @@ impl PalcoApp {
             self.paint_strokes(&clip, song, pos2(off.x, off.y));
             if k > 0 {
                 let lx = cx - gap / 2.0;
-                painter.line_segment([pos2(lx, area.top() + 10.0), pos2(lx, area.bottom() - 10.0)], Stroke::new(1.0_f32, Color32::from_black_alpha(if low { 0 } else { 30 })));
+                painter.line_segment([pos2(lx, area.top() + 10.0), pos2(lx, area.bottom() - 10.0)], Stroke::new(1.0_f32, if low { SEGMENTED_TRACK } else { Color32::from_rgb(0xD9, 0xD7, 0xE0) }));
             }
         }
-        // page number and dots
-        if pages > 1 {
-            let y = full.bottom() - footer / 2.0;
-            let col = if low { Color32::from_gray(150) } else { Color32::from_gray(110) };
-            painter.text(pos2(full.center().x, y), Align2::CENTER_CENTER, format!("{} / {}", self.page + 1, pages), FontId::proportional(14.0), col);
-            let n = pages.min(12);
-            for i in 0..n {
-                let c = if i == self.page { APP_COLOR } else { col.gamma_multiply(0.5) };
-                painter.circle_filled(pos2(full.center().x + 34.0 + i as f32 * 12.0, y), 3.5, c);
-            }
-        }
+        cue_bars(&still, pos2(full.center().x, full.bottom() - 17.0), full.width() * 0.8, pages, self.page, low);
         // MobileSheets "Show semi-transparent arrows for page turns"
         if self.s().page_arrows && pages > 1 {
-            let c = if low { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(38) };
+            let c = if low { STAR_OFF } else { Color32::from_rgb(0xA8, 0xA4, 0xB4) };
             let y = full.center().y;
-            let st = Stroke::new(5.0_f32, c);
+            let st = Stroke::new(2.5_f32, c);
             if self.page > 0 {
-                let x = full.left() + 14.0;
-                painter.line_segment([pos2(x + 12.0, y - 24.0), pos2(x, y)], st);
-                painter.line_segment([pos2(x, y), pos2(x + 12.0, y + 24.0)], st);
+                let x = full.left() + 7.0;
+                still.add(Shape::line(vec![pos2(x + 7.0, y - 14.0), pos2(x, y), pos2(x + 7.0, y + 14.0)], st));
             }
             if self.page + 1 < pages {
-                let x = full.right() - 14.0;
-                painter.line_segment([pos2(x - 12.0, y - 24.0), pos2(x, y)], st);
-                painter.line_segment([pos2(x, y), pos2(x - 12.0, y + 24.0)], st);
+                let x = full.right() - 7.0;
+                still.add(Shape::line(vec![pos2(x - 7.0, y - 14.0), pos2(x, y), pos2(x - 7.0, y + 14.0)], st));
             }
         }
         // taps: left third back, right third forward, middle full screen
@@ -322,14 +322,17 @@ impl PalcoApp {
     pub(super) fn layout_song(&self, ui: &Ui, song: &Song, parsed: &Parsed, width: f32, mul: f32) -> SongLayout {
         let s = self.s();
         let low = s.low_light;
-        let text_col = if low { Color32::from_rgb(0xF0, 0xF0, 0xF0) } else { Color32::from_rgb(0x10, 0x10, 0x10) };
-        let sub_col = if low { Color32::from_gray(170) } else { Color32::from_gray(95) };
+        let text_col = if low { Color32::from_rgb(0xF5, 0xF2, 0xEC) } else { Color32::from_rgb(0x14, 0x12, 0x1A) };
+        let sub_col = if low { DARK_LABEL } else { Color32::from_rgb(0x5E, 0x59, 0x6B) };
+        let label_col = self.light_ink(song, &parsed.meta);
         // Default look (as in the original): bold black chord on a teal box.
         let chord_box = s.chord_color == 0 && !low;
         let chord_col = if chord_box {
             Color32::BLACK
         } else if low && s.chord_color == 0 {
             APP_COLOR
+        } else if low {
+            on_dark(CHORD_COLORS[s.chord_color.min(5)].1)
         } else {
             CHORD_COLORS[s.chord_color.min(5)].1
         };
@@ -337,8 +340,14 @@ impl PalcoApp {
         let sc = song.zoom.unwrap_or(s.font_scale) * mul;
         let mut rows_y: Vec<f32> = Vec::new();
         let lyric_f = FontId::new(21.0 * sc, fam.clone());
-        let chord_f = FontId::new(20.0 * sc, fam.clone());
-        let label_f = FontId::new(21.0 * sc, fam.clone());
+        let strong = |size: f32| if s.monospace { FontId::new(size, FontFamily::Monospace) } else { bold(size) };
+        let chord_f = strong(20.0 * sc);
+        let label_f = strong(18.0 * sc);
+        // Drawings are kept in page coordinates. The page may look different, but rows break
+        // and words stand where they always did (measured in the plain face, at the sizes of
+        // the first versions), or old drawings would slip off their words.
+        let plain = |size: f32| FontId::new(size * sc, fam.clone());
+        let chord_m = plain(20.0);
         let opts = self.chord_opts(song, &parsed.meta);
         let (shift, capo_used) = self.display_shift(song, &parsed.meta);
         let measure = |t: &str, f: &FontId| -> f32 { ui.fonts(|fs| fs.layout_no_wrap(t.to_string(), f.clone(), Color32::WHITE).size().x) };
@@ -376,33 +385,43 @@ impl PalcoApp {
                 parts.push(crate::tf!("Duração {}", song::format_duration(d)));
             }
         }
-        let meta_f = FontId::new(21.0 * sc, fam.clone());
-        let meta_h = ui.fonts(|fs| fs.row_height(&meta_f));
+        // the key (first line, when there is one) stands out from the rest
+        let meta_f = |i: usize| if i == 0 && m.key.is_some() { strong(20.0 * sc) } else { FontId::new(16.0 * sc, fam.clone()) };
         let mut right_w: f32 = 0.0;
+        let mut right_bottom = y + 4.0;
         for (i, line) in right.iter().enumerate() {
-            let w = measure(line, &meta_f);
-            right_w = right_w.max(w);
-            ops.push(Op::text(pos2(width - w, y + 4.0 + i as f32 * meta_h), line, meta_f.clone(), text_col));
+            let f = meta_f(i);
+            let w = measure(line, &f);
+            right_w = right_w.max(measure(line, &plain(21.0)));
+            let is_key = i == 0 && m.key.is_some();
+            let at = pos2(width - w, right_bottom);
+            right_bottom += ui.fonts(|fs| fs.row_height(&FontId::new(21.0 * sc, fam.clone())));
+            ops.push(Op::Text { pos: at, text: line.clone(), font: f, color: if is_key { label_col } else { sub_col }, bold: is_key, italic: false });
         }
-        let right_bottom = y + 4.0 + right.len() as f32 * meta_h;
         let title_w = if right.is_empty() { width } else { (width - right_w - 24.0).max(width * 0.45) };
-        let title_f = FontId::new(34.0 * sc, fam.clone());
-        let g = ui.fonts(|fs| fs.layout(m.title.clone(), title_f.clone(), text_col, title_w));
-        let th = g.size().y;
-        ops.push(Op::Galley { pos: pos2(0.0, y), galley: g, color: text_col, bold: true });
+        let row = |size: f32| ui.fonts(|fs| fs.row_height(&plain(size)));
+        let height = |t: &str, size: f32| ui.fonts(|fs| fs.layout(t.to_string(), plain(size), text_col, title_w)).size().y;
+        let lay = |size: f32| ui.fonts(|fs| fs.layout(m.title.clone(), title(size * sc), text_col, title_w));
+        let th = height(&m.title, 34.0);
+        // as large as fits the place of the plain title; one line may rise a little above it
+        let room = if th < row(34.0) * 1.5 { th + 11.0 * sc } else { th + 1.0 };
+        let g = [42.0, 38.0, 34.0, 30.0, 26.0].into_iter().map(lay).find(|g| g.size().y <= room).unwrap_or_else(|| lay(22.0));
+        // a title that now needs fewer lines leaves the room below the artist, not above
+        let spare = if th - g.size().y > row(34.0) * 0.5 { th - g.size().y } else { 0.0 };
+        ops.push(Op::Galley { pos: pos2(0.0, y + th - spare - g.size().y), galley: g, color: text_col, bold: true });
         y += th + 2.0;
         if !m.artist.is_empty() {
-            let f = FontId::new(21.0 * sc, fam.clone());
-            let g = ui.fonts(|fs| fs.layout(m.artist.clone(), f.clone(), text_col, title_w));
-            let h = g.size().y;
-            ops.push(Op::Galley { pos: pos2(0.0, y), galley: g, color: text_col, bold: false });
+            let f = FontId::new(18.0 * sc, fam.clone());
+            let g = ui.fonts(|fs| fs.layout(m.artist.clone(), f, sub_col, title_w));
+            let h = height(&m.artist, 21.0);
+            ops.push(Op::Galley { pos: pos2(0.0, y + 2.0 - spare), galley: g, color: sub_col, bold: false });
             y += h + 2.0;
         }
         if !parts.is_empty() {
             let f = FontId::new(15.0 * sc, fam.clone());
             let g = ui.fonts(|fs| fs.layout(parts.join("   ·   "), f.clone(), sub_col, title_w));
             let h = g.size().y;
-            ops.push(Op::Galley { pos: pos2(0.0, y), galley: g, color: sub_col, bold: false });
+            ops.push(Op::Galley { pos: pos2(0.0, y - spare), galley: g, color: sub_col, bold: false });
             y += h;
         }
         y = y.max(right_bottom);
@@ -411,10 +430,11 @@ impl PalcoApp {
         if s.show_notes && !song.notes.trim().is_empty() {
             let f = FontId::new(16.0 * sc, FontFamily::Proportional);
             let note_w = width.min(420.0);
-            let g = ui.fonts(|fs| fs.layout(song.notes.clone(), f, Color32::from_rgb(0x3A, 0x32, 0x00), note_w - 24.0));
+            let (paper, pen) = if low { (Color32::from_rgb(0x2E, 0x27, 0x18), Color32::from_rgb(0xFF, 0xE0, 0xA8)) } else { (Color32::from_rgb(0xFF, 0xEC, 0xB3), Color32::from_rgb(0x3A, 0x2C, 0x00)) };
+            let g = ui.fonts(|fs| fs.layout(song.notes.clone(), f, pen, note_w - 24.0));
             let h = g.size().y + 20.0;
-            ops.push(Op::Rect { rect: Rect::from_min_size(pos2(0.0, y), vec2(note_w, h)), color: Color32::from_rgb(0xFF, 0xF1, 0x76) });
-            ops.push(Op::Galley { pos: pos2(12.0, y + 10.0), galley: g, color: Color32::BLACK, bold: false });
+            ops.push(Op::Rect { rect: Rect::from_min_size(pos2(0.0, y), vec2(note_w, h)), color: paper });
+            ops.push(Op::Galley { pos: pos2(12.0, y + 10.0), galley: g, color: pen, bold: false });
             y += h + 16.0;
         }
         // chord diagrams strip
@@ -467,9 +487,9 @@ impl PalcoApp {
                     }
                     y += 4.0;
                     sections.push((name.clone(), y, y));
-                    let shown = if name.ends_with(':') { name.clone() } else { format!("{name}:") };
-                    ops.push(Op::Text { pos: pos2(0.0, y), text: shown, font: label_f.clone(), color: text_col, bold: true, italic: false });
-                    y += ui.fonts(|fs| fs.row_height(&label_f)) + 4.0;
+                    let shown = name.trim_end_matches(':').to_string();
+                    ops.push(Op::Text { pos: pos2(0.0, y), text: shown, font: label_f.clone(), color: label_col, bold: true, italic: false });
+                    y += row(21.0) + 4.0;
                 }
                 Block::Comment(c) => {
                     rows_y.push(y);
@@ -486,7 +506,8 @@ impl PalcoApp {
                     let mut x = 0.0;
                     for c in chords {
                         let cw = measure(&c, &chord_f);
-                        if x > 0.0 && x + cw > width {
+                        let place = measure(&c, &chord_m);
+                        if x > 0.0 && x + place > width {
                             x = 0.0;
                             y += chord_h + 6.0;
                         }
@@ -494,7 +515,7 @@ impl PalcoApp {
                             ops.push(Op::Rect { rect: Rect::from_min_size(pos2(x - 3.0, y), vec2(cw + 6.0, chord_h - 2.0)), color: CHORD_BOX });
                         }
                         ops.push(Op::Text { pos: pos2(x, if chord_box { y + 2.0 } else { y }), text: c, font: chord_f.clone(), color: chord_col, bold: true, italic: false });
-                        x += cw + chord_f.size * 1.4;
+                        x += place + chord_f.size * 1.4;
                     }
                     y += chord_h + 8.0;
                 }
@@ -528,7 +549,7 @@ impl PalcoApp {
                         let mut w = 0.0;
                         for (ch, t) in tok {
                             let tw = measure(&t, &lyric_f);
-                            let cw = ch.as_ref().map(|c| measure(c, &chord_f)).unwrap_or(0.0);
+                            let cw = ch.as_ref().map(|c| measure(c, &chord_m)).unwrap_or(0.0);
                             let adv = if ch.is_none() {
                                 tw
                             } else if inline {
@@ -571,7 +592,7 @@ impl PalcoApp {
                                 let ty = if chord_box { cy + 2.0 } else { cy };
                                 ops.push(Op::Text { pos: pos2(*px, ty), text: c.clone(), font: chord_f.clone(), color: chord_col, bold: true, italic: false });
                                 if inline {
-                                    tx += cw + 6.0;
+                                    tx += measure(c, &chord_m) + 6.0;
                                 }
                             }
                             if !t.is_empty() {
@@ -594,6 +615,11 @@ impl PalcoApp {
     // ------------------------------------------------------------ songs menu
 }
 
+/// A colour chosen for the light page, made light enough for the dark one.
+pub(super) fn on_dark(c: Color32) -> Color32 {
+    lerp_color(c, Color32::WHITE, if c.r().max(c.g()).max(c.b()) < 0x40 { 0.95 } else { 0.45 })
+}
+
 /// Background tint for a section (OpenSong "Chorus background", "Bridge background",
 /// "Prechorus background"); None for verses and the rest.
 fn section_tint(name: &str, low: bool) -> Option<Color32> {
@@ -607,5 +633,5 @@ fn section_tint(name: &str, low: bool) -> Option<Color32> {
     } else {
         return None;
     };
-    Some(if low { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 34) } else { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 110) })
+    Some(if low { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 30) } else { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 76) })
 }

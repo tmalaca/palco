@@ -72,7 +72,7 @@ impl Default for SheetState {
     }
 }
 
-const SHEET_BG: Color32 = Color32::from_rgb(0x4A, 0x4A, 0x4A);
+const SHEET_BG: Color32 = WINDOW_BG;
 
 impl PalcoApp {
     /// Pages of a song's sheet music: (file, page) in order.
@@ -625,7 +625,7 @@ impl PalcoApp {
         }
         ui.add_space(8.0);
         ui.label(tr("Nome do alinhamento:"));
-        let edit = ui.add(egui::TextEdit::singleline(&mut name).hint_text(tr("Alinhamento importado")).desired_width(f32::INFINITY));
+        let edit = ui.add(egui::TextEdit::singleline(&mut name).margin(FIELD_MARGIN).hint_text(tr("Alinhamento importado")).desired_width(f32::INFINITY));
         if edit.changed() {
             self.pdf_set = Some((ids.clone(), name.clone()));
         }
@@ -661,7 +661,7 @@ impl PalcoApp {
             PickFor::NewSongs => &[FileKind::Pdf, FileKind::Image, FileKind::Other],
         };
         ui.label(tr("Escreva o caminho do ficheiro:"));
-        ui.add(egui::TextEdit::singleline(&mut self.pick_path).hint_text("/caminho/para/ficheiro.pdf").desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::singleline(&mut self.pick_path).margin(FIELD_MARGIN).hint_text("/caminho/para/ficheiro.pdf").desired_width(f32::INFINITY));
         if primary_button(ui, tr("Usar este ficheiro"), APP_COLOR) && !self.pick_path.trim().is_empty() {
             let p = PathBuf::from(self.pick_path.trim());
             self.pick_path.clear();
@@ -721,9 +721,8 @@ impl PalcoApp {
             ui.label(RichText::new(tr("Sem ficheiros anexados.")).color(DARK_LABEL));
         }
         if let Some(i) = remove {
-            if let Some(s) = self.lib.song_mut(song.id) {
-                let f = s.files.remove(i);
-                let _ = std::fs::remove_file(&f.path);
+            let gone = self.lib.song_mut(song.id).map(|s| s.files.remove(i));
+            if let (Some(f), Some(s)) = (gone, self.lib.song_mut(song.id)) {
                 if !s.files.iter().any(|f| matches!(f.kind, FileKind::Pdf | FileKind::Image)) {
                     s.sheet = false;
                     s.bookmarks.clear();
@@ -734,6 +733,10 @@ impl PalcoApp {
                         p.unload();
                     }
                 }
+            }
+            // a duplicate of the song may share it
+            if let Some(f) = song.files.get(i).filter(|f| !self.lib.uses_file(&f.path)) {
+                let _ = std::fs::remove_file(&f.path);
             }
             self.sheet.counts.clear();
             self.dirty = true;
@@ -762,7 +765,7 @@ impl PalcoApp {
                 for (i, b) in s.bookmarks.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(crate::tf!("pág. {}", b.page + 1));
-                        changed |= ui.add(egui::TextEdit::singleline(&mut b.name).desired_width(180.0)).changed();
+                        changed |= ui.add(egui::TextEdit::singleline(&mut b.name).margin(FIELD_MARGIN).desired_width(180.0)).changed();
                         if ui.small_button("×").clicked() {
                             del = Some(i);
                         }
@@ -980,7 +983,7 @@ impl PalcoApp {
         }
         let mut add = None;
         ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.link_input).hint_text(tr("Colar um endereço (https://…)")).desired_width(300.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut self.link_input).margin(FIELD_MARGIN).hint_text(tr("Colar um endereço (https://…)")).desired_width(300.0));
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui.button(tr("Juntar")).clicked() || enter) && !self.link_input.trim().is_empty() {
                 let mut u = self.link_input.trim().to_string();
@@ -1026,7 +1029,8 @@ impl PalcoApp {
         let name = song.files.iter().find(|f| f.path == path).map(|f| f.name.clone()).unwrap_or_default();
         let screen = safe_rect(ctx);
         let bottom = screen.bottom() - if self.live_bar_visible() { LIVEBAR_H } else { 0.0 } - 10.0;
-        let size = vec2((screen.width() * 0.5).min(380.0), 44.0);
+        let beside = if self.pill_visible() { PILL_W + 36.0 } else { 0.0 };
+        let size = vec2((screen.width() * 0.5).min(380.0).min(screen.width() - beside), 44.0);
         let rect = Rect::from_min_size(pos2(screen.left() + 10.0, bottom - size.y), size);
         let (playing, pos, total) = match &self.player {
             Some(p) if p.loaded.as_deref() == Some(Path::new(&path)) => {
@@ -1040,7 +1044,7 @@ impl PalcoApp {
         let mut seek: Option<f32> = None;
         egui::Area::new(Id::new("track_bar")).order(Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
             let p = ui.painter();
-            p.rect_filled(rect, CornerRadius::same(22), Color32::from_rgba_unmultiplied(0x29, 0x29, 0x29, 235));
+            p.rect_filled(rect, CornerRadius::same(22), RAISED_BG);
             // play / pause
             let b = Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), vec2(36.0, 36.0));
             p.circle_filled(b.center(), 17.0, APP_COLOR);

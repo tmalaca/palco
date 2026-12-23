@@ -44,19 +44,20 @@ impl Op {
     pub fn paint(self, painter: &egui::Painter, off: egui::Vec2) {
         match self {
             Op::Rect { rect, color } => {
-                painter.rect_filled(rect.translate(off), CornerRadius::same(3), color);
+                painter.rect_filled(rect.translate(off), CornerRadius::same(6), color);
             }
             Op::Galley { pos, galley, color, bold } => {
-                if bold {
+                if bold && galley.job.sections.first().is_some_and(|s| needs_double(&s.format.font_id)) {
                     painter.galley(pos + off + vec2(0.7, 0.0), galley.clone(), color);
                 }
                 painter.galley(pos + off, galley, color);
             }
             Op::Text { pos, text, font, color, bold, italic } => {
+                let double = bold && needs_double(&font);
                 let mut job = egui::text::LayoutJob::default();
                 job.append(&text, 0.0, egui::TextFormat { font_id: font, color, italics: italic, ..Default::default() });
                 let g = painter.layout_job(job);
-                if bold {
+                if double {
                     painter.galley(pos + off + vec2(0.7, 0.0), g.clone(), color);
                 }
                 painter.galley(pos + off, g, color);
@@ -246,10 +247,27 @@ pub fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, col: Color32) {
     }
 }
 
-/// Text drawn twice, a hair apart, to look bold (the bundled font has no bold face).
-pub fn bold_text(p: &egui::Painter, pos: Pos2, align: Align2, text: &str, size: f32, col: Color32) {
-    p.text(pos, align, text, FontId::proportional(size), col);
-    p.text(pos + vec2(0.7, 0.0), align, text, FontId::proportional(size), col);
+/// Bold text (drawn twice, a hair apart, in the typeface that has no bold).
+pub fn bold_text(p: &egui::Painter, pos: Pos2, align: Align2, text: &str, size: f32, col: Color32) -> Rect {
+    if needs_double(&bold(size)) {
+        p.text(pos + vec2(0.7, 0.0), align, text, bold(size), col);
+    }
+    p.text(pos, align, text, bold(size), col)
+}
+
+/// The song's key on a tile lit in the key's colour (a note, unlit, when there is none).
+pub fn key_tile(p: &egui::Painter, r: Rect, key: Option<&str>, lit: bool) {
+    let light = rgb(crate::light::gel(key));
+    let k = key.map(str::trim).filter(|k| !k.is_empty());
+    p.rect_filled(r, CornerRadius::same(10), if lit { light } else { lerp_color(MENU_DARK_BG, light, 0.2) });
+    let col = if lit { Color32::BLACK } else { light };
+    match k {
+        Some(k) => {
+            let size = [16.0, 16.0, 14.0, 12.5][k.chars().count().min(4).saturating_sub(1)];
+            bold_text(&p.with_clip_rect(r.intersect(p.clip_rect())), r.center(), Align2::CENTER_CENTER, k, size, col);
+        }
+        None => draw_icon(p, Icon::Songs, r.center(), col),
+    }
 }
 
 /// "Import" glyph: an arrow into a tray.
@@ -265,21 +283,27 @@ pub fn draw_import(p: &egui::Painter, c: Pos2, col: Color32) {
 
 pub fn text_button(ui: &mut Ui, r: Rect, label: &str, col: Color32, id: Id) -> egui::Response {
     let resp = ui.interact(r, id, Sense::click());
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(17.0), if resp.hovered() { Color32::WHITE } else { col });
+    bold_text(ui.painter(), r.center(), Align2::CENTER_CENTER, label, 16.0, if resp.hovered() { Color32::WHITE } else { col });
     resp
 }
 
 pub fn icon_text_button(ui: &mut Ui, r: Rect, label: &str, size: f32, id: Id) -> egui::Response {
     let resp = ui.interact(r, id, Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(14));
-    }
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(size), Color32::WHITE);
+    button_light(ui, r.shrink(5.0), &resp, false);
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(size), MENUBAR_FG);
     resp
 }
 
+/// What a bare button shows under its icon: lit while `active`, faint under the pointer.
+pub fn button_light(ui: &Ui, r: Rect, resp: &egui::Response, active: bool) {
+    let on = crate::motion::follow(ui.ctx(), resp.id.with("light"), if active { 1.0 } else { 0.0 });
+    let over = crate::motion::follow(ui.ctx(), resp.id.with("over"), if resp.hovered() { 1.0 } else { 0.0 });
+    ui.painter().rect_filled(r, CornerRadius::same(10), MENU_DARK_STROKE.gamma_multiply(over * 0.6));
+    ui.painter().rect_filled(r, CornerRadius::same(10), LIST_SELECTED.gamma_multiply(on));
+}
+
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str) {
-    Frame::default().fill(SEARCH_BG).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(10, 6)).show(ui, |ui| {
+    Frame::default().fill(SEARCH_BG).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(18.0, 20.0), Sense::hover());
             ui.painter().circle_stroke(pos2(r.center().x - 1.0, r.center().y - 1.0), 5.5, Stroke::new(1.6_f32, SEARCH_FG));
@@ -287,11 +311,13 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str) {
                 [pos2(r.center().x + 3.0, r.center().y + 3.0), pos2(r.center().x + 7.0, r.center().y + 7.0)],
                 Stroke::new(1.8_f32, SEARCH_FG),
             );
+            // room for the "×" while something is written
+            let room = ui.available_width() - if text.is_empty() { 0.0 } else { 34.0 };
             ui.add(
                 egui::TextEdit::singleline(text)
                     .hint_text(RichText::new(hint).color(SEARCH_FG))
                     .frame(false)
-                    .desired_width(ui.available_width() - 26.0)
+                    .desired_width(room)
                     .font(FontId::proportional(16.0)),
             );
             if !text.is_empty() && ui.add(egui::Button::new(RichText::new("×").color(SEARCH_FG)).frame(false)).clicked() {
@@ -302,69 +328,63 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str) {
 }
 
 pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize, width: f32) {
-    let h = 32.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width.max(100.0), h), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(8), SEGMENTED_TRACK);
+    let h = 38.0;
+    let (rect, track) = ui.allocate_exact_size(vec2(width.max(100.0), h), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(10), SEARCH_BG);
     let n = options.len().max(1) as f32;
     let seg_w = rect.width() / n;
+    let seg = |i: f32| Rect::from_min_size(pos2(rect.left() + seg_w * i, rect.top()), vec2(seg_w, h)).shrink(3.0);
+    // the light slides to the option chosen
+    let at = crate::motion::follow(ui.ctx(), track.id, *selected as f32);
+    ui.painter().rect_filled(seg(at), CornerRadius::same(8), PRESSED);
     for (i, opt) in options.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(rect.left() + seg_w * i as f32, rect.top()), vec2(seg_w, h)).shrink(2.0);
+        let r = seg(i as f32);
         let resp = ui.interact(r, ui.id().with(("seg", opt, i)), Sense::click());
-        let sel = *selected == i;
-        if sel {
-            ui.painter().rect_filled(r, CornerRadius::same(7), Color32::from_rgb(0x63, 0x63, 0x66));
+        let size = if seg_w < 80.0 { 13.0 } else { 14.0 };
+        if *selected == i {
+            bold_text(ui.painter(), r.center(), Align2::CENTER_CENTER, opt, size, Color32::WHITE);
+        } else {
+            let col = if resp.hovered() { Color32::WHITE } else { DARK_LABEL };
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, *opt, FontId::proportional(size), col);
         }
-        let size = if seg_w < 70.0 { 12.5 } else { 14.0 };
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, *opt, FontId::proportional(size), if sel { Color32::WHITE } else { Color32::from_gray(200) });
         if resp.clicked() {
             *selected = i;
         }
     }
 }
 
-/// A song row in the original's light list style: white row, star on the
-/// left for favourites, bold title, "Artist - Key" below, teal tint when
-/// selected.
+/// A song row: its key on a lit tile, title, artist, and a star for favourites.
 pub fn song_row(ui: &mut Ui, title: &str, sub: &str, key: Option<&str>, fav: bool, selected: bool, number: Option<usize>) -> egui::Response {
     let w = ui.available_width();
     let h = 56.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     let p = ui.painter();
-    let bg = if selected {
-        LIST_SELECTED
-    } else if resp.hovered() {
-        Color32::from_rgb(0xF2, 0xF2, 0xF2)
-    } else {
-        LIST_ROW
-    };
-    p.rect_filled(r, CornerRadius::ZERO, bg);
+    list_row_bg(p, r, &resp, selected);
     let mut x = r.left() + 12.0;
     if let Some(n) = number {
-        p.text(pos2(x + 8.0, r.center().y), Align2::CENTER_CENTER, n.to_string(), FontId::proportional(15.0), LIST_SUB);
-        x += 22.0;
+        p.text(pos2(x + 8.0, r.center().y), Align2::CENTER_CENTER, n.to_string(), FontId::proportional(14.0), if selected { APP_COLOR } else { LIST_SUB });
+        x += 26.0;
     }
+    key_tile(p, Rect::from_center_size(pos2(x + 20.0, r.center().y), vec2(40.0, 40.0)), key, selected);
+    x += 54.0;
+    let pc = p.with_clip_rect(Rect::from_min_max(pos2(x, r.top()), pos2(r.right() - 10.0, r.bottom())).intersect(p.clip_rect()));
+    let y = if sub.is_empty() { r.center().y } else { r.top() + 19.0 };
+    let t = bold_text(&pc, pos2(x, y), Align2::LEFT_CENTER, title, 16.5, LIST_TEXT);
     if fav {
-        draw_star(p, pos2(x + 8.0, r.center().y), 8.0, STAR_ON, true);
+        draw_star(&pc, pos2(t.right() + 14.0, y), 6.5, STAR_ON, true);
     }
-    x += 26.0;
-    let line2 = match (sub.is_empty(), key) {
-        (false, Some(k)) => format!("{sub} - {k}"),
-        (true, Some(k)) => k.to_string(),
-        (false, None) => sub.to_string(),
-        (true, None) => String::new(),
-    };
-    let clip = Rect::from_min_max(pos2(x, r.top()), pos2(r.right() - 10.0, r.bottom()));
-    let pc = p.with_clip_rect(clip);
-    if line2.is_empty() {
-        pc.text(pos2(x, r.center().y), Align2::LEFT_CENTER, title, FontId::proportional(17.0), LIST_TEXT);
-        pc.text(pos2(x + 0.6, r.center().y), Align2::LEFT_CENTER, title, FontId::proportional(17.0), LIST_TEXT);
-    } else {
-        pc.text(pos2(x, r.top() + 9.0), Align2::LEFT_TOP, title, FontId::proportional(17.0), LIST_TEXT);
-        pc.text(pos2(x + 0.6, r.top() + 9.0), Align2::LEFT_TOP, title, FontId::proportional(17.0), LIST_TEXT);
-        pc.text(pos2(x, r.top() + 31.0), Align2::LEFT_TOP, line2, FontId::proportional(13.0), LIST_SUB);
+    if !sub.is_empty() {
+        pc.text(pos2(x, r.top() + 38.0), Align2::LEFT_CENTER, sub, FontId::proportional(13.5), LIST_SUB);
     }
-    p.line_segment([pos2(r.left(), r.bottom() - 0.5), pos2(r.right(), r.bottom() - 0.5)], Stroke::new(1.0_f32, Color32::from_rgb(0xE6, 0xE6, 0xE6)));
     resp
+}
+
+fn list_row_bg(p: &egui::Painter, r: Rect, resp: &egui::Response, selected: bool) {
+    p.rect_filled(r, CornerRadius::ZERO, LIST_ROW);
+    p.line_segment([pos2(r.left() + 14.0, r.bottom() - 0.5), pos2(r.right() - 14.0, r.bottom() - 0.5)], Stroke::new(1.0_f32, LIST_LINE));
+    if selected || resp.hovered() {
+        p.rect_filled(r.shrink2(vec2(6.0, 2.0)), CornerRadius::same(12), if selected { LIST_SELECTED } else { LIST_HOVER });
+    }
 }
 
 /// One row of a list that can be reordered.
@@ -395,7 +415,7 @@ pub fn reorder_list(ui: &mut Ui, id: Id, rows: &[Row]) -> (Vec<egui::Response>, 
         let resp = song_row(ui, &r.title, &r.sub, r.key.as_deref(), r.fav, r.selected || from == Some(i), r.number);
         let hr = Rect::from_min_max(pos2(resp.rect.right() - 56.0, resp.rect.top()), resp.rect.max);
         let h = ui.interact(hr, id.with(i), Sense::drag());
-        let col = if from == Some(i) { APP_COLOR } else { Color32::from_rgb(0x9A, 0x9A, 0x9A) };
+        let col = if from == Some(i) { APP_COLOR } else { STAR_OFF };
         let c = hr.center();
         for dy in [-6.0, 0.0, 6.0] {
             ui.painter().line_segment([pos2(c.x - 11.0, c.y + dy), pos2(c.x + 11.0, c.y + dy)], Stroke::new(2.0_f32, col));
@@ -449,69 +469,76 @@ pub fn reorder_list(ui: &mut Ui, id: Id, rows: &[Row]) -> (Vec<egui::Response>, 
     (responses, moved)
 }
 
-/// Grey group header of the light lists ("COLLECTIONS", "SETS").
+/// Heading of a group of rows ("Collections", "Sets").
 pub fn list_header(ui: &mut Ui, text: &str) {
     let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::ZERO, LIST_HEADER);
-    ui.painter().text(pos2(r.left() + 14.0, r.bottom() - 7.0), Align2::LEFT_BOTTOM, text.to_uppercase(), FontId::proportional(13.0), LIST_HEADER_TEXT);
+    let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
+    ui.painter().rect_filled(r, CornerRadius::ZERO, LIST_ROW);
+    bold_text(ui.painter(), pos2(r.left() + 16.0, r.bottom() - 8.0), Align2::LEFT_BOTTOM, text, 13.0, LIST_SUB);
 }
 
-/// One row of the light "Browse" list: label, count in teal and a chevron.
+/// One row of the "Browse" list: label, count and a chevron.
 pub fn browse_row(ui: &mut Ui, label: &str, count: Option<usize>, selected: bool) -> egui::Response {
     let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 50.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 46.0), Sense::click());
     let p = ui.painter();
-    let bg = if selected {
-        LIST_SELECTED
-    } else if resp.hovered() {
-        Color32::from_rgb(0xF2, 0xF2, 0xF2)
+    list_row_bg(p, r, &resp, selected);
+    let cx = r.right() - 20.0;
+    let clip = p.with_clip_rect(Rect::from_min_max(r.min, pos2(cx - 44.0, r.bottom())).intersect(p.clip_rect()));
+    let at = pos2(r.left() + 16.0, r.center().y);
+    if selected {
+        bold_text(&clip, at, Align2::LEFT_CENTER, label, 16.0, APP_COLOR);
     } else {
-        LIST_ROW
-    };
-    p.rect_filled(r, CornerRadius::ZERO, bg);
-    p.text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(17.0), LIST_TEXT);
-    let cx = r.right() - 18.0;
-    p.line_segment([pos2(cx - 3.0, r.center().y - 5.0), pos2(cx + 1.0, r.center().y)], Stroke::new(1.3_f32, LIST_SUB));
-    p.line_segment([pos2(cx + 1.0, r.center().y), pos2(cx - 3.0, r.center().y + 5.0)], Stroke::new(1.3_f32, LIST_SUB));
-    if let Some(n) = count {
-        p.text(pos2(cx - 12.0, r.center().y), Align2::RIGHT_CENTER, n.to_string(), FontId::proportional(16.0), APP_COLOR);
+        clip.text(at, Align2::LEFT_CENTER, label, FontId::proportional(16.0), LIST_TEXT);
     }
-    p.line_segment([pos2(r.left(), r.bottom() - 0.5), pos2(r.right(), r.bottom() - 0.5)], Stroke::new(1.0_f32, Color32::from_rgb(0xE6, 0xE6, 0xE6)));
+    chevron(p, pos2(cx, r.center().y));
+    if let Some(n) = count {
+        p.text(pos2(cx - 12.0, r.center().y), Align2::RIGHT_CENTER, n.to_string(), FontId::proportional(14.0), LIST_SUB);
+    }
     resp
 }
 
+fn chevron(p: &egui::Painter, c: Pos2) {
+    p.add(Shape::line(vec![pos2(c.x - 3.0, c.y - 5.0), pos2(c.x + 2.0, c.y), pos2(c.x - 3.0, c.y + 5.0)], Stroke::new(1.6_f32, STAR_OFF)));
+}
+
 pub fn group_label(ui: &mut Ui, text: &str) {
-    ui.add_space(10.0);
-    ui.label(RichText::new(text.to_uppercase()).size(12.5).color(DARK_LABEL));
+    ui.add_space(16.0);
+    ui.label(RichText::new(text).font(bold(13.5)).color(DARK_LABEL));
 }
 
 pub fn menu_row(ui: &mut Ui, label: &str, value: &str) -> egui::Response {
     let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 44.0), Sense::click());
+    let vg = ui.painter().layout_no_wrap(value.to_string(), FontId::proportional(15.0), DARK_LABEL);
+    // a long label takes a second line
+    let g = ui.painter().layout(label.to_string(), FontId::proportional(16.0), MENUBAR_FG, (w - vg.size().x - 34.0).max(w * 0.4));
+    let (r, resp) = ui.allocate_exact_size(vec2(w, (g.size().y + 16.0).max(44.0)), Sense::click());
+    button_light(ui, r, &resp, false);
     let p = ui.painter();
-    if resp.hovered() {
-        p.rect_filled(r, CornerRadius::same(6), Color32::from_white_alpha(10));
+    p.galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, MENUBAR_FG);
+    if value == "›" {
+        chevron(p, pos2(r.right() - 12.0, r.center().y));
+    } else if !value.is_empty() {
+        p.galley(pos2(r.right() - 10.0 - vg.size().x, r.center().y - vg.size().y / 2.0), vg, DARK_LABEL);
     }
-    p.text(pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(16.0), Color32::WHITE);
-    if !value.is_empty() {
-        p.text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, value, FontId::proportional(15.0), DARK_LABEL);
-    }
-    p.line_segment([pos2(r.left() + 10.0, r.bottom()), pos2(r.right(), r.bottom())], Stroke::new(1.0_f32, row_divider()));
+    p.line_segment([pos2(r.left() + 10.0, r.bottom()), pos2(r.right(), r.bottom())], Stroke::new(1.0_f32, LIST_LINE));
     resp
 }
 
 /// Row with an on/off switch; returns true when it changed.
 pub fn toggle_row(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
     let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 44.0), Sense::click());
+    // a long label takes a second line
+    let g = ui.painter().layout(label.to_string(), FontId::proportional(16.0), MENUBAR_FG, w - 76.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, (g.size().y + 16.0).max(44.0)), Sense::click());
+    let on = crate::motion::follow(ui.ctx(), resp.id.with("knob"), if *value { 1.0 } else { 0.0 });
     let p = ui.painter();
-    p.text(pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(16.0), Color32::WHITE);
+    p.galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, MENUBAR_FG);
     let sw = Rect::from_center_size(pos2(r.right() - 34.0, r.center().y), vec2(46.0, 26.0));
-    p.rect_filled(sw, CornerRadius::same(13), if *value { APP_COLOR } else { SEGMENTED_TRACK });
-    let kx = if *value { sw.right() - 13.0 } else { sw.left() + 13.0 };
-    p.circle_filled(pos2(kx, sw.center().y), 11.0, Color32::WHITE);
-    p.line_segment([pos2(r.left() + 10.0, r.bottom()), pos2(r.right(), r.bottom())], Stroke::new(1.0_f32, row_divider()));
+    p.rect_filled(sw, CornerRadius::same(13), lerp_color(PRESSED, APP_COLOR, on));
+    let kx = egui::lerp((sw.left() + 13.0)..=(sw.right() - 13.0), on);
+    p.circle_filled(pos2(kx, sw.center().y), 10.0, Color32::WHITE);
+    p.line_segment([pos2(r.left() + 10.0, r.bottom()), pos2(r.right(), r.bottom())], Stroke::new(1.0_f32, LIST_LINE));
     if resp.clicked() {
         *value = !*value;
         return true;
@@ -520,14 +547,10 @@ pub fn toggle_row(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
 }
 
 pub fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    Frame::default()
-        .fill(Color32::from_rgb(0x1F, 0x1F, 0x21))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
+    Frame::default().fill(RAISED_BG).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(14)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui);
+    });
 }
 
 pub fn info_panel(ui: &mut Ui, what: &str, status: &str) {
@@ -560,11 +583,18 @@ pub fn modal_frame(ctx: &egui::Context, title: &str, content: impl FnOnce(&mut U
     } else {
         screen
     };
+    // it rises into place
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    title.hash(&mut h);
+    let t = crate::motion::enter(ctx, Id::new("modal_in"), h.finish(), 0, crate::motion::PANEL).0;
+    let rect = rect.translate(vec2(0.0, (1.0 - t) * 16.0));
     let mut done = false;
     if wide {
+        let shade = crate::motion::enter(ctx, Id::new("modal_shade"), 0, 0, crate::motion::PANEL).0;
         egui::Area::new(Id::new("modal_backdrop")).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(130));
+            ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha((shade * 165.0) as u8));
             if resp.clicked() {
                 done = true;
             }
@@ -572,16 +602,15 @@ pub fn modal_frame(ctx: &egui::Context, title: &str, content: impl FnOnce(&mut U
     }
     egui::Area::new(Id::new("modal")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(rect);
-        let cr = if wide { 12 } else { 0 };
+        ui.set_opacity(t);
+        let cr = if wide { 18 } else { 0 };
         ui.painter().rect_filled(rect, CornerRadius::same(cr), MENU_DARK_BG);
         if wide {
             ui.painter().rect_stroke(rect, CornerRadius::same(cr), Stroke::new(1.0_f32, MENU_DARK_STROKE), egui::StrokeKind::Inside);
         }
-        let hr = Rect::from_min_size(rect.min, vec2(rect.width(), 50.0));
-        ui.painter().rect_filled(hr, CornerRadius { nw: cr, ne: cr, sw: 0, se: 0 }, PANE_HEADER_BG);
-        ui.painter().line_segment([hr.left_bottom(), hr.right_bottom()], Stroke::new(1.0_f32, MENU_DARK_STROKE));
-        ui.painter().text(hr.center(), Align2::CENTER_CENTER, title, FontId::proportional(18.0), Color32::WHITE);
-        let ok = Rect::from_min_size(pos2(hr.right() - 84.0, hr.top()), vec2(80.0, 50.0));
+        let hr = Rect::from_min_size(rect.min, vec2(rect.width(), 56.0));
+        ui.painter().text(pos2(hr.left() + 16.0, hr.center().y + 2.0), Align2::LEFT_CENTER, title, crate::theme::title(22.0), MENUBAR_FG);
+        let ok = Rect::from_min_size(pos2(hr.right() - 84.0, hr.top()), vec2(80.0, 56.0));
         if text_button(ui, ok, "OK", APP_COLOR, Id::new("modal_ok")).clicked() {
             done = true;
         }
@@ -611,6 +640,7 @@ mod reorder_tests {
     #[test]
     fn drag_handle_moves_row() {
         let ctx = egui::Context::default();
+        set_fonts(&ctx, false);
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 800.0));
         let mut moved = None;
         let frame = |events: Vec<Event>, moved: &mut Option<(usize, usize)>| {

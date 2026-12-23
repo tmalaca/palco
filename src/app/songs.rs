@@ -8,26 +8,25 @@ impl PalcoApp {
         let wide = screen.width() >= WIDE;
         let rect = if wide {
             let w = (screen.width() - 16.0).min(860.0);
-            let h = (screen.height() - MENUBAR_H - 16.0).min(720.0);
+            let below = if self.live_bar_visible() { LIVEBAR_H } else { 0.0 };
+            let h = (screen.height() - MENUBAR_H - below - 16.0).min(720.0);
             Rect::from_min_size(pos2(screen.left() + 8.0, screen.top() + MENUBAR_H + 8.0), vec2(w, h))
         } else {
             screen
         };
+        // it comes in from the side of its button
+        let t = crate::motion::enter(ctx, Id::new("songs_in"), 0, 0, crate::motion::PANEL).0;
+        let rect = rect.translate(vec2((t - 1.0) * 16.0, 0.0));
         let mut close = false;
-        let head_h = 56.0;
+        let head_h = 60.0;
         let foot_h = if wide { 56.0 } else { 0.0 };
         egui::Area::new(Id::new("songs_menu")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
             ui.set_clip_rect(rect);
-            let cr = if wide { 12 } else { 0 };
+            ui.set_opacity(t);
+            let cr = if wide { 18 } else { 0 };
             ui.painter().rect_filled(rect, CornerRadius::same(cr), MENU_DARK_BG);
             if wide {
-                // little arrow pointing at the "Songs" button, like the original popover
-                let ax = rect.left() + 34.0;
-                ui.painter().add(Shape::convex_polygon(
-                    vec![pos2(ax - 12.0, rect.top()), pos2(ax + 12.0, rect.top()), pos2(ax, rect.top() - 11.0)],
-                    PANE_HEADER_BG,
-                    Stroke::NONE,
-                ));
+                ui.painter().rect_stroke(rect, CornerRadius::same(cr), Stroke::new(1.0_f32, MENU_DARK_STROKE), egui::StrokeKind::Outside);
             }
             let (left, right) = if wide {
                 let half = (rect.width() / 2.0).round();
@@ -40,7 +39,7 @@ impl PalcoApp {
             if let Some(l) = left {
                 let hr = Rect::from_min_size(l.min, vec2(l.width(), head_h));
                 ui.painter().rect_filled(hr, CornerRadius { nw: cr, ne: 0, sw: 0, se: 0 }, PANE_HEADER_BG);
-                bold_text(ui.painter(), hr.center(), Align2::CENTER_CENTER, tr("Explorar"), 19.0, Color32::WHITE);
+                ui.painter().text(pos2(hr.left() + 18.0, hr.center().y), Align2::LEFT_CENTER, tr("Explorar"), crate::theme::title(23.0), MENUBAR_FG);
                 let fr = Rect::from_min_max(pos2(l.left(), l.bottom() - foot_h), l.max);
                 ui.painter().rect_filled(fr, CornerRadius { nw: 0, ne: 0, sw: cr, se: 0 }, PANE_HEADER_BG);
                 let gear = Rect::from_min_size(fr.min, vec2(56.0, foot_h));
@@ -59,7 +58,7 @@ impl PalcoApp {
                     self.import_text.clear();
                 }
                 let body = Rect::from_min_max(pos2(l.left(), hr.bottom()), pos2(l.right(), fr.top()));
-                ui.painter().rect_filled(body, CornerRadius::ZERO, LIST_HEADER);
+                ui.painter().rect_filled(body, CornerRadius::ZERO, LIST_ROW);
                 let mut child = ui.new_child(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
                 child.set_clip_rect(body);
                 child.spacing_mut().item_spacing.y = 0.0;
@@ -140,7 +139,7 @@ impl PalcoApp {
                     self.set_search.clear();
                     self.lib_filter = if recent { Some(LibFilter::Recent) } else { None };
                 }
-                ui.painter().line_segment([pos2(l.right(), l.top()), pos2(l.right(), l.bottom())], Stroke::new(1.0_f32, MENU_DARK_STROKE));
+                ui.painter().line_segment([pos2(l.right() - 1.0, l.top()), pos2(l.right() - 1.0, l.bottom())], Stroke::new(1.0_f32, MENU_DARK_STROKE));
             }
 
             // ---- right pane (whole sheet on a phone)
@@ -155,16 +154,15 @@ impl PalcoApp {
                 (0, _) if self.lib_filter.is_some() => self.lib_filter.as_ref().map(|f| f.title()).unwrap_or_default(),
                 _ => if wide { tr("Todas as músicas").to_string() } else { tr("Músicas").to_string() },
             };
-            let tg = ui.painter().layout_no_wrap(title.clone(), FontId::proportional(19.0), Color32::WHITE);
-            let tw = tg.size().x.min(hr.width() - 180.0);
-            let tclip = Rect::from_center_size(hr.center(), vec2(tw + 4.0, head_h));
-            bold_text(&ui.painter().with_clip_rect(tclip), pos2(hr.center().x - tw / 2.0, hr.center().y), Align2::LEFT_CENTER, &title, 19.0, Color32::WHITE);
+            let tx = hr.left() + if wide { 18.0 } else { 16.0 };
+            let tclip = Rect::from_min_max(pos2(tx, hr.top()), pos2(hr.right() - if wide { 90.0 } else { 140.0 }, hr.bottom()));
+            ui.painter().with_clip_rect(tclip).text(pos2(tx, hr.center().y), Align2::LEFT_CENTER, &title, crate::theme::title(if wide { 23.0 } else { 28.0 }), MENUBAR_FG);
             let done = Rect::from_min_size(pos2(hr.right() - 84.0, hr.top()), vec2(80.0, head_h));
             if text_button(ui, done, "OK", APP_COLOR, Id::new("songs_done")).clicked() {
                 close = true;
             }
             if !wide {
-                let addr = Rect::from_min_size(pos2(hr.left() + 4.0, hr.top()), vec2(50.0, head_h));
+                let addr = Rect::from_min_size(pos2(hr.right() - 134.0, hr.top()), vec2(50.0, head_h));
                 if icon_text_button(ui, addr, "+", 28.0, Id::new("songs_add")).clicked() {
                     self.panel = Some(Panel::Import);
                     self.import_text.clear();
@@ -209,7 +207,7 @@ impl PalcoApp {
                     4 => 4,
                     _ => 0,
                 };
-                let inner = body.shrink2(vec2(12.0, 0.0));
+                let inner = body.shrink2(vec2(12.0, 0.0)).translate(vec2(0.0, 4.0));
                 let mut seg = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
                 segmented(&mut seg, &[tr("Todas"), tr("Favor."), tr("Pastas"), tr("Alinh."), tr("Grupos")], &mut tab, inner.width());
                 let used = seg.min_rect().height();
@@ -508,7 +506,7 @@ impl PalcoApp {
         }
         ui.horizontal(|ui| {
             let hint = if folders { tr("Nova pasta (ex.: nome da banda)") } else { tr("Nome do novo alinhamento") };
-            ui.add(egui::TextEdit::singleline(&mut self.new_set_name).hint_text(hint).desired_width(ui.available_width() - 80.0));
+            ui.add(egui::TextEdit::singleline(&mut self.new_set_name).margin(FIELD_MARGIN).hint_text(hint).desired_width(ui.available_width() - 80.0));
             if ui.button(tr("Criar")).clicked() {
                 let n = self.lib.sets.iter().filter(|s| s.folder == folders).count() + 1;
                 let name = if self.new_set_name.trim().is_empty() {
@@ -592,7 +590,7 @@ impl PalcoApp {
             if !folder {
                 ui.horizontal(|ui| {
                     ui.label(tr("Data"));
-                    changed |= ui.add(egui::TextEdit::singleline(&mut set.date).hint_text(tr("AAAA-MM-DD")).desired_width(110.0)).changed();
+                    changed |= ui.add(egui::TextEdit::singleline(&mut set.date).margin(FIELD_MARGIN).hint_text(tr("AAAA-MM-DD")).desired_width(110.0)).changed();
                     if ui.button(tr("Hoje")).clicked() {
                         let (y, m, d, _, _) = library::civil(library::unix_now());
                         set.date = format!("{y:04}-{m:02}-{d:02}");
@@ -605,7 +603,7 @@ impl PalcoApp {
                 });
             }
             changed |= ui
-                .add(egui::TextEdit::multiline(&mut set.notes).hint_text(tr("Notas (ex.: hora de chegada, quem leva o quê)")).desired_rows(2).desired_width(f32::INFINITY))
+                .add(egui::TextEdit::multiline(&mut set.notes).margin(FIELD_MARGIN).hint_text(tr("Notas (ex.: hora de chegada, quem leva o quê)")).desired_rows(2).desired_width(f32::INFINITY))
                 .changed();
             if changed {
                 self.dirty = true;
@@ -670,7 +668,7 @@ impl PalcoApp {
             return;
         }
         let mut name = set.name.clone();
-        if ui.add(egui::TextEdit::singleline(&mut name).font(FontId::proportional(18.0)).desired_width(f32::INFINITY)).changed() {
+        if ui.add(egui::TextEdit::singleline(&mut name).margin(FIELD_MARGIN).font(FontId::proportional(18.0)).desired_width(f32::INFINITY)).changed() {
             self.lib.rename_set(si, name);
             self.dirty = true;
         }
@@ -733,7 +731,7 @@ impl PalcoApp {
                 }
                 ui.menu_button(tr("+ Por arranjar"), |ui| {
                     ui.label(RichText::new(tr("Música que ainda não tem (fica só o nome):")).size(12.5));
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.placeholder_name).hint_text(tr("Nome da música")).desired_width(220.0));
+                    let r = ui.add(egui::TextEdit::singleline(&mut self.placeholder_name).margin(FIELD_MARGIN).hint_text(tr("Nome da música")).desired_width(220.0));
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if (ui.button(tr("Adicionar")).clicked() || enter) && !self.placeholder_name.trim().is_empty() {
                         place = true;

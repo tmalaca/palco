@@ -40,11 +40,13 @@ pub struct Dav {
 
 impl Dav {
     pub fn new(url: &str, user: &str, pass: &str) -> Self {
-        let mut base = url.trim().to_string();
+        // a login inside the address goes in the header: errors show the address
+        let (mut base, login) = crate::login::split_login(url.trim());
+        let login = login.filter(|_| user.is_empty() && pass.is_empty()).unwrap_or(format!("{user}:{pass}"));
         if !base.ends_with('/') {
             base.push('/');
         }
-        Dav { base, auth: format!("Basic {}", b64(format!("{user}:{pass}").as_bytes())) }
+        Dav { base, auth: format!("Basic {}", b64(login.as_bytes())) }
     }
 
     fn agent() -> ureq::Agent {
@@ -140,11 +142,9 @@ pub fn send(dav: &Dav, lib: &Library) -> Result<Sent, String> {
     for f in lib.songs.iter().flat_map(|s| &s.files) {
         let name = attachment(&file_name(&f.path));
         if !dav.exists(&name) {
-            if let Ok(b) = std::fs::read(&f.path) {
-                match dav.put(&name, &b, OnlyIf::Always) {
-                    Ok(()) => files += 1,
-                    Err(_) => failed.push(f.name.clone()),
-                }
+            match std::fs::read(&f.path).map_err(|e| e.to_string()).and_then(|b| dav.put(&name, &b, OnlyIf::Always)) {
+                Ok(()) => files += 1,
+                Err(_) => failed.push(f.name.clone()),
             }
         }
     }
@@ -186,6 +186,16 @@ mod tests {
     fn base64() {
         assert_eq!(b64(b"ana:segredo"), "YW5hOnNlZ3JlZG8=");
         assert_eq!(b64(b"a"), "YQ==");
+    }
+
+    #[test]
+    fn a_login_in_the_address_is_used_but_never_shown() {
+        for url in ["http://ana:CHAVE@127.0.0.1:9/x", "http:///ana:CHAVE@127.0.0.1:9/x", "ana:CHAVE@127.0.0.1:9/x"] {
+            let dav = Dav::new(url, "", "");
+            assert_eq!(dav.auth, format!("Basic {}", b64(b"ana:CHAVE")));
+            assert!(!dav.base.contains("CHAVE") && !send(&dav, &Library::default()).err().unwrap().contains("CHAVE"));
+        }
+        assert_eq!(Dav::new("https://nuvem.pt/files/ana@mail.pt/", "ana", "x").base, "https://nuvem.pt/files/ana@mail.pt/");
     }
 
     /// A WebDAV server with one folder, enough for these tests.

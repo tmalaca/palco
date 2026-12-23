@@ -4,14 +4,21 @@
 mod bars;
 mod connect;
 mod extras;
+mod follower;
+mod glow;
+mod leader;
 mod launch;
 mod media;
 mod panels;
 mod present;
+mod saving;
 mod songs;
 mod stage;
 mod tools;
 mod viewer;
+use bars::{PILL_H, PILL_W};
+#[cfg(test)]
+mod tests;
 
 use crate::i18n::tr;
 use crate::library::{self, ChordPosition, Library, SongSet, SortBy};
@@ -127,6 +134,7 @@ pub(crate) const BACKUP_FILE: &str = "palco-copia-de-seguranca.json";
 pub struct PalcoApp {
     lib: Library,
     data_file: Option<PathBuf>,
+    login_file: Option<PathBuf>,
     export_dir: Option<PathBuf>,
     dirty: bool,
     /// when the library was last saved, or saving last failed
@@ -265,7 +273,7 @@ pub struct PalcoApp {
 }
 
 pub(crate) const CHORD_COLORS: [(&str, Color32); 6] = [
-    ("Padrão", Color32::from_rgb(0x00, 0x8C, 0x7F)),
+    ("Padrão", APP_COLOR),
     ("Preto", Color32::from_rgb(0x10, 0x10, 0x10)),
     ("Azul", Color32::from_rgb(0x00, 0x55, 0xD6)),
     ("Vermelho", Color32::from_rgb(0xD0, 0x10, 0x10)),
@@ -508,93 +516,8 @@ impl PalcoApp {
         }
     }
 
-    /// Save what changed: at once, then at most once a second while changes go on.
-    fn save_if_dirty(&mut self, ctx: &egui::Context, now: f64) {
-        // remember the set playing, to reopen it next time
-        let playing = self.active_set.and_then(|i| self.lib.sets.get(i)).map(|s| (s.name.clone(), self.set_pos));
-        if playing != self.lib.last_set && !self.shot_mode {
-            self.lib.last_set = playing;
-            self.dirty = true;
-        }
-        if !self.dirty {
-            return;
-        }
-        let wait = self.saved_at + if self.save_failed { 5.0 } else { 1.0 } - now;
-        if wait > 0.0 {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
-            return;
-        }
-        self.saved_at = now;
-        if let Err(e) = self.save_now() {
-            self.save_failed = true;
-            self.toast(crate::tf!("Não consegui guardar a biblioteca: {e}"), now);
-            return;
-        }
-        self.save_failed = false;
-        self.weekly_backup(now);
-    }
-
-    fn save_before_leaving(&mut self) {
-        if self.dirty {
-            if let Err(e) = self.save_now() {
-                eprintln!("could not save the library: {e}");
-            }
-        }
-    }
-
-    fn save_now(&mut self) -> std::io::Result<()> {
-        if let Some(p) = &self.data_file {
-            crate::storage::save(&self.lib, p)?;
-        }
-        self.dirty = false;
-        Ok(())
-    }
-
-    /// Keep a copy of the library in the export folder before it is replaced.
-    pub(crate) fn keep_copy(&self, name: &str) -> std::io::Result<()> {
-        if self.data_file.is_none() {
-            // these are the examples: they must not replace a good backup
-            return Err(std::io::Error::other(tr("a biblioteca não foi aberta")));
-        }
-        match &self.export_dir {
-            Some(d) => crate::storage::save_backup(&self.lib, &d.join(name)),
-            None => Err(std::io::Error::other(tr("Sem pasta para guardar"))),
-        }
-    }
-
-    /// SongbookPro "Automatically save a backup to your local device weekly":
-    /// at most once every 7 days, after a change, refresh the backup file.
-    fn weekly_backup(&mut self, now: f64) {
-        const WEEK: u64 = 7 * 24 * 3600;
-        let time = library::unix_now();
-        // nothing is being saved (the library could not be read): it must not replace a backup
-        if self.data_file.is_none() || !self.lib.settings.auto_backup || self.shot_mode || time.saturating_sub(self.lib.last_backup) < WEEK {
-            return;
-        }
-        match self.keep_copy(BACKUP_FILE) {
-            Ok(()) => {
-                self.lib.last_backup = time;
-                self.dirty = true;
-            }
-            Err(e) => {
-                if !self.backup_warned {
-                    self.backup_warned = true;
-                    self.toast(crate::tf!("Não consegui fazer a cópia de segurança: {e}"), now);
-                }
-            }
-        }
-    }
-
     fn metro_state(&self, now: f64) -> Option<(u32, bool)> {
-        if !self.metro.running {
-            return None;
-        }
-        let beat = 60.0 / self.metro.bpm.max(1.0) as f64;
-        let e = (now - self.metro.start).max(0.0);
-        let idx = (e / beat).floor() as u64;
-        let phase = (e / beat).fract();
-        let in_bar = (idx % self.metro.beats_per_bar.max(1) as u64) as u32;
-        Some((in_bar, phase < 1.0 / self.s().blink_divisor.max(1.0) as f64))
+        self.metro_phase(now).map(|(beat, phase)| (beat, phase < 1.0 / self.s().blink_divisor.max(1.0)))
     }
 
     fn toggle_metronome(&mut self, now: f64) {
@@ -656,9 +579,9 @@ impl PalcoApp {
             } else {
                 let screen = safe_rect(ctx);
                 egui::Area::new(Id::new("flash")).order(Order::Foreground).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
-                    let g = ui.painter().layout(msg, FontId::proportional(40.0), Color32::WHITE, screen.width() - 80.0);
+                    let g = ui.painter().layout(msg, crate::theme::title(44.0), MENUBAR_FG, screen.width() - 80.0);
                     let r = Rect::from_center_size(screen.center(), g.size() + vec2(48.0, 32.0));
-                    ui.painter().rect_filled(r, CornerRadius::same(16), Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 225));
+                    ui.painter().rect_filled(r, CornerRadius::same(16), RAISED_BG);
                     ui.painter().rect_stroke(r, CornerRadius::same(16), Stroke::new(2.0_f32, APP_COLOR), egui::StrokeKind::Inside);
                     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
                 });
@@ -673,7 +596,7 @@ impl PalcoApp {
                 egui::Area::new(Id::new("toast")).order(Order::Tooltip).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
                     let g = ui.painter().layout(msg, FontId::proportional(14.0), Color32::WHITE, screen.width() - 60.0);
                     let r = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 40.0 - if self.live_bar_visible() { LIVEBAR_H } else { 0.0 }), g.size() + vec2(28.0, 16.0));
-                    ui.painter().rect_filled(r, CornerRadius::same(18), Color32::from_rgba_unmultiplied(0x30, 0x30, 0x30, 240));
+                    ui.painter().rect_filled(r, CornerRadius::same(18), PRESSED);
                     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
                 });
                 ctx.request_repaint();
@@ -683,7 +606,7 @@ impl PalcoApp {
             let screen = safe_rect(ctx);
             egui::Area::new(Id::new("fs_exit")).order(Order::Foreground).fixed_pos(pos2(screen.right() - 52.0, screen.top() + 8.0)).show(ctx, |ui| {
                 let (r, resp) = ui.allocate_exact_size(vec2(44.0, 32.0), Sense::click());
-                ui.painter().rect_filled(r, CornerRadius::same(8), Color32::from_rgba_unmultiplied(0x24, 0x24, 0x24, 200));
+                ui.painter().rect_filled(r, CornerRadius::same(8), RAISED_BG);
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, "×", FontId::proportional(16.0), Color32::WHITE);
                 if resp.clicked() {
                     self.full_screen = false;
@@ -806,6 +729,7 @@ impl eframe::App for PalcoApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
         crate::i18n::set_language(self.lib.settings.language);
+        crate::motion::set_reduced(self.lib.settings.reduce_motion);
         if self.fonts_classic != Some(self.lib.settings.classic_font) {
             self.fonts_classic = Some(self.lib.settings.classic_font);
             crate::theme::set_fonts(ctx, self.lib.settings.classic_font);

@@ -8,6 +8,9 @@ pub mod chords;
 pub mod cloud;
 pub mod ime;
 pub mod library;
+pub mod light;
+pub mod login;
+mod motion;
 pub mod pages;
 pub mod drums;
 mod examples;
@@ -31,6 +34,8 @@ pub struct Launch {
     pub data_dir: Option<PathBuf>,
     /// Where backups and exports go; none = "Palco" in the person's documents.
     pub export_dir: Option<PathBuf>,
+    /// Where the cloud login is kept, apart from the library; none = with it.
+    pub login_file: Option<PathBuf>,
     pub screenshot: Option<PathBuf>,
     /// Open a screen at start (songs, sets, style, playback, ...) — for checks.
     pub open: Option<String>,
@@ -92,6 +97,8 @@ fn android_log(msg: &str) {
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(android: winit::platform::android::activity::AndroidApp) {
+    // beside "files", in the folder Android never puts in its automatic backup (getNoBackupFilesDir)
+    let login_file = android.internal_data_path().and_then(|d| Some(d.parent()?.join("no_backup/login.json")));
     let data_dir = android.internal_data_path().or_else(|| android.external_data_path());
     // Any crash is written to the system log and to last-error.txt in the app's folder.
     let crash_file = data_dir.as_ref().map(|d| d.join("last-error.txt"));
@@ -111,7 +118,7 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
         android_app: Some(android),
         ..Default::default()
     };
-    if let Err(e) = run(options, Launch { data_dir, export_dir: None, screenshot: None, open: None }) {
+    if let Err(e) = run(options, Launch { data_dir, export_dir: None, login_file, screenshot: None, open: None }) {
         android_log(&format!("Palco could not start: {e}"));
     }
 }

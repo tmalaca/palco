@@ -2,6 +2,7 @@
 //! that a crash or a power cut leaves a good copy behind.
 
 use crate::library::{unix_now, Library};
+use crate::login::Login;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -118,6 +119,32 @@ pub fn save(lib: &Library, path: &Path) -> std::io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
+/// Save the library without the cloud login, which goes to `login`: a file the system does
+/// not copy to the person's online backup (Android; see ADR 0002). The songs are saved even
+/// if the login cannot be: that problem is what comes back inside `Ok`.
+pub fn save_apart(lib: &Library, path: &Path, login: &Path) -> std::io::Result<Option<std::io::Error>> {
+    let account = lib.login();
+    let kept = if read_login(login).as_ref() == Some(&account) { Ok(()) } else { write_beside(&account, login).and_then(|tmp| std::fs::rename(tmp, login)) };
+    let mut copy = lib.without_secrets();
+    if kept.is_err() && lib.has_secrets() {
+        // Only retain the very same login we opened, never a new one or a profile's.
+        if let Some(mut old) = Library::load(path).or_else(|| Library::load(&previous_file(path))) {
+            old.settings.tidy_login();
+            if old.login() == account {
+                copy.restore_login(account);
+            }
+        }
+    }
+    save(&copy, path)?;
+    // written by a version that kept the login in the library
+    clean_backup(&previous_file(path))?;
+    Ok(kept.err())
+}
+
+pub fn read_login(login: &Path) -> Option<Login> {
+    serde_json::from_slice(&std::fs::read(login).ok()?).ok()
+}
+
 /// Save a copy outside the app's own folder (backups): without the cloud password, and
 /// with the copy it replaces kept as "<name>-anterior.json".
 pub fn save_backup(lib: &Library, path: &Path) -> std::io::Result<()> {
@@ -131,14 +158,18 @@ pub fn save_backup(lib: &Library, path: &Path) -> std::io::Result<()> {
 }
 
 /// Write the whole file under a temporary name and wait for it to reach the disk.
-fn write_beside(lib: &Library, path: &Path) -> std::io::Result<PathBuf> {
+fn write_beside(what: &impl serde::Serialize, path: &Path) -> std::io::Result<PathBuf> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let json = serde_json::to_vec_pretty(lib).map_err(std::io::Error::other)?;
+    let json = serde_json::to_vec_pretty(what).map_err(std::io::Error::other)?;
     let tmp = path.with_extension("tmp");
-    let mut f = std::fs::File::create(&tmp)?;
-    make_private(&tmp)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options.open(&tmp)?;
+    make_private(&tmp)?; // one left behind by an older version
     f.write_all(&json)?;
     f.sync_all()?;
     Ok(tmp)
@@ -279,6 +310,115 @@ mod tests {
         for f in std::fs::read_dir(&d).unwrap() {
             assert_eq!(f.unwrap().metadata().unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn the_login_stays_out_of_the_files_the_system_copies() {
+        let d = folder("apart");
+        let (files, login) = (d.join("files"), d.join("no_backup/login.json"));
+        let p = files.join("library.json");
+        let mut lib = with_song("Um\n");
+        for no_scheme in ["ana:CHAVE@nuvem.pt/palco", "ana:CHAVE@nuvem.pt"] {
+            lib.settings.cloud_url = no_scheme.into();
+            assert!(!lib.without_secrets().settings.cloud_url.contains("CHAVE"));
+        }
+        lib.settings.cloud_url = "https://ana:CHAVE@nuvem.pt/palco".into();
+        lib.settings.cloud_pass = "SEGREDO".into();
+        save(&lib, &p).unwrap(); // an older version
+        assert!(save_apart(&lib, &p, &login).unwrap().is_none());
+        for f in std::fs::read_dir(&files).unwrap() {
+            let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
+            assert!(text.contains("Um") && !text.contains("SEGREDO") && !text.contains("CHAVE"));
+        }
+        let mut back = Library::load(&p).unwrap();
+        back.restore_login(read_login(&login).unwrap());
+        assert_eq!((back.settings.cloud_url.as_str(), back.settings.cloud_pass.as_str()), ("https://nuvem.pt/palco", "SEGREDO"));
+        // not for another server
+        let mut other = Library::default();
+        other.settings.cloud_url = "https://outra.pt".into();
+        other.restore_login(read_login(&login).unwrap());
+        assert!(!other.has_secrets());
+        // forgotten here, forgotten there
+        back.settings.cloud_pass.clear();
+        assert!(save_apart(&back, &p, &login).unwrap().is_none());
+        assert!(!std::fs::read_to_string(&login).unwrap().contains("SEGREDO"));
+    }
+
+    #[test]
+    fn songs_are_saved_even_when_the_login_cannot_be() {
+        let d = folder("no-login");
+        let (p, login) = (d.join("library.json"), d.join("login.json"));
+        std::fs::create_dir(&login).unwrap();
+        assert!(save_apart(&with_song("Um\n"), &p, &login).unwrap().is_some());
+        assert_eq!(Library::load(&p).unwrap().songs[0].text, "Um\n");
+    }
+
+    #[test]
+    fn a_failed_migration_never_puts_a_new_password_in_the_library() {
+        let d = folder("login-changed");
+        let (p, login) = (d.join("library.json"), d.join("login.json"));
+        std::fs::create_dir(&login).unwrap();
+        let mut lib = with_song("Um\n");
+        lib.settings.cloud_url = "https://nuvem.pt/".into();
+        lib.settings.cloud_pass = "antiga".into();
+        save(&lib, &p).unwrap();
+        lib.upgrade();
+        assert!(save_apart(&lib, &p, &login).unwrap().is_some());
+        assert_eq!(Library::load(&p).unwrap().settings.cloud_pass, "antiga");
+
+        lib.settings.cloud_pass = "nova".into();
+        lib.settings.password_typed();
+        lib.add_song("Dois\n".into());
+        assert!(save_apart(&lib, &p, &login).unwrap().is_some());
+        assert_eq!(Library::load(&p).unwrap().songs.len(), 2);
+        for file in [p.clone(), previous_file(&p)] {
+            assert!(!Library::load(&file).unwrap().has_secrets());
+        }
+        std::fs::remove_dir(&login).unwrap();
+        assert!(save_apart(&lib, &p, &login).unwrap().is_none());
+        let mut back = Library::load(&p).unwrap();
+        back.restore_login(read_login(&login).unwrap());
+        assert_eq!(back.settings.cloud_pass, "nova");
+    }
+
+    #[test]
+    fn a_login_that_cannot_be_moved_is_not_lost() {
+        let d = folder("login-stays");
+        let (files, login) = (d.join("files"), d.join("login.json"));
+        let p = files.join("library.json");
+        std::fs::create_dir(&login).unwrap();
+        let mut lib = with_song("Um\n");
+        lib.settings.cloud_pass = "SEGREDO".into();
+        save(&lib, &p).unwrap(); // an older version
+        lib.add_song("Dois\n".into());
+        // only the previous version has it: the library itself was lost
+        std::fs::rename(&p, previous_file(&p)).unwrap();
+        for _ in 0..2 {
+            assert!(save_apart(&lib, &p, &login).unwrap().is_some());
+            let back = Library::load(&p).unwrap();
+            assert_eq!((back.songs.len(), back.settings.cloud_pass.as_str()), (2, "SEGREDO"));
+        }
+        std::fs::remove_dir(&login).unwrap();
+        assert!(save_apart(&lib, &p, &login).unwrap().is_none());
+        assert!(std::fs::read_to_string(&login).unwrap().contains("SEGREDO"));
+        for f in std::fs::read_dir(&files).unwrap() {
+            assert!(!std::fs::read_to_string(f.unwrap().path()).unwrap().contains("SEGREDO"));
+        }
+    }
+
+    #[test]
+    fn a_backup_finds_attached_files_with_long_names() {
+        let d = folder("long-names");
+        let long = format!("{}.pdf", "a".repeat(220));
+        std::fs::write(d.join(&long), "x").unwrap();
+        let mut backup = with_song("Um\n");
+        for path in [format!("/outro/{long}"), "/outro/../b.pdf".into()] {
+            backup.songs[0].files.push(serde_json::from_value(serde_json::json!({ "path": path, "name": "", "kind": "Pdf" })).unwrap());
+        }
+        let mut lib = Library::default();
+        lib.restore_from(backup, &d);
+        let paths: Vec<_> = lib.songs[0].files.iter().map(|f| PathBuf::from(&f.path)).collect();
+        assert_eq!(paths, [d.join(&long), d.join("b.pdf")]);
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! Sections use the page machinery: `self.page` is the section shown, so taps,
 //! swipes, pedals, MIDI and the band link turn sections like pages.
 
+use super::glow::cue_bars;
 use super::viewer::SongLayout;
 use super::*;
 
@@ -105,9 +106,9 @@ impl PalcoApp {
     pub(super) fn stage_view(&mut self, ui: &mut Ui, song: &Song, parsed: &Parsed, now: f64) {
         let full = ui.max_rect();
         let wide = full.width() >= WIDE;
-        let margin = if wide { 30.0 } else { 12.0 };
-        let head = 34.0;
-        let foot = 52.0;
+        let margin = if wide { 36.0 } else { 14.0 };
+        let head = 44.0;
+        let foot = 60.0;
         let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + head), pos2(full.right() - margin, full.bottom() - foot));
         let low = self.s().low_light;
 
@@ -155,26 +156,24 @@ impl PalcoApp {
         self.sections_y = l.sections.clone();
         // section buttons in the bottom bar jump to sections here
         self.page_starts = blocks.iter().map(|b| b.1 + 4.0).collect();
-        let painter = ui.painter_at(full);
+        let mut painter = ui.painter_at(full);
+        let (opacity, slide) = self.page_entrance(ui.ctx());
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
-        let sub = if low { Color32::from_gray(150) } else { Color32::from_gray(100) };
-        let title = &parsed.meta.title;
-        let name = blocks.get(sec).map(|b| b.0.clone()).unwrap_or_default();
-        painter.text(
-            pos2(area.left(), full.top() + head / 2.0),
-            Align2::LEFT_CENTER,
-            format!("{title}{}", if name.is_empty() { String::new() } else { format!("  ·  {name}") }),
-            FontId::proportional(16.0),
-            sub,
-        );
-        painter.text(pos2(area.right(), full.top() + head / 2.0), Align2::RIGHT_CENTER, format!("{} / {}", sec + 1, n), FontId::proportional(16.0), sub);
+        let sub = if low { DARK_LABEL } else { Color32::from_rgb(0x5E, 0x59, 0x6B) };
+        let head_y = full.top() + head / 2.0;
+        cue_bars(&painter, pos2(area.center().x, head_y), area.width() * 0.3, n, sec, low);
+        // the title keeps clear of the bars in the middle
+        let left = Rect::from_min_max(pos2(area.left(), full.top()), pos2(area.left() + area.width() * 0.32, area.top()));
+        bold_text(&painter.with_clip_rect(left), pos2(area.left(), head_y), Align2::LEFT_CENTER, &parsed.meta.title, 15.0, sub);
+        painter.text(pos2(area.right(), head_y), Align2::RIGHT_CENTER, format!("{} / {}", sec + 1, n), FontId::proportional(15.0), sub);
+        let still = painter.clone();
+        painter.multiply_opacity(opacity);
         if let Some((_, y0, y1)) = blocks.get(sec).cloned() {
             let h = y1 - y0;
             let top = area.top() + ((area.height() - h) / 2.0).max(0.0);
             let boxr = Rect::from_min_size(pos2(area.left(), top - 8.0), vec2(area.width(), h + 16.0));
-            painter.rect_stroke(boxr, CornerRadius::same(10), Stroke::new(2.0_f32, APP_COLOR.gamma_multiply(0.8)), egui::StrokeKind::Inside);
             let clip = painter.with_clip_rect(boxr.shrink(2.0));
-            let off = vec2(area.left() + 12.0, top - y0);
+            let off = vec2(area.left() + 12.0 + slide, top - y0);
             for op in &l.ops {
                 let y = match op {
                     Op::Text { pos, .. } | Op::Galley { pos, .. } => pos.y,
@@ -212,9 +211,13 @@ impl PalcoApp {
             None => self.next_in_set_title().map(|t| crate::tf!("A seguir: {t} (próxima música)")),
         };
         if let Some(t) = next_label {
-            let r = Rect::from_min_max(pos2(area.left(), full.bottom() - foot + 8.0), pos2(area.right(), full.bottom() - 8.0));
-            painter.rect_filled(r, CornerRadius::same(8), if low { Color32::from_gray(28) } else { Color32::from_black_alpha(18) });
-            painter.with_clip_rect(r).text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, t, FontId::proportional(18.0), fg);
+            let r = Rect::from_min_max(pos2(area.left(), full.bottom() - foot + 10.0), pos2(area.right(), full.bottom() - 10.0));
+            still.rect_filled(r, CornerRadius::same(12), if low { MENU_DARK_BG } else { Color32::from_rgb(0xE7, 0xE6, 0xEC) });
+            // cut with "…" when it does not fit
+            let mut job = egui::text::LayoutJob::simple_singleline(t, FontId::proportional(17.0), fg);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 28.0);
+            let g = still.layout_job(job);
+            still.galley(pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0), g, fg);
         }
         // the projector follows the section (hybrid mode); the bottom bar
         // lights the section shown

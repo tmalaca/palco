@@ -95,7 +95,7 @@ impl PalcoApp {
             self.dirty = true;
         }
         group_label(ui, tr("Procurar um acorde"));
-        ui.add(egui::TextEdit::singleline(&mut self.chord_lookup).hint_text(tr("Ex.: F#m7, Bb, Dsus4")).desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::singleline(&mut self.chord_lookup).margin(FIELD_MARGIN).hint_text(tr("Ex.: F#m7, Bb, Dsus4")).desired_width(f32::INFINITY));
         let mut names: Vec<String> = Vec::new();
         let look = self.chord_lookup.trim().to_string();
         if !look.is_empty() {
@@ -387,7 +387,7 @@ impl PalcoApp {
             }
         });
         group_label(ui, tr("Ordem"));
-        ui.add(egui::TextEdit::singleline(&mut self.flow_text).font(FontId::proportional(18.0)).desired_width(f32::INFINITY).hint_text(tr("Ex.: V1 R V2 R P R")));
+        ui.add(egui::TextEdit::singleline(&mut self.flow_text).margin(FIELD_MARGIN).font(FontId::proportional(18.0)).desired_width(f32::INFINITY).hint_text(tr("Ex.: V1 R V2 R P R")));
         ui.horizontal(|ui| {
             if ui.button(tr("Apagar último")).clicked() {
                 let mut v: Vec<&str> = self.flow_text.split_whitespace().collect();
@@ -419,7 +419,7 @@ impl PalcoApp {
                     ui.set_max_width(screen.width() - 32.0);
                     for (i, (name, c)) in PEN_COLORS.iter().enumerate() {
                         let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                        ui.painter().circle_filled(r.center(), 11.0, pen_color([c[0], c[1], c[2], 255]));
+                        ui.painter().circle_filled(r.center(), 11.0, self.pen_on_page([c[0], c[1], c[2], 255]));
                         if self.pen_color == i {
                             ui.painter().circle_stroke(r.center(), 14.0, Stroke::new(2.0_f32, Color32::WHITE));
                         }
@@ -492,12 +492,18 @@ impl PalcoApp {
         }
     }
 
+    /// The colour of a stroke as shown: dark inks are lit on the dark page.
+    fn pen_on_page(&self, c: [u8; 4]) -> Color32 {
+        let ink = pen_color(c);
+        if self.s().low_light && c[3] == 255 { super::viewer::on_dark(ink) } else { ink }
+    }
+
     pub(super) fn paint_strokes(&self, painter: &egui::Painter, song: &Song, origin: Pos2) {
         let all = song.drawings.iter().chain(self.pen_stroke.iter());
         for s in all {
             let pts: Vec<Pos2> = s.points.iter().map(|p| pos2(origin.x + p[0], origin.y + p[1])).collect();
             if pts.len() >= 2 {
-                painter.add(Shape::line(pts, Stroke::new(s.width, pen_color(s.color))));
+                painter.add(Shape::line(pts, Stroke::new(s.width, self.pen_on_page(s.color))));
             }
         }
     }
@@ -540,7 +546,8 @@ impl PalcoApp {
                         self.toast(crate::tf!("Nada foi trocado: não consegui guardar antes a biblioteca atual ({e})"), now);
                         return;
                     }
-                    self.lib.restore_from(b.clone());
+                    let dir = self.files_dir();
+                    self.lib.restore_from(b.clone(), &dir);
                     self.dirty = true;
                     self.active_set = None;
                     if let Some(id) = self.lib.songs.first().map(|s| s.id) {
@@ -650,13 +657,13 @@ impl PalcoApp {
                     self.web_preview.clear();
                 }
             });
-            ui.add(egui::TextEdit::multiline(&mut self.web_preview).font(FontId::monospace(13.0)).desired_rows(16).desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::multiline(&mut self.web_preview).margin(FIELD_MARGIN).font(FontId::monospace(13.0)).desired_rows(16).desired_width(f32::INFINITY));
             return;
         }
         group_label(ui, tr("Procurar cifras"));
         let mut go = false;
         ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.web_query).hint_text(tr("Título da música (e artista)")).desired_width(ui.available_width() - 100.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut self.web_query).margin(FIELD_MARGIN).hint_text(tr("Título da música (e artista)")).desired_width(ui.available_width() - 100.0));
             go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             go |= ui.add_enabled(!busy, egui::Button::new(tr("Procurar")).min_size(vec2(90.0, 30.0))).clicked();
         });
@@ -667,7 +674,7 @@ impl PalcoApp {
         }
         group_label(ui, tr("Ou cole o endereço de uma página"));
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.web_url).hint_text("https://…").desired_width(ui.available_width() - 100.0));
+            ui.add(egui::TextEdit::singleline(&mut self.web_url).margin(FIELD_MARGIN).hint_text("https://…").desired_width(ui.available_width() - 100.0));
             if ui.add_enabled(!busy && !self.web_url.trim().is_empty(), egui::Button::new(tr("Importar")).min_size(vec2(90.0, 30.0))).clicked() {
                 self.web_status = tr("A descarregar…").into();
                 self.web_job = Some(Job::song(self.web_url.clone()));
@@ -705,7 +712,7 @@ impl PalcoApp {
             let sw = g.size().x;
             pc.galley(pos2(r.left() + 10.0, r.top() + 33.0), g, APP_COLOR);
             pc.text(pos2(r.left() + 10.0 + sw, r.top() + 33.0), Align2::LEFT_TOP, format!(" · {kind}{stars}"), FontId::proportional(13.0), DARK_LABEL);
-            ui.painter().line_segment([pos2(r.left() + 8.0, r.bottom()), pos2(r.right(), r.bottom())], Stroke::new(1.0_f32, row_divider()));
+            ui.painter().line_segment([pos2(r.left() + 8.0, r.bottom()), pos2(r.right(), r.bottom())], Stroke::new(1.0_f32, LIST_LINE));
             if resp.on_hover_text(&h.url).clicked() && !busy {
                 pick = Some(i);
             }
@@ -768,7 +775,7 @@ impl PalcoApp {
         let mut caps = false;
         let mut hide = false;
         egui::Area::new(Id::new("accent_bar")).order(Order::Tooltip).fixed_pos(bar.min).show(ctx, |ui| {
-            ui.painter().rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(0x2B, 0x2B, 0x2D));
+            ui.painter().rect_filled(bar, CornerRadius::ZERO, RAISED_BG);
             ui.painter().line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0_f32, MENU_DARK_STROKE));
             let n = keys.len() as f32 + 2.0;
             // A label says what the row is for, when there is room for it.
@@ -784,9 +791,9 @@ impl PalcoApp {
                 let fill = if on {
                     APP_COLOR
                 } else if resp.is_pointer_button_down_on() {
-                    Color32::from_rgb(0x60, 0x60, 0x64)
+                    PRESSED
                 } else {
-                    Color32::from_rgb(0x46, 0x46, 0x4A)
+                    SEGMENTED_TRACK
                 };
                 ui.painter().rect_filled(r, CornerRadius::same(6), fill);
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(20.0), if on { Color32::BLACK } else { Color32::WHITE });

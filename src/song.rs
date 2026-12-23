@@ -878,7 +878,8 @@ pub fn flow_of(p: &Parsed) -> Option<String> {
 
 /// Rebuild the song in the order given by its `Flow:` line (sections can repeat;
 /// sections not named are left out; lines before the first section stay first).
-/// Returns None when there is no flow or nothing in it matches.
+/// Returns None when there is no flow, nothing in it matches or it is absurdly long (the
+/// song may come from another device or a web page).
 pub fn apply_flow(p: &Parsed) -> Option<Parsed> {
     let flow = flow_of(p)?;
     let mut pre: Vec<Block> = Vec::new();
@@ -892,11 +893,25 @@ pub fn apply_flow(p: &Parsed) -> Option<Parsed> {
             },
         }
     }
+    const MAX_SIZE: usize = 2 << 20; // bytes, more or less
+    let size = |b: &Block| match b {
+        Block::Line(l) => 64 + l.segs.iter().map(|(c, t)| 48 + c.as_ref().map_or(0, |c| c.len()) + t.len()).sum::<usize>(),
+        Block::Section(t) | Block::Comment(t) => 64 + t.len(),
+        Block::Blank => 64,
+    };
+    let sizes: Vec<usize> = secs.iter().map(|(_, body)| body.iter().map(size).sum()).collect();
+    let mut total = 0;
+    let names: Vec<_> = secs.iter().map(|(n, _)| flow_aliases(n)).collect();
     let mut blocks = pre;
     let mut matched = 0;
-    for tok in flow.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()) {
+    for tok in flow.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).take(500) {
         let t = tok.to_lowercase();
-        if let Some((_, body)) = secs.iter().find(|(n, _)| flow_aliases(n).contains(&t)) {
+        if let Some(i) = names.iter().position(|n| n.contains(&t)) {
+            let body = &secs[i].1;
+            total += sizes[i];
+            if total > MAX_SIZE {
+                return None;
+            }
             matched += 1;
             if !matches!(blocks.last(), Some(Block::Blank) | None) {
                 blocks.push(Block::Blank);
@@ -935,6 +950,15 @@ pub fn chords_in(p: &Parsed) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_absurd_flow_is_ignored() {
+        let text = |times: usize, chorus: String| format!("A\nB\nFlow: {}\n\nChorus:\n{chorus}\n", "C ".repeat(times));
+        assert!(apply_flow(&parse(&text(100, "[C]la [G]la\n".repeat(20)))).is_some());
+        for chorus in ["la\n".repeat(5000), "la ".repeat(300_000), "[C]".repeat(300_000)] {
+            assert!(apply_flow(&parse(&text(500, chorus))).is_none());
+        }
+    }
 
     #[test]
     fn transpose_basic() {

@@ -13,7 +13,10 @@ Option 2 (`src/sync.rs`). When both sides changed, this device's version stays a
 
 Older libraries get identities derived from their content, so equal songs on two devices match.
 
+Songs without a common identity are the same only if their text and their attached files are the same: two scans called "scan" stay two songs. What was last seen belongs to one cloud folder (`synced_with`); with another one, differences count as changes on both sides, once it has answered.
+
 ## Trade-offs
+- Going from one cloud folder to another and back: songs changed elsewhere meanwhile come as conflicts (this device's version stays, the other goes to the Trash).
 - All devices must run this version. An older one writes the library back without identities or tombstones.
 - Two sets may have the same name: renaming one on arrival would count as an edit and never settle.
 - Songs already different on two devices before this version stay as two songs once.

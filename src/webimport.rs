@@ -10,7 +10,7 @@
 
 use crate::i18n::tr;
 use crate::song;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::Duration;
 
 const UA: &str = "Mozilla/5.0 (Linux; Android 13; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
@@ -36,6 +36,8 @@ pub enum JobResult {
 /// A download running on its own thread.
 pub struct Job {
     rx: Receiver<JobResult>,
+    /// what to answer when it stops without a result
+    lost: fn(String) -> JobResult,
 }
 
 impl Job {
@@ -44,7 +46,7 @@ impl Job {
         std::thread::spawn(move || {
             let _ = tx.send(JobResult::Search(search(&query)));
         });
-        Job { rx }
+        Job { rx, lost: |e| JobResult::Search(Err(e)) }
     }
 
     pub fn song(url: String) -> Job {
@@ -53,11 +55,16 @@ impl Job {
             let r = fetch(&url).and_then(|html| extract(&html));
             let _ = tx.send(JobResult::Song(r));
         });
-        Job { rx }
+        Job { rx, lost: |e| JobResult::Song(Err(e)) }
     }
 
     pub fn poll(&self) -> Option<JobResult> {
-        self.rx.try_recv().ok()
+        match self.rx.try_recv() {
+            Ok(r) => Some(r),
+            Err(TryRecvError::Empty) => None,
+            // it stopped without an answer: the screen must not wait for ever
+            Err(TryRecvError::Disconnected) => Some((self.lost)(tr("a página não pôde ser lida").into())),
+        }
     }
 }
 
@@ -322,7 +329,8 @@ pub fn cifraclub_to_song(html: &str) -> Option<String> {
         .find("Tom<!-- -->:")
         .or_else(|| html.find("Tom:"))
         .and_then(|i| {
-            let rest = &html[i..html.len().min(i + 400)];
+            let end = (i + 400..html.len()).find(|e| html.is_char_boundary(*e)).unwrap_or(html.len());
+            let rest = &html[i..end];
             let b = rest.find("<button").or_else(|| rest.find("<a"))?;
             let gt = b + rest[b..].find('>')? + 1;
             let lt = gt + rest[gt..].find('<')?;
@@ -385,7 +393,7 @@ fn finish(body: &str, title: &str, artist: &str, key: &str, capo: u64) -> String
 }
 
 fn page_title(html: &str) -> String {
-    let lower = html.to_lowercase();
+    let lower = html.to_ascii_lowercase(); // the same length as `html`
     if let Some(i) = lower.find("<title") {
         if let Some(j) = lower[i..].find('>') {
             let start = i + j + 1;
@@ -551,7 +559,11 @@ pub fn html_to_text(html: &str) -> String {
             text_start = i;
             continue;
         }
-        let end = lower[i..].find('>').map(|k| i + k).unwrap_or(bytes.len() - 1);
+        // a tag cut short by the end of the page
+        let Some(end) = lower[i..].find('>').map(|k| i + k) else {
+            text_start = bytes.len();
+            break;
+        };
         let tag = &lower[i + 1..end];
         let closing = tag.starts_with('/');
         let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
@@ -584,6 +596,19 @@ pub fn html_to_text(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn odd_pages_do_not_stop_the_import() {
+        for n in 390..402 {
+            super::extract(&format!("<title>A - B</title><pre>[C]a\n</pre>Tom:{}ã{}", "x".repeat(n), "y".repeat(50))).ok();
+        }
+        assert_eq!(super::page_title("İ<title>é</title>"), "é");
+        assert_eq!(super::html_to_text("Olá <").trim(), "Olá");
+        assert_eq!(super::html_to_text("Olá <b").trim(), "Olá");
+        let (_, rx) = std::sync::mpsc::channel();
+        let job = super::Job { rx, lost: |e| super::JobResult::Song(Err(e)) };
+        assert!(matches!(job.poll(), Some(super::JobResult::Song(Err(_)))));
+    }
+
     #[test]
     fn cifraclub_page() {
         let html = "<html><head><title>Baile De Ver&atilde;o - Jose Malhoa - Cifra Club</title></head><body>\

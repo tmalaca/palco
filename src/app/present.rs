@@ -352,7 +352,7 @@ impl PalcoApp {
         let rect = Rect::from_center_size(pos2(screen.center().x, top + size.y / 2.0), size);
         egui::Area::new(Id::new("present_bar")).order(Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
             let p = ui.painter();
-            p.rect_filled(rect, CornerRadius::same(18), Color32::from_rgba_unmultiplied(0x29, 0x29, 0x29, 235));
+            p.rect_filled(rect, CornerRadius::same(18), RAISED_BG);
             let n = self.present.slides.len();
             let label = match self.present.mode {
                 2 => tr("Ecrã preto").to_string(),

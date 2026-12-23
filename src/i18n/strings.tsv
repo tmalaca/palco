@@ -23,7 +23,6 @@ Bibl.	Library	Biblio.	Bibl.
 A seguir: {t}	Next: {t}	Ensuite : {t}	Siguiente: {t}
 Última música	Last song	Dernière chanson	Última canción
 ‹ Voltar a {name} (n.º {})	‹ Back to {name} (no. {})	‹ Revenir à {name} (n° {})	‹ Volver a {name} (n.º {})
-Ligar à banda / partilhar	Connect to band / share	Connecter au groupe / partager	Conectar con la banda / compartir
 Faixas de acompanhamento	Backing tracks	Pistes d'accompagnement	Pistas de acompañamiento
 Metrónomo	Metronome	Métronome	Metrónomo
 Secção seguinte	Next section	Section suivante	Sección siguiente
@@ -167,7 +166,7 @@ Alinhamentos de {}	Sets of {}	Setlists de {}	Repertorios de {}
 Use "+ Alinhamento desta pasta" para escolher músicas só desta banda.	Use "+ Set from this folder" to pick songs from this band only.	Utilisez « + Setlist de ce dossier » pour choisir uniquement les chansons de ce groupe.	Use «+ Repertorio de esta carpeta» para elegir solo canciones de esta banda.
 Apagar {what}	Delete {what}	Supprimer : {what}	Borrar {what}
 Metrónomo parado (tempo limite)	Metronome stopped (time limit)	Métronome arrêté (limite de temps)	Metrónomo detenido (tiempo límite)
-porta {LINK_PORT} ocupada: {e}	port {LINK_PORT} busy: {e}	port {LINK_PORT} occupé : {e}	puerto {LINK_PORT} ocupado: {e}
+porta {port} ocupada: {e}	port {port} busy: {e}	port {port} occupé : {e}	puerto {port} ocupado: {e}
 Líder	Leader	Meneur	Líder
 controlador {}	controller {}	contrôleur {}	controlador {}
 nota {t}	note {t}	note {t}	nota {t}
@@ -790,3 +789,11 @@ ficheiro demasiado grande: {name}	file too large: {name}	fichier trop volumineux
 a biblioteca não foi aberta	the library was not opened	la bibliothèque n'a pas été ouverte	la biblioteca no se abrió
 Este endereço não é seguro: a palavra-passe segue sem proteção. Use https://.	This address is not secure: the password is sent unprotected. Use https://.	Cette adresse n'est pas sécurisée : le mot de passe est envoyé sans protection. Utilisez https://.	Esta dirección no es segura: la contraseña se envía sin protección. Use https://.
 Ficheiros que não passaram (demasiado grandes ou sem espaço?): {}	Files that did not go through (too large or no space?): {}	Fichiers non transférés (trop volumineux ou plus de place ?) : {}	Archivos que no pasaron (¿demasiado grandes o sin espacio?): {}
+Reduzir o movimento	Reduce motion	Réduire les animations	Reducir el movimiento
+Não consegui guardar a palavra-passe da nuvem: {e}	Could not save the cloud password: {e}	Impossible d'enregistrer le mot de passe du cloud : {e}	No pude guardar la contraseña de la nube: {e}
+a página não pôde ser lida	the page could not be read	la page n'a pas pu être lue	no se pudo leer la página
+O líder já enviou muitas músicas novas. Para receber mais, deixe de seguir e volte a seguir.	The leader has already sent many new songs. To receive more, stop following and follow again.	Le leader a déjà envoyé beaucoup de nouvelles chansons. Pour en recevoir plus, arrêtez de suivre puis suivez à nouveau.	El líder ya envió muchas canciones nuevas. Para recibir más, deje de seguir y vuelva a seguir.
+Para sincronizar ao abrir, carregue primeiro uma vez em "Sincronizar", nas definições da nuvem.	To sync when the app opens, first press "Sync" once in the cloud settings.	Pour synchroniser à l'ouverture, appuyez d'abord une fois sur « Synchroniser » dans les réglages du cloud.	Para sincronizar al abrir, pulse primero una vez "Sincronizar" en los ajustes de la nube.
+O endereço mudou de servidor: escreva outra vez a palavra-passe.	The address is now another server: type the password again.	L'adresse correspond à un autre serveur : saisissez à nouveau le mot de passe.	La dirección es ahora de otro servidor: escriba otra vez la contraseña.
+a sincronização parou a meio	the sync stopped halfway	la synchronisation s'est arrêtée en cours	la sincronización se detuvo a medias
+Escreva o utilizador e a palavra-passe nos campos próprios, e não dentro do endereço.	Type the user and password in their own fields, not inside the address.	Saisissez l'utilisateur et le mot de passe dans leurs champs, pas dans l'adresse.	Escriba el usuario y la contraseña en sus campos, no dentro de la dirección.

@@ -7,9 +7,9 @@ use palco::{app::PalcoApp, library::Library, Launch};
 use std::path::{Path, PathBuf};
 
 /// No screen here may use the microphone, MIDI or the network.
-const SCREENS: [&str; 19] = [
+const SCREENS: [&str; 26] = [
     "", "songs", "sets", "folder", "groups", "artist", "settings", "style", "chords", "profiles", "cloud", "trash", "history", "replace", "stage",
-    "stage2", "page2", "viewmenu", "zoommenu",
+    "stage2", "paper", "paperstage", "noset", "stagenoset", "classic", "scroll", "editor", "page2", "viewmenu", "zoommenu",
 ];
 
 fn save_shot(img: &image::RgbaImage, name: &str) {
@@ -19,9 +19,10 @@ fn save_shot(img: &image::RgbaImage, name: &str) {
     }
 }
 
-fn every_screen_draws(name: &str, size: [f32; 2]) {
-    for open in SCREENS {
-        let launch = Launch { data_dir: None, export_dir: None, screenshot: Some("unused.png".into()), open: Some(open.to_string()) };
+/// Half of the screens each, so they are drawn side by side.
+fn every_screen_draws(name: &str, size: [f32; 2], half: usize) {
+    for open in SCREENS.into_iter().skip(half).step_by(2) {
+        let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: Some(open.to_string()) };
         let mut h = Harness::builder().with_size(vec2(size[0], size[1])).wgpu().build_eframe(|cc| PalcoApp::new(cc, launch));
         h.run_steps(10);
         let img = h.render().expect("drawn off-screen");
@@ -32,18 +33,28 @@ fn every_screen_draws(name: &str, size: [f32; 2]) {
 }
 
 #[test]
-fn every_screen_draws_on_a_tablet() {
-    every_screen_draws("tablet", [1280.0, 800.0]);
+fn screens_on_a_tablet_1() {
+    every_screen_draws("tablet", [1280.0, 800.0], 0);
 }
 
 #[test]
-fn every_screen_draws_on_a_phone() {
-    every_screen_draws("phone", [430.0, 900.0]);
+fn screens_on_a_tablet_2() {
+    every_screen_draws("tablet", [1280.0, 800.0], 1);
+}
+
+#[test]
+fn screens_on_a_phone_1() {
+    every_screen_draws("phone", [430.0, 900.0], 0);
+}
+
+#[test]
+fn screens_on_a_phone_2() {
+    every_screen_draws("phone", [430.0, 900.0], 1);
 }
 
 /// Start the app for real on `dir` (its data and its exports), never on the person's folders.
 fn start(dir: &Path, shot: &str) {
-    let launch = Launch { data_dir: Some(dir.join("dados")), export_dir: Some(dir.join("copias")), screenshot: None, open: None };
+    let launch = Launch { data_dir: Some(dir.join("dados")), export_dir: Some(dir.join("copias")), login_file: None, screenshot: None, open: None };
     let mut h = Harness::builder().with_size(vec2(430.0, 900.0)).wgpu().build_eframe(|cc| PalcoApp::new(cc, launch));
     h.run_steps(10);
     save_shot(&h.render().expect("drawn off-screen"), shot);
