@@ -144,7 +144,7 @@ pub fn similar_ranges(a: &Analysis, start: f32, end: f32) -> Vec<(f32, f32)> {
             let same = target.iter().zip(&cand).filter(|(x, y)| x == y).count() as f32 / n as f32;
             if same >= 0.6 {
                 // from the first word's beat for as long as the original
-                let s = a.beats.iter().copied().filter(|b| *b <= t0 + 0.05).last().unwrap_or(t0);
+                let s = a.beats.iter().copied().rfind(|b| *b <= t0 + 0.05).unwrap_or(t0);
                 out.push((s, (s + len).min(a.duration)));
                 i += n;
             } else {

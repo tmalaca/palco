@@ -20,6 +20,9 @@ default = []
 # AI Studio (computers): the voice apart (ONNX Runtime) and the sung words (whisper.cpp).
 # Building it needs cmake, a C++ compiler and libclang.
 studio = ["dep:whisper-rs", "dep:ort", "dep:ring"]
+# The Studio on the graphics card (not in our packages): needs the Vulkan SDK, and
+# libwebgpu_dawn beside the program.
+gpu = ["studio", "whisper-rs/vulkan", "ort/webgpu"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

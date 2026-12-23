@@ -853,14 +853,13 @@ mod link_tests {
         assert!(!is_link("https://a b"));
     }
 
-    /// Needs the internet: PALCO_LINK_TEST=<url> PALCO_LINK_MODELS=<dir>
+    /// Needs the internet and yt-dlp: PALCO_LINK_TEST=<url>
     #[test]
     #[ignore]
     fn fetches_a_link() {
         let url = std::env::var("PALCO_LINK_TEST").unwrap();
-        let models = PathBuf::from(std::env::var("PALCO_LINK_MODELS").unwrap());
         let out = std::env::temp_dir().join("palco-link-test");
-        let rx = fetch_link(url, out, models, Arc::new(AtomicBool::new(false)));
+        let rx = fetch_link(url, out, Arc::new(AtomicBool::new(false)));
         loop {
             match rx.recv().unwrap() {
                 LinkMsg::Step(s, p) => eprintln!("{p:.2} {s}"),
@@ -891,7 +890,7 @@ mod whisper_experiments {
         let dir = PathBuf::from(std::env::var("PALCO_STUDIO_DUMP").unwrap());
         let mode = std::env::var("PALCO_WX").unwrap_or_default();
         let b = std::fs::read(dir.join(if mode.contains("mix") { "mix.f32" } else { "voice.f32" })).unwrap();
-        let voice: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let voice: Vec<f32> = b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
         let end: f32 = std::env::var("PALCO_WX_END").ok().and_then(|s| s.parse().ok()).unwrap_or(95.0);
         let start: f32 = std::env::var("PALCO_WX_START").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let v16 = studio::resample_mono(&voice[(start * RATE as f32) as usize..((end * RATE as f32) as usize).min(voice.len())], RATE, 16_000);

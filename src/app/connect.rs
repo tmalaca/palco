@@ -338,7 +338,7 @@ impl PalcoApp {
 
     /// Start hearing the other devices' announcements (once).
     pub(super) fn listen_for_devices(&mut self) {
-        if !self.conn.beacon_listen {
+        if !self.conn.beacon_listen && !self.shot_mode {
             self.conn.beacon_listen = true;
             listen_beacons(self.conn.leaders.clone(), self.conn.computers.clone());
         }

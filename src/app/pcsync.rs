@@ -219,7 +219,9 @@ impl PalcoApp {
         if out.updated + out.removed > 0 {
             self.keep_copy("palco-antes-de-sincronizar.json").map_err(|e| crate::tf!("Nada foi trocado: não consegui guardar antes a biblioteca atual ({e})"))?;
         }
-        joined.lan_bases.insert(device.into(), Base::of(&joined));
+        // the computer's answer is what it holds; what was edited here meanwhile it has not seen
+        let both = Base::of(if answered.is_some() { other } else { &joined });
+        joined.lan_bases.insert(device.into(), both);
         self.replace_joined(joined, now);
         self.save_now().map_err(|e| crate::tf!("Não consegui guardar a biblioteca: {e}"))?;
         Ok(out)
@@ -273,7 +275,8 @@ impl PalcoApp {
                 self.dirty = true;
             }
         });
-        let ip = local_ip().unwrap_or_else(|| tr("sem rede").into());
+        // pictures for the checks show no real address
+        let ip = if self.shot_mode { None } else { local_ip() }.unwrap_or_else(|| tr("sem rede").into());
 
         group_label(ui, tr("Este aparelho recebe os outros"));
         let mut serve = self.lib.settings.lan_serve;

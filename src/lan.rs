@@ -327,6 +327,23 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_made_during_the_sync_goes_in_the_next_one() {
+        let (mut pc, mut tab) = (device(&["A"]), device(&[]));
+        meet(&mut pc, &mut tab);
+        edit(&mut tab, "A", "A2");
+        let (sent, on_the_way) = (Base::of(&tab.lib), outgoing(&tab.lib));
+        edit(&mut tab, "A2", "A3");
+        pc.lib = join(&pc.lib, &on_the_way, &pc.base, None, Path::new("/pc")).0;
+        pc.base = Base::of(&pc.lib);
+        let answer = outgoing(&pc.lib);
+        tab.lib = join(&tab.lib, &answer, &tab.base, Some(&sent), Path::new("/tab")).0;
+        tab.base = Base::of(&answer);
+        assert_eq!((texts(&pc.lib), texts(&tab.lib)), (vec!["A2".into()], vec!["A3".into()]));
+        meet(&mut pc, &mut tab);
+        assert_eq!(texts(&pc.lib), ["A3"]);
+    }
+
+    #[test]
     fn sets_travel_and_what_was_seen_in_the_cloud_stays() {
         let (mut pc, mut tab) = (device(&["A", "B"]), device(&["C"]));
         let mut set = SongSet::new("Domingo");
