@@ -107,6 +107,7 @@ impl PalcoApp {
             new_set_name: String::new(),
             editor_text: String::new(),
             editor_drag: false,
+            editor_above: Default::default(),
             editor_hist: Default::default(),
             key_pick: None,
             editor_song: None,
@@ -140,6 +141,7 @@ impl PalcoApp {
             placeholder_name: String::new(),
             lib_filter: None,
             paused_set: None,
+            import_sets: Vec::new(),
             tag_input: String::new(),
             sheet: Default::default(),
             picks: Default::default(),
@@ -411,8 +413,17 @@ impl PalcoApp {
                 }
             }
             Some("keypick") if shot => app.key_pick = Some(pos2(380.0, 200.0)),
-            Some("editor") | Some("editordrag") => {
+            Some("importsets") if shot => {
+                let from = app.lib.sets.len();
+                let songs: Vec<u64> = app.lib.songs.iter().map(|s| s.id).collect();
+                for name in ["Domingo de manhã", "Casamento", "Ensaio"] {
+                    app.lib.push_set(name, false, songs.clone());
+                }
+                app.after_import(&songs, from, None, Vec::new(), Vec::new(), 0.0);
+            }
+            Some("editor") | Some("editorinline") | Some("editordrag") => {
                 let c = app.current;
+                app.lib.settings.editor_chords_above = launch.open.as_deref() != Some("editorinline");
                 app.begin_edit(c);
                 app.editor_drag = launch.open.as_deref() == Some("editordrag");
             }

@@ -1,6 +1,6 @@
 [package]
 name = "palco"
-version = "0.5.7-beta.1"
+version = "0.5.9-beta.1"
 edition = "2021"
 rust-version = "1.88"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"

@@ -516,7 +516,7 @@ impl PalcoApp {
 
     /// The set name offered for an import: the file's name ("Concerto_de_Natal.pdf" →
     /// "Concerto de Natal"), or a general name when several files came in.
-    fn set_name_for(src: Option<&Path>) -> String {
+    pub(super) fn set_name_for(src: Option<&Path>) -> String {
         let Some(src) = src else { return tr("Alinhamento importado").to_string() };
         let stem = src.file_stem().and_then(|n| n.to_str()).unwrap_or("");
         let stem = stem.strip_prefix("palco-in-").unwrap_or(stem);
@@ -538,7 +538,7 @@ impl PalcoApp {
         let mut msgs = Vec::new();
         let mut info = Vec::new();
         let mut new_songs: Vec<u64> = Vec::new();
-        let mut new_sets = 0;
+        let sets_from = self.lib.sets.len();
         for p in paths {
             // on a computer keep the person's file where it is: copy it first
             let src = if moved {
@@ -570,47 +570,16 @@ impl PalcoApp {
                     if paths.len() == 1 && self.offer_restore(&src) {
                         return if moved { drop(std::fs::remove_file(&src)) };
                     }
-                    let (ids, sets) = self.import_file(&src, true, &mut msgs, &mut info);
+                    let (ids, _) = self.import_file(&src, true, &mut msgs, &mut info);
                     new_songs.extend(ids);
-                    new_sets += sets;
                 }
             }
         }
         self.dirty = true;
         let one = (paths.len() == 1).then(|| paths[0].as_path());
-        self.after_import(&new_songs, new_sets, one, msgs, info, now);
+        self.after_import(&new_songs, sets_from, one, msgs, info, now);
         if self.panel == Some(Panel::FilePick) {
             self.panel = None;
-        }
-    }
-
-    /// Open the first imported song, say what came in, and when several songs came in
-    /// (from any format, or several files at once) ask whether to make a set of them in
-    /// that order, named after the file (`one`: the only file imported).
-    pub(super) fn after_import(&mut self, songs: &[u64], sets: usize, one: Option<&Path>, errs: Vec<String>, info: Vec<String>, now: f64) {
-        self.pdf_set = (songs.len() > 1).then(|| (songs.to_vec(), Self::set_name_for(one)));
-        if let Some(&id) = songs.first() {
-            self.pause_set();
-            self.open_song(id, now);
-            // show the first imported song
-            if matches!(self.panel, Some(Panel::Import) | Some(Panel::FilePick)) {
-                self.panel = None;
-                self.songs_open = false;
-            }
-        }
-        // several songs: ask whether to make a set of them
-        if self.pdf_set.as_ref().map(|(ids, _)| ids.len() > 1).unwrap_or(false) {
-            self.panel = Some(Panel::PdfSet);
-            self.songs_open = false;
-        }
-        let mut summary = if songs.is_empty() { String::new() } else { crate::tf!("{} música(s) nova(s)", songs.len()) };
-        if sets > 0 && !songs.is_empty() {
-            summary += &crate::tf!(" · {n} alinhamento(s) ou pasta(s)", n = sets);
-        }
-        // a problem first, else what was found ("3 song(s) found in the PDF"), else the count
-        let msg = errs.into_iter().next().or_else(|| info.into_iter().next()).or_else(|| (!summary.is_empty()).then_some(summary));
-        if let Some(m) = msg {
-            self.toast(m, now);
         }
     }
 

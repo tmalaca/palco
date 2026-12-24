@@ -591,6 +591,7 @@ impl PalcoApp {
             if ui.button(tr("Importar ficheiros da pasta")).clicked() {
                 let _ = std::fs::create_dir_all(f);
                 let (mut songs, mut sets, mut errs, mut info) = (Vec::new(), 0, Vec::new(), Vec::new());
+                let sets_from = self.lib.sets.len();
                 let mut found = 0;
                 if let Ok(rd) = std::fs::read_dir(f) {
                     let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
@@ -620,7 +621,7 @@ impl PalcoApp {
                 if found == 0 {
                     self.toast(tr("Nenhum ficheiro encontrado na pasta"), now);
                 } else {
-                    self.after_import(&songs, sets, None, errs, info, now);
+                    self.after_import(&songs, sets_from, None, errs, info, now);
                 }
             }
         }

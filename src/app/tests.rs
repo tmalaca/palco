@@ -316,3 +316,102 @@ fn an_older_version_put_in_the_editor_can_be_undone() {
     h.state_mut().begin_edit(Some(id));
     assert!(!h.state().editor_hist.can_undo(), "another song starts with nothing to undo");
 }
+
+/// Type `text` with the cursor in `line` of the text box, at its start.
+fn type_at(h: &mut Harness<'static, PalcoApp>, line: usize, text: &str) {
+    use egui::Key;
+    use egui_kittest::kittest::Queryable;
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput).focus();
+    h.run_steps(2);
+    h.press_key_modifiers(egui::Modifiers::COMMAND, Key::ArrowUp);
+    h.press_key_modifiers(egui::Modifiers::CTRL, Key::Home);
+    h.run_steps(1);
+    for _ in 0..line {
+        h.press_key(Key::ArrowDown);
+        h.run_steps(1);
+    }
+    h.input_mut().events.push(egui::Event::Text(text.into()));
+    h.run_steps(2);
+}
+
+#[test]
+fn typing_with_the_chords_above_keeps_the_song_in_brackets() {
+    let mut h = app();
+    let song = "Song\nArtist\n\nVerse:\n[F#m7]A [G]noit\nplain";
+    let id = h.state_mut().lib.add_song(song.into());
+    h.state_mut().open_song(id, 0.);
+    h.state_mut().begin_edit(Some(id));
+    h.run_steps(2);
+    assert_eq!(h.state().editor_text, song, "looking changes nothing");
+    type_at(&mut h, 6, "x");
+    assert_eq!(h.state().editor_text, "Song\nArtist\n\nVerse:\n[F#m7]A [G]noit\nxplain");
+    type_at(&mut h, 5, "É");
+    assert_eq!(h.state().editor_text, "Song\nArtist\n\nVerse:\n[F#m7]ÉA[G] noit\nxplain");
+    for _ in 0..2 {
+        h.input_mut().events.push(egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().editor_text, song);
+    h.state_mut().save_editor(1.);
+    assert_eq!(h.state().lib.song(id).unwrap().text, song);
+}
+
+#[test]
+fn only_the_ticked_sets_of_a_file_stay() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = app();
+    let a = h.state_mut();
+    let (from, songs) = (a.lib.sets.len(), a.lib.songs.iter().map(|s| s.id).collect::<Vec<_>>());
+    for name in ["One", "Two", "Three"] {
+        a.lib.push_set(name, false, songs.clone());
+    }
+    a.after_import(&songs, from, None, vec![], vec![], 0.);
+    assert_eq!(a.panel, Some(Panel::ImportSets));
+    assert!(a.pdf_set.is_none(), "it brought its own sets");
+    a.import_sets[1].1 = false;
+    // a sync takes a set out while the window is open
+    a.lib.sets.remove(0);
+    let before: Vec<String> = a.lib.sets.iter().map(|s| s.name.clone()).collect();
+    h.run_steps(3);
+    h.get_by_label(&crate::tf!("Só os {k} escolhidos", k = 2)).click();
+    h.run_steps(3);
+    let a = h.state();
+    let left: Vec<String> = a.lib.sets.iter().map(|s| s.name.clone()).collect();
+    assert_eq!(left, before.into_iter().filter(|n| n != "Two").collect::<Vec<_>>());
+    assert_eq!((a.lib.songs.len(), a.panel), (songs.len(), None), "every song stays");
+}
+
+#[test]
+fn ok_goes_by_the_ticks_too() {
+    let mut h = app();
+    let a = h.state_mut();
+    let (from, songs) = (a.lib.sets.len(), a.lib.songs.iter().map(|s| s.id).collect::<Vec<_>>());
+    for name in ["One", "Two"] {
+        a.lib.push_set(name, false, songs.clone());
+    }
+    a.after_import(&songs, from, None, vec![], vec![], 0.);
+    a.import_sets[0].1 = false;
+    h.run_steps(3);
+    let ok = h.ctx.read_response(Id::new("modal_ok")).unwrap().rect.center();
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerMoved(ok));
+        h.input_mut().events.push(egui::Event::PointerButton { pos: ok, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+    let a = h.state();
+    assert_eq!(a.lib.sets[from..].iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Two"]);
+    assert_eq!(a.panel, None);
+}
+
+#[test]
+fn one_set_in_a_file_is_kept_without_asking() {
+    let mut h = app();
+    let a = h.state_mut();
+    let (from, songs) = (a.lib.sets.len(), a.lib.songs.iter().map(|s| s.id).collect::<Vec<_>>());
+    a.lib.push_set("One", false, songs.clone());
+    a.after_import(&songs, from, None, vec![], vec![], 0.);
+    assert_eq!(a.panel, None);
+    a.after_import(&songs, from + 1, None, vec![], vec![], 0.);
+    assert_eq!(a.panel, Some(Panel::PdfSet), "songs with no set are offered one");
+}

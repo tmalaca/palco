@@ -102,6 +102,8 @@ jobs:
           drawn() {
             for try in $(seq 15); do
               sleep 2
+              # the system's own start screen is a picture too
+              if adb shell dumpsys window windows | grep -q "Splash Screen"; then continue; fi
               adb exec-out screencap -p > "$1"
               if [ "$(stat -c %s "$1")" -gt 60000 ]; then echo "$1 drawn on try $try"; return; fi
             done

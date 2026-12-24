@@ -1630,7 +1630,8 @@ pub fn find_sections(a: &Analysis) -> (Vec<Section>, bool) {
         if st < orig && ws.iter().any(|w| w.start >= st - 0.05 && w.start < orig - 0.05) {
             st = orig - 0.05;
         }
-        s.start = st;
+        // words given but never heard may be placed past the end of the recording
+        s.start = st.min(dur);
         s.end = snap(s.end, &a.beats);
     }
     secs[0].start = 0.0;
@@ -2364,6 +2365,20 @@ mod tests {
         let ch = secs.iter().find(|s| s.part == Part::Chorus).unwrap();
         let first_chorus_word = a.words.iter().find(|w| w.text == "Sing").unwrap();
         assert!((ch.start - first_chorus_word.start).abs() < 1.0, "{ch:?}");
+    }
+
+    #[test]
+    fn stanzas_nobody_heard_do_not_run_past_the_end() {
+        let (heard, end) = sung(&["Walking down the road today", "Thinking of the things I say"], 2.0, 1.0);
+        let unheard = ["Morning comes and light is new\nAll the colours coming through", "Nobody knows where rivers go\nUnder bridges made of snow", "Seven birds upon a wire\nWaiting for the winter fire"];
+        let lyrics = format!("Walking down the road today\nThinking of the things I say\n\n{}", unheard.join("\n\n"));
+        let beats: Vec<f32> = (0..(end * 2.0) as usize).map(|i| i as f32 * 0.5).collect();
+        let a = Analysis { duration: end, tempo: 120.0, beats, meter: 4, words: fit_lyrics(&heard, &lyrics), ..Default::default() };
+        let (secs, _) = find_sections(&a);
+        assert!(secs.iter().all(|s| s.start < s.end && s.end <= end), "{end}: {secs:?}");
+        assert_eq!(secs.last().unwrap().end, end);
+        let song = chart(&Analysis { sections: secs, ..a }, "T", "A", |p| format!("{p:?}"));
+        assert!(song.contains("Waiting for the winter"), "{song}");
     }
 
     #[test]

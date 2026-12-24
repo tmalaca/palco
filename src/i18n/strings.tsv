@@ -626,6 +626,11 @@ Ponte:	Bridge:	Pont:	Puente:
 Converter acordes por cima	Convert chords above	Convertir les accords au-dessus	Convertir acordes de encima
 Passa acordes escritos na linha de cima para dentro da letra	Moves chords written on the line above into the lyrics	Place dans les paroles les accords écrits sur la ligne du dessus	Pasa los acordes escritos en la línea de encima a la letra
 1.ª linha: título · 2.ª linha: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · secções terminam com ":" · acordes entre [ ] · * negrito, / itálico, &red: cor, >yellow: realce	1st line: title · 2nd line: artist · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · sections end with ":" · chords in [ ] · * bold, / italic, &red: colour, >yellow: highlight	1re ligne : titre · 2e ligne : artiste · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · les sections finissent par « : » · accords entre [ ] · * gras, / italique, &red: couleur, >yellow: surlignage	1.ª línea: título · 2.ª línea: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · las secciones terminan con ":" · acordes entre [ ] · * negrita, / cursiva, &red: color, >yellow: resaltado
+1.ª linha: título · 2.ª linha: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · secções terminam com ":" · acordes na linha de cima, cada um por cima da sua sílaba · * negrito, / itálico, &red: cor, >yellow: realce	1st line: title · 2nd line: artist · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · sections end with ":" · chords on the line above, each over its syllable · * bold, / italic, &red: colour, >yellow: highlight	1re ligne : titre · 2e ligne : artiste · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · les sections finissent par « : » · accords sur la ligne du dessus, chacun sur sa syllabe · * gras, / italique, &red: couleur, >yellow: surlignage	1.ª línea: título · 2.ª línea: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · las secciones terminan con ":" · acordes en la línea de arriba, cada uno sobre su sílaba · * negrita, / cursiva, &red: color, >yellow: resaltado
+Acordes entre [ ]	Chords in [ ]	Accords entre [ ]	Acordes entre [ ]
+Escrever os acordes dentro da letra, entre parênteses retos	Write the chords inside the lyrics, in square brackets	Écrire les accords dans les paroles, entre crochets	Escribir los acordes dentro de la letra, entre corchetes
+Acordes por cima	Chords above	Accords au-dessus	Acordes encima
+Escrever os acordes na linha de cima, como numa cifra	Write the chords on the line above, like a usual chart	Écrire les accords sur la ligne du dessus, comme une grille habituelle	Escribir los acordes en la línea de arriba, como en un cifrado
 Guardar	Save	Enregistrer	Guardar
 Cancelar	Cancel	Annuler	Cancelar
 Música guardada	Song saved	Chanson enregistrée	Canción guardada
@@ -986,3 +991,13 @@ Parece voltar em {t}.	It seems to come back at {t}.	Elle semble revenir à {t}.	
 Marcar também como {p}	Mark them as {p} too	Les marquer aussi comme {p}	Marcarlas también como {p}
 As opções estão junto ao acorde ou à letra escolhida.	The options are next to the chord or letter you picked.	Les options sont à côté de l'accord ou de la lettre choisie.	Las opciones están junto al acorde o la letra elegida.
 Mudar o tom	Change the key	Changer la tonalité	Cambiar el tono
+Alinhamentos do ficheiro	Sets in the file	Setlists du fichier	Repertorios del archivo
+Este ficheiro tem {n} alinhamentos. Quer importá-los todos?	This file has {n} sets. Import them all?	Ce fichier contient {n} setlists. Les importer toutes ?	Este archivo tiene {n} repertorios. ¿Importarlos todos?
+Cada um fica com as músicas pela ordem que tinha. As músicas ficam todas na biblioteca, mesmo as dos alinhamentos que não quiser.	Each keeps its songs in the order they had. All the songs stay in the library, even those of the sets you leave out.	Chacune garde ses morceaux dans leur ordre. Tous les morceaux restent dans la bibliothèque, même ceux des setlists écartées.	Cada uno conserva sus canciones en el orden que tenían. Todas las canciones quedan en la biblioteca, incluso las de los repertorios que no quiera.
+Marcar todos	Tick all	Tout cocher	Marcar todos
+Desmarcar todos	Untick all	Tout décocher	Desmarcar todos
+{name} · {n} música(s)	{name} · {n} song(s)	{name} · {n} morceau(x)	{name} · {n} canción(es)
+Importar todos	Import all	Tout importer	Importar todos
+Só os {k} escolhidos	Only the {k} ticked	Seulement les {k} cochées	Solo los {k} marcados
+{k} alinhamento(s) importado(s)	{k} set(s) imported	{k} setlist(s) importée(s)	{k} repertorio(s) importado(s)
+Nenhum alinhamento	No sets	Aucune setlist	Ningún repertorio

@@ -17,10 +17,17 @@ time, with the projector following along), find and replace, CCLI usage report a
 |---|---|---|---|
 | ![song](screenshots/song.png) | ![library](screenshots/library.png) | ![stage](screenshots/stage-mode.png) | ![settings](screenshots/settings-french.png) |
 
-## Palco 0.5.7 beta
+## Palco 0.5.9 beta
 
 This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/86311da).
 [Beta downloads](https://github.com/tmalaca/palco/releases) · [Site source](site/index.html)
+
+### New in the 0.5.9 beta
+
+These come from the original Palco 0.5.8 and 0.5.9.
+
+- **Edit with the chords above the words**: the song editor shows each chord on its own line, over its syllable. Chords typed there leave the others over their letters, and only the lines you change are read again. "Chords in [ ]" goes back to the brackets.
+- **Choose which sets to import**: when a SongbookPro, OnSong or OpenSong backup has several sets, keep all, some or none. Each keeps its order, and every song stays in the library.
 
 ### New in the 0.5.7 beta
 

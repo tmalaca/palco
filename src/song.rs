@@ -218,7 +218,7 @@ pub(crate) fn meta_line(line: &str) -> Option<(String, String)> {
     }
 }
 
-fn is_section_label(line: &str) -> bool {
+pub(crate) fn is_section_label(line: &str) -> bool {
     let t = line.trim();
     t.ends_with(':') && t.len() <= 40 && t.len() > 1 && !t.contains('[') && !t.starts_with('{')
 }

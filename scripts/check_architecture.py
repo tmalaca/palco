@@ -22,7 +22,7 @@ LINE_BUDGETS: dict[str, int] = {
 }
 
 # Rules without screen or network: they may not use these.
-PURE_FILES = ["src/invite.rs", "src/concert.rs", "src/sync.rs", "src/names.rs", "src/library.rs", "src/login.rs", "src/song.rs", "src/pages.rs", "src/formats.rs"]
+PURE_FILES = ["src/above.rs", "src/invite.rs", "src/concert.rs", "src/sync.rs", "src/names.rs", "src/library.rs", "src/login.rs", "src/song.rs", "src/pages.rs", "src/formats.rs"]
 FORBIDDEN = ["egui", "eframe", "ureq", "std::net", "crate::app", "crate::cloud"]
 
 

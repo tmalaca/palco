@@ -59,6 +59,7 @@ impl PalcoApp {
             Panel::Usage => tr("Mais tocadas"),
             Panel::Profiles => tr("Perfis"),
             Panel::PdfSet => tr("Criar alinhamento"),
+            Panel::ImportSets => tr("Alinhamentos do ficheiro"),
         };
         let done = modal_frame(ctx, title, |ui| match panel {
             Panel::Share => self.share_panel(ui, now),
@@ -82,6 +83,7 @@ impl PalcoApp {
             Panel::Editor => self.editor_panel(ui, now),
             Panel::Import => self.import_panel(ui, now),
             Panel::PdfSet => self.pdf_set_panel(ui, now),
+            Panel::ImportSets => self.import_sets_panel(ui, now),
             Panel::ConfirmDelete(id) => self.confirm_delete(ui, id, now),
             Panel::Tuner => self.tuner_panel(ui),
             Panel::Diagrams => self.diagrams_panel(ui),
@@ -106,6 +108,9 @@ impl PalcoApp {
         if done {
             if panel == Panel::Editor {
                 self.save_editor(now);
+            }
+            if panel == Panel::ImportSets && self.panel == Some(panel) {
+                self.keep_ticked_sets(now);
             }
             if self.panel == Some(panel) {
                 self.panel = None;

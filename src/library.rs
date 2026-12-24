@@ -137,6 +137,8 @@ pub struct Settings {
     pub set_show_numbers: bool,
     // Messages
     pub flash_per_word: f32,
+    // Song editor: chords on their own line above the words (no brackets)
+    pub editor_chords_above: bool,
     // Song order: follow the song's "Flow:" line
     pub follow_flow: bool,
     // Chord diagrams: 0 guitar, 1 ukulele, 2 piano, 3 cavaquinho, 4 mandolin (OpenSong instrument list)
@@ -255,6 +257,7 @@ impl Default for Settings {
             sort_by: SortBy::Title,
             set_show_numbers: true,
             flash_per_word: 0.3,
+            editor_chords_above: true,
             follow_flow: true,
             diagram_instrument: 0,
             show_diagrams_bar: false,

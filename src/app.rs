@@ -13,6 +13,7 @@ mod extras;
 mod follower;
 mod glow;
 mod history;
+mod importsets;
 mod keypick;
 mod leader;
 mod launch;
@@ -86,6 +87,8 @@ pub(crate) enum Panel {
     Profiles,
     /// after a file with several songs: make a set of them, in the file's order?
     PdfSet,
+    /// after a file with several sets: which to keep?
+    ImportSets,
 }
 
 pub(crate) struct Metronome {
@@ -170,6 +173,8 @@ pub struct PalcoApp {
     editor_text: String,
     /// the editor shows the chords as boxes to drag instead of the text
     editor_drag: bool,
+    /// the editor's text with the chords above the words
+    editor_above: editor::Above,
     /// undo and redo in the song editor
     editor_hist: history::History<String>,
     /// where the box of keys opened from the song's header is
@@ -253,6 +258,8 @@ pub struct PalcoApp {
     lib_filter: Option<LibFilter>,
     /// Set left for a request: (set, position) to go back to.
     paused_set: Option<(usize, usize)>,
+    /// sets just brought in from a file (uid), and whether each is kept
+    import_sets: Vec<(String, bool)>,
     pub(crate) sheet: media::SheetState,
     picks: std::collections::HashMap<i64, media::PickFor>,
     /// a backup file picked to restore, waiting for the person's "Restore"

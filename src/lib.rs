@@ -2,6 +2,7 @@
 //! metronome, autoscroll). The same code runs on desktop and Android
 //! (see README.md for phone builds).
 
+mod above;
 pub mod app;
 pub mod audio;
 pub mod chords;
