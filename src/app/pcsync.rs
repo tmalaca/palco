@@ -17,6 +17,7 @@ type Files = HashMap<String, PathBuf>;
 
 /// A tablet that gave the right code, and where the answer goes.
 pub(crate) struct Request {
+    code: String,
     hello: Hello,
     answer: Sender<(Reply, Files)>,
 }
@@ -86,13 +87,17 @@ fn start_server(port: u16, device: String, name: String, code: String, ctx: egui
             if ready.is_err() {
                 continue;
             }
+            let given = std::cell::RefCell::new(String::new());
             let ask = |hello: Hello| {
                 let (atx, arx) = channel();
-                tx.send(Request { hello, answer: atx }).ok()?;
+                tx.send(Request { code: given.take(), hello, answer: atx }).ok()?;
                 ctx.request_repaint();
                 arx.recv_timeout(Duration::from_secs(60)).ok()
             };
-            match lan::serve(&mut sock, &device, &files_dir, |c| right.lock().is_ok_and(|code| c == *code), ask) {
+            match lan::serve(&mut sock, &device, &files_dir, |c| {
+                given.replace(c.into());
+                right.lock().is_ok_and(|code| c == *code)
+            }, ask) {
                 Ok(Door::WrongCode) => {
                     tries.fetch_add(1, Ordering::Relaxed);
                     ctx.request_repaint();
@@ -149,7 +154,11 @@ impl PalcoApp {
             }
         }
         let asked: Vec<Request> = self.sync.server.iter().flat_map(|s| s.requests.try_iter()).collect();
+        // whoever came in with a code changed meanwhile has to ask again
         for r in asked {
+            if r.code != self.lib.settings.lan_code {
+                continue;
+            }
             match self.sync_answer(r.hello, now) {
                 Ok(answer) => drop(r.answer.send(answer)),
                 Err(e) => self.sync_failed(e, now),
@@ -216,8 +225,11 @@ impl PalcoApp {
     fn sync_change_code(&mut self) {
         self.lib.settings.lan_code = new_code();
         self.dirty = true;
-        if let Some(mut code) = self.sync.server.as_ref().and_then(|s| s.code.lock().ok()) {
-            code.clone_from(&self.lib.settings.lan_code);
+        if let Some(s) = &self.sync.server {
+            s.wrong.store(0, Ordering::Relaxed);
+            if let Ok(mut code) = s.code.lock() {
+                code.clone_from(&self.lib.settings.lan_code);
+            }
         }
     }
 
@@ -419,6 +431,7 @@ mod tests {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let files = pc.state().files_dir();
         pc.state_mut().sync.started = true;
+        pc.state_mut().lib.settings.lan_code = "123456".into();
         pc.state_mut().sync.server = Some(start_server(port, "pc".into(), "PC".into(), "123456".into(), ctx.clone(), files).unwrap());
         tab.state_mut().sync.started = true;
         tab.state_mut().sync.code_text = "123456".into();
@@ -445,6 +458,20 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         assert_eq!(std::fs::read(there).unwrap(), b"tab");
+        // the old code opens nothing
+        pc.state_mut().sync_change_code();
+        tab.state_mut().lib.add_song("Depois\n".into());
+        tab.state_mut().sync_now(&ctx, format!("127.0.0.1:{port}"));
+        for _ in 0..200 {
+            pc.state_mut().pcsync_tick(&ctx, 0.);
+            tab.state_mut().pcsync_tick(&ctx, 0.);
+            if tab.state().sync.visit.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(tab.state().sync.visit.is_none());
+        assert_eq!(pc.state().lib.songs.len(), 2);
         for _ in 0..lan::MAX_WRONG {
             tab.state_mut().sync.code_text = "000000".into();
             tab.state_mut().sync_now(&ctx, format!("127.0.0.1:{port}"));

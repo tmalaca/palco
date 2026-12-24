@@ -225,7 +225,7 @@ pub fn learn_deletions(lib: &mut Library, other: &Library) {
         });
         let mine = &mut lib.deleted[i].versions;
         // a song has a handful of versions; more than this is not ours
-        for v in t.versions.iter().take(32) {
+        for v in t.versions.iter().take(MAX_VERSIONS) {
             if !mine.contains(v) {
                 mine.push(*v);
             }
@@ -233,6 +233,9 @@ pub fn learn_deletions(lib: &mut Library, other: &Library) {
     }
     forget_living(lib);
 }
+
+/// Versions taken from another device's deletion.
+pub(crate) const MAX_VERSIONS: usize = 32;
 
 enum Change {
     Same,

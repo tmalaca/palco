@@ -472,6 +472,7 @@ impl Library {
     /// then, by the person or by a sync, stay as they are.
     pub fn undo_replace(&mut self, changes: Vec<(String, String, String)>) {
         for (uid, before, after) in changes {
+            let uid = crate::names::current(&self.renamed, &uid);
             if let Some(s) = self.songs.iter_mut().find(|s| s.uid == uid && s.text == after) {
                 s.text = before;
             }

@@ -5,13 +5,14 @@
 
 use crate::lan::Base;
 use crate::library::Library;
-use crate::sync::{ensure_identities, file_names, is_uid, set_version, uids};
+use crate::sync::{ensure_identities, file_names, is_uid, set_version, MAX_VERSIONS};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Old uid → the one it became, always a smaller one (so there are no loops).
 pub type Renamed = BTreeMap<String, String>;
 
-const MAX_RENAMED: usize = 100_000;
+/// Beyond this a song found under two names is renamed here only.
+const MAX_RENAMED: usize = 20_000;
 
 /// What changed so that two libraries speak of the same songs by the same names.
 #[derive(Default)]
@@ -20,6 +21,8 @@ pub struct Aligned {
     pub recognized: usize,
     /// fingerprints of sets, before → after: they name their songs by uid
     sets: HashMap<u64, u64>,
+    /// names left for another without `Library::renamed` saying so
+    once: Renamed,
 }
 
 pub fn current<'a>(renamed: &'a Renamed, uid: &'a str) -> &'a str {
@@ -30,11 +33,42 @@ pub fn current<'a>(renamed: &'a Renamed, uid: &'a str) -> &'a str {
     at
 }
 
-fn same(renamed: &mut Renamed, a: &str, b: &str) {
-    let (a, b) = (current(renamed, a).to_string(), current(renamed, b).to_string());
-    if a != b && renamed.len() < MAX_RENAMED {
+/// Every name straight to the last one. The chains of another device can be long, on purpose.
+fn flat(renamed: &mut Renamed) {
+    let mut done = Renamed::new();
+    // from the smallest: what a name became is settled before the name itself
+    for (a, b) in std::mem::take(renamed) {
+        if b < a {
+            let last = done.get(&b).cloned().unwrap_or(b);
+            done.insert(a, last);
+        }
+    }
+    *renamed = done;
+}
+
+/// `current`, leaving the way there short for the next time.
+fn settle(renamed: &mut Renamed, uid: &str) -> String {
+    let root = current(renamed, uid).to_string();
+    let mut at = uid.to_string();
+    while at != root {
+        match renamed.insert(at, root.clone()) {
+            Some(next) if next <= root => break,
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    root
+}
+
+fn same(renamed: &mut Renamed, a: &str, b: &str) -> bool {
+    let (a, b) = (settle(renamed, a), settle(renamed, b));
+    if a != b {
+        if renamed.len() >= MAX_RENAMED {
+            return false;
+        }
         renamed.insert(a.clone().max(b.clone()), a.min(b));
     }
+    true
 }
 
 /// Make `ours` and `theirs` name the same songs alike, by what each knows. `look`: also find
@@ -42,23 +76,41 @@ fn same(renamed: &mut Renamed, a: &str, b: &str) {
 pub fn align(ours: &mut Library, theirs: &mut Library, look: bool) -> Aligned {
     ensure_identities(ours);
     ensure_identities(theirs);
+    // nothing of ours: not worth the work of renaming
+    theirs.revisions.clear();
+    for t in &mut theirs.deleted {
+        t.versions.truncate(MAX_VERSIONS);
+    }
     let mut done = Aligned::default();
-    let before = [set_versions(ours), set_versions(theirs)];
+    let names = [song_names(ours), song_names(theirs)];
+    let before = [set_versions(ours, &names[0]), set_versions(theirs, &names[1])];
+    flat(&mut ours.renamed);
+    flat(&mut theirs.renamed);
     for (a, b) in theirs.renamed.iter().filter(|(a, b)| is_uid(a) && is_uid(b)) {
         same(&mut ours.renamed, a, b);
     }
+    flat(&mut ours.renamed);
     rename_songs(ours, None);
     rename_songs(theirs, Some(&ours.renamed));
     if look {
-        for (a, b) in pairs(ours, theirs) {
-            same(&mut ours.renamed, &a, &b);
-            done.recognized += 1;
-        }
+        done.recognized = done.look(ours, theirs);
+        flat(&mut ours.renamed);
         rename_songs(ours, None);
         rename_songs(theirs, Some(&ours.renamed));
     }
-    let after = [set_versions(ours), set_versions(theirs)];
-    done.sets = before.into_iter().flatten().zip(after.into_iter().flatten()).filter(|(a, b)| a != b).collect();
+    // a set last seen under this device's old names may since have been edited or deleted
+    // here: what it was is found by reading the other device's set with those names
+    let now = [song_names(ours), song_names(theirs)];
+    let old: Vec<HashMap<&str, &str>> = (0..2).map(|i| now[i].iter().filter_map(|(id, n)| Some((n.as_str(), names[i].get(id)?.as_str())).filter(|(n, o)| n != o)).collect()).collect();
+    for (i, lib) in [&*ours, &*theirs].into_iter().enumerate() {
+        let after = set_versions(lib, &now[i]);
+        done.sets.extend(before[i].iter().copied().zip(after.iter().copied()));
+        for old in &old {
+            let then = now[i].iter().map(|(id, n)| (*id, old.get(n.as_str()).map_or(n.clone(), |o| o.to_string()))).collect();
+            done.sets.extend(set_versions(lib, &then).into_iter().zip(after.iter().copied()));
+        }
+    }
+    done.sets.retain(|a, b| a != b);
     theirs.renamed.clone_from(&ours.renamed);
     for lib in [&mut *ours, theirs] {
         done.follow(lib);
@@ -66,8 +118,14 @@ pub fn align(ours: &mut Library, theirs: &mut Library, look: bool) -> Aligned {
     done
 }
 
-fn set_versions(lib: &Library) -> Vec<u64> {
-    let u = uids(lib);
+type SongNames = HashMap<u64, String>;
+
+fn song_names(lib: &Library) -> SongNames {
+    lib.songs.iter().map(|s| (s.id, s.uid.clone())).collect()
+}
+
+fn set_versions(lib: &Library, names: &SongNames) -> Vec<u64> {
+    let u = names.iter().map(|(id, n)| (*id, n.as_str())).collect();
     lib.sets.iter().map(|s| set_version(s, &u)).collect()
 }
 
@@ -93,6 +151,7 @@ fn rename_songs(lib: &mut Library, names: Option<&Renamed>) {
     let mut used: HashSet<String> = lib.songs.iter().map(|s| s.uid.clone()).filter(|u| current(names, u) == u).collect();
     let mut old: Vec<(String, usize)> = lib.songs.iter().enumerate().filter(|(_, s)| current(names, &s.uid) != s.uid).map(|(i, s)| (s.uid.clone(), i)).collect();
     old.sort();
+    let mut moved = HashMap::new();
     for (uid, i) in old {
         let mut to = current(names, &uid).to_string();
         let mut n = 1;
@@ -100,14 +159,47 @@ fn rename_songs(lib: &mut Library, names: Option<&Renamed>) {
             n += 1;
             to = format!("{uid}-{n}");
         }
-        for r in lib.revisions.iter_mut().filter(|r| r.uid == uid) {
-            r.uid.clone_from(&to);
-        }
+        moved.insert(uid, to.clone());
         lib.songs[i].uid = to;
+    }
+    for r in &mut lib.revisions {
+        if let Some(to) = moved.get(&r.uid) {
+            r.uid.clone_from(to);
+        }
     }
 }
 
 impl Aligned {
+    /// Songs with the same words and files under two names get one.
+    fn look(&mut self, ours: &mut Library, theirs: &mut Library) -> usize {
+        let found = pairs(ours, theirs);
+        let n = found.len();
+        let gone: HashSet<String> = ours.deleted.iter().chain(&theirs.deleted).map(|t| t.uid.clone()).collect();
+        let mut here = HashMap::new();
+        let mut there = HashMap::new();
+        for (a, b) in found {
+            // a name that was deleted stays so: a song taken out of the bin has a new one on
+            // purpose, and joining the two would delete it again
+            let (gone_a, gone_b) = (gone.contains(&a), gone.contains(&b));
+            if !gone_a && !gone_b && same(&mut ours.renamed, &a, &b) {
+                continue;
+            }
+            // away from the deleted one; with both alike, to the smaller as everywhere else
+            let ours_moves = if gone_a == gone_b { a > b } else { gone_a };
+            let (from, to) = if ours_moves { (a, b) } else { (b, a) };
+            if ours_moves { &mut here } else { &mut there }.insert(from.clone(), to.clone());
+            self.once.insert(from, to);
+        }
+        for (lib, names) in [(ours, here), (theirs, there)] {
+            for uid in lib.songs.iter_mut().map(|s| &mut s.uid).chain(lib.revisions.iter_mut().map(|r| &mut r.uid)) {
+                if let Some(to) = names.get(uid) {
+                    uid.clone_from(to);
+                }
+            }
+        }
+        n
+    }
+
     fn set(&self, version: u64) -> u64 {
         self.sets.get(&version).copied().unwrap_or(version)
     }
@@ -140,9 +232,13 @@ impl Aligned {
 
     /// `base` in the new names.
     pub fn base(&self, base: &Base, renamed: &Renamed) -> Base {
-        let (now, old): (Vec<_>, Vec<_>) = base.songs.iter().partition(|(u, _)| current(renamed, u) == u.as_str());
+        let name = |u: &String| {
+            let u = current(renamed, u);
+            self.once.get(u).map_or(u, |n| n.as_str()).to_string()
+        };
+        let (now, old): (Vec<_>, Vec<_>) = base.songs.iter().partition(|(u, _)| name(u) == **u);
         Base {
-            songs: old.into_iter().chain(now).map(|(u, v)| (current(renamed, u).to_string(), *v)).collect(),
+            songs: old.into_iter().chain(now).map(|(u, v)| (name(u), *v)).collect(),
             sets: base.sets.iter().map(|(u, v)| (u.clone(), self.set(*v))).collect(),
         }
     }
@@ -184,6 +280,115 @@ mod tests {
         let uids: Vec<_> = a.songs.iter().map(|s| s.uid.clone()).collect();
         align(&mut a, &mut b, true);
         assert_eq!(uids, a.songs.iter().map(|s| s.uid.clone()).collect::<Vec<_>>(), "settled");
+    }
+
+    fn cloud(l: &mut Library, cloud: &mut Library) {
+        merge(l, cloud, Path::new("/x"));
+        *cloud = l.clone();
+        let v = versions(l);
+        mark_synced(l, &v);
+    }
+
+    /// Three devices with the song "Uma" in the set "Domingo"; the third brings its own copy
+    /// of the song when it first syncs, under a name that sorts before or after.
+    fn trio(smaller: bool) -> ([Library; 2], Library, Library) {
+        let mut a = Library::default();
+        let id = a.add_song("Uma\n".into());
+        a.songs[0].uid = "m".into();
+        a.push_set("Domingo", false, vec![id]);
+        let (mut b, mut shared) = (Library::default(), Library::default());
+        cloud(&mut a, &mut shared);
+        cloud(&mut b, &mut shared);
+        let mut c = Library::default();
+        c.add_song("Uma\n".into());
+        c.songs[0].uid = if smaller { "b" } else { "z" }.into();
+        ([a, b], c, shared)
+    }
+
+    #[test]
+    fn a_song_taken_out_of_the_bin_stays_on_every_device() {
+        for new in ["b", "z"] {
+            let ([mut a, mut b], _, mut shared) = trio(true);
+            let mut d = Library::default();
+            cloud(&mut d, &mut shared);
+            let id = a.songs[0].id;
+            a.delete_song(id);
+            cloud(&mut a, &mut shared);
+            cloud(&mut d, &mut shared);
+            a.restore_song(0);
+            a.songs[0].uid = new.into();
+            let id = a.songs[0].id;
+            a.sets[0].songs.push(id);
+            cloud(&mut a, &mut shared);
+            for _ in 0..3 {
+                for l in [&mut b, &mut d, &mut a] {
+                    cloud(l, &mut shared);
+                }
+            }
+            for l in [&a, &b, &d] {
+                assert_eq!((l.songs.len(), l.sets.len(), l.sets[0].songs.len()), (1, 1, 1), "{new}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_set_changed_before_the_new_name_arrives_is_neither_doubled_nor_brought_back() {
+        for smaller in [true, false] {
+            for delete in [true, false] {
+                let ([mut a, mut b], mut c, mut shared) = trio(smaller);
+                cloud(&mut c, &mut shared);
+                if delete {
+                    b.remove_set(0);
+                } else {
+                    b.sets[0].notes = "novas".into();
+                }
+                for _ in 0..2 {
+                    for l in [&mut b, &mut a, &mut c] {
+                        cloud(l, &mut shared);
+                    }
+                }
+                for l in [&a, &b, &c] {
+                    let notes: Vec<&str> = l.sets.iter().map(|s| s.notes.as_str()).collect();
+                    assert_eq!(notes, if delete { vec![] } else { vec!["novas"] });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_over_wifi() {
+        for smaller in [true, false] {
+            for delete in [true, false] {
+                let ([a, _], c, cloud) = trio(smaller);
+                let mut band = Band { all: vec![a, Library::default(), c], cloud };
+                band.wifi(1, true);
+                band.wifi(2, true);
+                if delete {
+                    band.all[1].remove_set(0);
+                } else {
+                    band.all[1].sets[0].notes = "novas".into();
+                }
+                for i in [1, 2, 1, 2] {
+                    band.wifi(i, true);
+                }
+                for l in &band.all {
+                    let notes: Vec<&str> = l.sets.iter().map(|s| s.notes.as_str()).collect();
+                    assert_eq!(notes, if delete { vec![] } else { vec!["novas"] });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_chain_of_names_is_quick() {
+        let name = |i: usize| format!("x{i:06}");
+        let mut l = Library { renamed: (1..50_000).map(|i| (name(i), name(i - 1))).collect(), ..Default::default() };
+        let mut other = Library { renamed: (1..50_000).map(|i| (name(49_999 - i), name(50_000 - i))).collect(), ..Default::default() };
+        l.deleted = (0..2_000).map(|i| crate::sync::Tombstone { uid: name(49_999 - i), versions: vec![i as u64] }).collect();
+        let t = std::time::Instant::now();
+        align(&mut l, &mut other, true);
+        assert_eq!(current(&l.renamed, "x049999"), "x000000");
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
     }
 
     /// Computer, two tablets and a phone. Each brought in the same songs by itself.
@@ -229,7 +434,7 @@ mod tests {
     /// doubles, and none leaves a set by itself.
     #[test]
     fn wifi_and_cloud_together_settle() {
-        for seed in 1..=150u64 {
+        for seed in 1..=std::env::var("PALCO_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(150u64) {
             let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             let mut dice = |n: usize| {
                 x ^= x << 13;
@@ -244,12 +449,19 @@ mod tests {
                     l.add_song(format!("{t}\n"));
                 }
             }
+            // words changed before the first meeting make two songs, rightly
+            let met = seed % 4 == 1;
+            if met {
+                for i in [0, 2, 1, 3] {
+                    band.meet(i, true, true);
+                }
+            }
             let mut written = Vec::new();
             let mut in_sets: HashSet<char> = HashSet::new();
             for step in 0..40 {
                 let i = dice(4);
                 let l = &mut band.all[i];
-                match dice(9) {
+                match dice(11) {
                     0 if !l.songs.is_empty() => {
                         let s = l.songs[dice(l.songs.len())].clone();
                         in_sets.insert(s.text.chars().next().unwrap());
@@ -270,6 +482,14 @@ mod tests {
                     4 if deletes && !l.songs.is_empty() => {
                         let id = l.songs[dice(l.songs.len())].id;
                         l.delete_song(id);
+                    }
+                    5 if deletes && !l.trash.is_empty() => {
+                        let t = dice(l.trash.len());
+                        l.restore_song(t);
+                    }
+                    6 if !l.sets.is_empty() => {
+                        let s = dice(l.sets.len());
+                        l.sets[s].notes = format!("nota {step}");
                     }
                     _ => band.meet(i, dice(4) > 0, dice(2) == 0),
                 }
@@ -294,6 +514,7 @@ mod tests {
                     let l = &band.all[3];
                     assert!(l.sets.iter().flat_map(|s| &s.songs).filter_map(|id| l.song(*id)).any(|s| s.text.starts_with(c)), "seed {seed}: {c} left its set");
                 }
+                assert!(!met || band.all[3].songs.len() == 3, "seed {seed}: a song doubled");
                 assert!(sets_whole(&band.all[3]), "seed {seed}: an empty set");
             }
         }
