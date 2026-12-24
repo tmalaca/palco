@@ -2,6 +2,8 @@
 //! the words, like a usual chart. The song keeps its [chords]; only the lines around a
 //! change are read again, so everything else stays exactly as it was.
 
+use std::collections::HashMap;
+
 use crate::formats::{body_start, only_counts};
 use crate::song::{is_section_label, meta_line, parse_chord, section_heading};
 
@@ -10,12 +12,55 @@ use crate::song::{is_section_label, meta_line, parse_chord, section_heading};
 pub struct Unit {
     pub above: Vec<String>,
     pub inline: String,
+    /// A chord line that lost its words: the letters its chords stood on, until they return.
+    letters: Letters,
+}
+
+/// Where the view shows each chord (column and name), and its letter in the song.
+type Letters = HashMap<(usize, String), usize>;
+
+impl Unit {
+    fn new(above: Vec<String>, inline: String) -> Self {
+        Unit { above, inline, letters: Letters::new() }
+    }
+
+    fn letters(&self) -> Letters {
+        if self.above.len() == 2 {
+            columns(&self.above[0]).into_iter().zip(split_chords(&self.inline).1.into_iter().map(|c| c.0)).collect()
+        } else {
+            self.letters.clone()
+        }
+    }
+}
+
+/// `parse_chord` goes by letters and takes "Amada" or "Emma"; here words are being typed, so
+/// what follows the note has to be made of whole names ("maj7", "sus4", "7M").
+fn is_chord(w: &str) -> bool {
+    let Some(chord) = parse_chord(w) else { return false };
+    let mut rest = chord.suffix.as_str();
+    let (mut minor, mut major) = (false, false);
+    while let Some(c) = rest.chars().next() {
+        let number = |n: usize| rest[n..].starts_with(|c: char| c.is_ascii_digit());
+        let n = if !c.is_alphabetic() {
+            c.len_utf8()
+        } else if ["maj", "Maj", "min", "dim", "sus", "aug", "add"].iter().any(|n| rest.starts_with(n)) {
+            3
+        } else if ["ma", "Ma", "mi"].iter().any(|n| rest.starts_with(n)) && number(2) {
+            2
+        } else if c == 'm' && !std::mem::replace(&mut minor, true) || c == 'M' && !std::mem::replace(&mut major, true) || c == 'b' && number(1) {
+            1
+        } else {
+            return false;
+        };
+        rest = &rest[n..];
+    }
+    true
 }
 
 /// A line of chords, with bar marks and repeat counts too ("Am | F x4"). A chord whose bass
 /// is still to be typed ("G/") counts.
 pub fn is_chord_row(line: &str) -> bool {
-    let chord = |w: &str| parse_chord(w.strip_suffix('/').unwrap_or(w)).is_some();
+    let chord = |w: &str| is_chord(w.strip_suffix('/').unwrap_or(w));
     let bare = |w: &str| w.trim_matches(['|', '(', ')']).to_string();
     line.split_whitespace().any(|w| chord(&bare(w)))
         && line.split_whitespace().all(|w| {
@@ -63,11 +108,12 @@ impl Names {
 
 /// The words without their [chords], and each chord with its letter.
 fn split_chords(l: &str) -> (String, Vec<(usize, String)>) {
-    let (mut words, mut at, mut rest) = (String::new(), Vec::new(), l);
+    let (mut words, mut at, mut rest, mut n) = (String::new(), Vec::new(), l, 0);
     while let Some(a) = rest.find('[') {
         let Some(b) = rest[a..].find(']') else { break };
         words += &rest[..a];
-        at.push((words.chars().count(), rest[a + 1..a + b].to_string()));
+        n += rest[..a].chars().count();
+        at.push((n, rest[a + 1..a + b].to_string()));
         rest = &rest[a + b + 1..];
     }
     (words + rest, at)
@@ -116,12 +162,13 @@ fn shown(l: &str, next: &str, first: bool) -> Option<Vec<String>> {
         let alone = has_count(&row) || !takes_chords(next);
         return (!first && alone && is_chord_row(&row) && lone_row(&row) == spaced).then(|| vec![row]);
     }
-    let mut row = String::new();
+    let (mut row, mut n) = (String::new(), 0);
     for (i, c) in at {
         // a chord too close to the last one moves right, one space after it
-        let n = row.chars().count();
-        row += &" ".repeat(if n == 0 { i } else { i.max(n + 1) } - n);
+        let col = if n == 0 { i } else { i.max(n + 1) };
+        row += &" ".repeat(col - n);
         row += &c;
+        n = col + c.chars().count();
     }
     let words = words.trim_end().to_string();
     (is_chord_row(&row) && !has_count(&row) && takes_chords(&words)).then(|| vec![row, words])
@@ -140,7 +187,7 @@ pub fn units(text: &str) -> Vec<Unit> {
             let next = lines.get(k + 1).copied().unwrap_or("");
             let at_names = k == names.end;
             let view = if at_names && named == 0 { None } else { shown(l, next, at_names && named < 2) };
-            Unit { above: view.unwrap_or_else(|| vec![l.to_string()]), inline: l.to_string() }
+            Unit::new(view.unwrap_or_else(|| vec![l.to_string()]), l.to_string())
         })
         .collect()
 }
@@ -154,17 +201,12 @@ pub fn song_text(units: &[Unit]) -> String {
 }
 
 /// Put the chords of `row` into `words`. The view moves crowded chords to the right to fit:
-/// one that `was` already there, in the same column, keeps its own letter.
-fn join(row: &str, words: &str, was: Option<&Unit>) -> String {
-    let before: Vec<((usize, String), usize)> = match was {
-        Some(u) => columns(&u.above[0]).into_iter().zip(split_chords(&u.inline).1.into_iter().map(|c| c.0)).collect(),
-        None => Vec::new(),
-    };
+/// one that was already there, in the same column, keeps its own letter.
+fn join(row: &str, words: &str, was: &Letters) -> String {
     let mut at = columns(row);
     let mut limit = usize::MAX;
     for c in at.iter_mut().rev() {
-        let letter = before.iter().find(|(b, _)| b == c).map_or(c.0, |b| b.1);
-        c.0 = letter.min(limit);
+        c.0 = was.get(c).copied().unwrap_or(c.0).min(limit);
         limit = c.0;
     }
     let mut letters: Vec<char> = words.chars().collect();
@@ -191,8 +233,9 @@ fn read(text: &str, from: usize, to: usize, was: &[Unit]) -> Vec<Unit> {
         let next = if i + 1 < to { lines[i + 1] } else { "" };
         let pairs = is_chord_row(l) && !l.contains('[') && !has_count(l) && takes_chords(next);
         let same = was[seen..].iter().position(|u| match &u.above[..] {
-            // one that was words, as a line with only "E", does not become a chord
-            [one] => one == l && (!pairs || names.holds(i, next) || (u.inline == l && i >= names.end)),
+            // one that was words or an artist, as "E", does not become a chord; several
+            // chords right under the title do, once they have words
+            [one] => one == l && (!pairs || names.holds(i, next) || (u.inline == l && (i >= names.end || l.split_whitespace().count() == 1))),
             [row, words] => i + 1 < to && row == l && words == next,
             _ => false,
         });
@@ -203,17 +246,23 @@ fn read(text: &str, from: usize, to: usize, was: &[Unit]) -> Vec<Unit> {
             out.push(u);
             continue;
         }
-        if !is_chord_row(l) || l.contains('[') || names.holds(i, next) {
-            out.push(Unit { above: vec![l.to_string()], inline: l.to_string() });
-            i += 1;
-        } else if pairs {
-            let old = was[seen..].iter().find(|u| u.above.len() == 2 && (u.above[0] == l || u.above[1] == next));
-            out.push(Unit { above: vec![l.to_string(), next.to_string()], inline: join(l, next, old) });
-            i += 2;
+        let mut above = vec![l.to_string()];
+        let mut letters = Letters::new();
+        let inline = if !is_chord_row(l) || l.contains('[') || names.holds(i, next) {
+            l.to_string()
         } else {
-            out.push(Unit { above: vec![l.to_string()], inline: lone_row(l) });
-            i += 1;
-        }
+            let old = was[seen..].iter().find(|u| u.above[0] == l && (u.above.len() == 2 || !u.letters.is_empty()));
+            let old = old.or_else(|| was[seen..].iter().find(|u| pairs && u.above.len() == 2 && u.above[1] == next));
+            letters = old.map(Unit::letters).unwrap_or_default();
+            if pairs {
+                above.push(next.to_string());
+                join(l, next, &std::mem::take(&mut letters))
+            } else {
+                lone_row(l)
+            }
+        };
+        i += above.len();
+        out.push(Unit { above, inline, letters });
     }
     out
 }
@@ -337,11 +386,43 @@ mod tests {
     }
 
     #[test]
+    fn crowded_chords_wait_for_their_words() {
+        let two = "T\n\n[G][D]Two\n";
+        assert_eq!(typed(two, &[("Two", "Two:"), ("Two:", "Two: a")]), "T\n\n[G][D]Two: a\n");
+        assert_eq!(typed(two, &[("Two", ""), ("G D\n", "G D\nT"), ("G D\nT", "G D\nTwo")]), two);
+        let song = "T\n\n[F#m7(b5)]A [G#m7]noit cai[D]\n";
+        assert_eq!(typed(song, &[("noit", "noit["), ("noit[", "noit")]), song);
+    }
+
+    #[test]
+    fn words_made_of_chord_letters_stay_words() {
+        for w in ["Amada", "Cada", "Cama", "Ama", "Dama", "Da", "Adam", "Emma", "Bad", "Do", "Ed", "Gui"] {
+            assert_eq!(typed("T\nB\n\nx", &[("x", w), (w, &format!("{w}\nte quero"))]), format!("T\nB\n\n{w}\nte quero"));
+        }
+        for c in ["A", "Bb", "F#m", "Cmaj7", "CMaj7", "Cma7", "Gm7b5", "Gm7(b5)", "A7M", "Am7M", "CM7", "Bbmaj7/D", "Esus", "G7sus4", "Cadd9", "E7(#9)", "Bdim", "B°", "Caug", "A5+", "Dmin7", "Cmaj7(#11)"] {
+            assert!(is_chord_row(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_line_with_very_many_chords_opens_and_changes_at_once() {
+        let song = format!("T\n\n{}", "[C]a".repeat(100_000));
+        let start = std::time::Instant::now();
+        let mut u = units(&song);
+        let v = view_text(&u);
+        edit(&mut u, &(v + "b"));
+        assert_eq!(song_text(&u), song + "b");
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    }
+
+    #[test]
     fn a_title_or_artist_that_looks_like_a_chord_stays_a_name() {
         let song = "A\nBand\n\n[C]la\n";
         assert_eq!(typed(song, &[("Band", "Bands")]), "A\nBands\n\n[C]la\n");
         assert_eq!(typed("Song\nAm\nKey: G\n\n[C]la", &[("Song", "Songs")]), "Songs\nAm\nKey: G\n\n[C]la");
         assert_eq!(typed("Song\nX\n\n[C]la", &[("X", "E")]), "Song\nE\n\n[C]la");
+        assert_eq!(typed("Song\nA\nla la", &[("la la", "la li")]), "Song\nA\nla li");
+        assert_eq!(typed("Song\n", &[("Song\n", "Song\nG  C"), ("G  C", "G  C\nla la")]), "Song\n[G]la [C]la");
         // a song with no title or artist keeps its first chords
         assert_eq!(view("[C]la\n[G]li"), "[C]la\nG\nli");
         assert_eq!(view("Song\n[G]la la"), "Song\nG\nla la");
@@ -409,9 +490,9 @@ mod tests {
             assert_eq!(song_text(&start), song);
             let v = view_text(&start);
             let lines: Vec<&str> = v.split('\n').collect();
-            for k in 0..lines.len() {
+            for (k, typed) in (0..lines.len()).flat_map(|k| ["z", ":", "[", ""].map(|t| (k, t))) {
                 let mut l: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
-                l[k].push('z');
+                l[k] = if typed.is_empty() { String::new() } else { format!("{}{typed}", l[k]) };
                 let mut u = start.clone();
                 edit(&mut u, &l.join("\n"));
                 assert_eq!(view_text(&u), l.join("\n"));
