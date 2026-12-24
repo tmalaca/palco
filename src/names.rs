@@ -82,11 +82,13 @@ pub fn align(ours: &mut Library, theirs: &mut Library, look: bool) -> Aligned {
         t.versions.truncate(MAX_VERSIONS);
     }
     let mut done = Aligned::default();
+    theirs.renamed.retain(|a, b| is_uid(a) && is_uid(b));
     let names = [song_names(ours), song_names(theirs)];
+    let buried = [&*ours, &*theirs].map(|l| l.deleted.iter().map(|t| t.uid.clone()).collect::<Vec<_>>());
     let before = [set_versions(ours, &names[0]), set_versions(theirs, &names[1])];
     flat(&mut ours.renamed);
     flat(&mut theirs.renamed);
-    for (a, b) in theirs.renamed.iter().filter(|(a, b)| is_uid(a) && is_uid(b)) {
+    for (a, b) in &theirs.renamed {
         same(&mut ours.renamed, a, b);
     }
     flat(&mut ours.renamed);
@@ -101,7 +103,13 @@ pub fn align(ours: &mut Library, theirs: &mut Library, look: bool) -> Aligned {
     // a set last seen under this device's old names may since have been edited or deleted
     // here: what it was is found by reading the other device's set with those names
     let now = [song_names(ours), song_names(theirs)];
-    let old: Vec<HashMap<&str, &str>> = (0..2).map(|i| now[i].iter().filter_map(|(id, n)| Some((n.as_str(), names[i].get(id)?.as_str())).filter(|(n, o)| n != o)).collect()).collect();
+    // (deleted songs too: they may have been in it)
+    let old: Vec<HashMap<&str, &str>> = (0..2)
+        .map(|i| {
+            let gone = buried[i].iter().map(|o| (current(&ours.renamed, o), o.as_str()));
+            gone.chain(now[i].iter().filter_map(|(id, n)| Some((n.as_str(), names[i].get(id)?.as_str())))).filter(|(n, o)| n != o).collect()
+        })
+        .collect();
     for (i, lib) in [&*ours, &*theirs].into_iter().enumerate() {
         let after = set_versions(lib, &now[i]);
         done.sets.extend(before[i].iter().copied().zip(after.iter().copied()));
@@ -353,6 +361,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_set_that_lost_the_renamed_song_is_neither_doubled_nor_brought_back() {
+        for smaller in [true, false] {
+            for (delete, song_first) in [(true, true), (true, false), (false, true)] {
+                let ([mut a, mut b], mut c, mut shared) = trio(smaller);
+                let two = a.add_song("Duas\n".into());
+                a.sets[0].songs.push(two);
+                cloud(&mut a, &mut shared);
+                cloud(&mut b, &mut shared);
+                cloud(&mut c, &mut shared);
+                let id = b.songs.iter().find(|s| s.text == "Uma\n").unwrap().id;
+                if song_first {
+                    b.delete_song(id);
+                }
+                if delete {
+                    b.remove_set(0);
+                } else {
+                    b.sets[0].notes = "novas".into();
+                }
+                if !song_first {
+                    b.delete_song(id);
+                }
+                for _ in 0..2 {
+                    for l in [&mut b, &mut a, &mut c] {
+                        cloud(l, &mut shared);
+                    }
+                }
+                for l in [&a, &b, &c] {
+                    let notes: Vec<&str> = l.sets.iter().map(|s| s.notes.as_str()).collect();
+                    assert_eq!(notes, if delete { vec![] } else { vec!["novas"] }, "{smaller} {delete} {song_first}");
+                    assert_eq!(l.songs.len(), 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_huge_name_is_not_copied_around() {
+        let mut other = Library { renamed: (0..5_000).map(|i| (format!("x{i}"), "a".repeat(100_000))).collect(), ..Default::default() };
+        let mut l = Library::default();
+        align(&mut l, &mut other, true);
+        assert!(l.renamed.is_empty());
     }
 
     #[test]

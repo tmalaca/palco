@@ -34,12 +34,9 @@ fn is_other(l: &str, in_header: bool) -> bool {
 /// The chart cut into lines; the title block (up to the first empty line) is kept as it is.
 pub(crate) fn split(text: &str) -> Vec<Line> {
     let mut out = Vec::new();
-    let mut header = true;
-    for l in text.split('\n') {
-        if header && l.trim().is_empty() {
-            header = false;
-        }
-        if is_other(l, header) {
+    let body = crate::formats::body_start(text);
+    for (i, l) in text.split('\n').enumerate() {
+        if is_other(l, i < body) {
             out.push(Line::Other(l.to_string()));
             continue;
         }
@@ -427,6 +424,12 @@ mod tests {
         frame(&ctx, &mut text, t + 0.05, vec![press(at, false)]);
         let sel: Option<(usize, usize, bool)> = ctx.data(|d| d.get_temp(Id::new(("chordmove", "t")).with("sel")));
         assert_eq!(sel, Some((3, 6, false)), "the letter 'm' is picked");
+    }
+
+    #[test]
+    fn the_first_verse_moves_even_without_an_empty_line_before_it() {
+        let lines = split("{title: Song}\n{key: G}\n[G]Hello\n[D]World\n\n[C]Second");
+        assert_eq!(lines.iter().filter(|l| matches!(l, Line::Lyric { .. })).count(), 3);
     }
 
     #[test]

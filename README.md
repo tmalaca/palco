@@ -31,7 +31,7 @@ These come from [the original Palco 0.4.0 to 0.5.5](https://github.com/cp1975-by
 - **Backups in one file** for Google Drive, Dropbox or any folder: songs, sets, sheets and tracks, without passwords. Restore ▸ "from a file" brings it back.
 - **OnSong backups** (`.backup`) bring their sets and books too.
 - **Move chords by dragging them** in the song editor, with the mouse or a finger: tap a letter to put a chord there, or a chord to change or delete it.
-- **Sets**: pick songs folder by folder, and use a song's menu (hold it, or right-click) to edit it, mark it as favourite or add it to other sets and folders. On wide screens a wrench in the top bar edits the open song.
+- **Sets**: pick songs folder by folder, and use a song's menu (hold it, or right-click) to edit it, mark it as favourite or add it to other sets and folders. A wrench in the top bar, where there is room for it, edits the open song.
 - **Send to Cifra Club** (Share): copies the chart with the chords above the lyrics and opens the site's page, to paste it there.
 - **Sharps or flats**: keep the chords as written, or show them all with flats or all with sharps.
 - **Choose the language** the first time the app opens.

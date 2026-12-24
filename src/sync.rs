@@ -352,6 +352,8 @@ fn merge_songs(local: &mut Library, cloud: &Library, files_dir: &Path, out: &mut
 
 fn merge_sets(local: &mut Library, cloud: &Library, ids: &HashMap<u64, u64>, before: &HashMap<String, u64>, out: &mut Outcome) {
     let cloud_songs = uids(cloud);
+    let names: Vec<(u64, String)> = local.songs.iter().map(|s| (s.id, s.uid.clone())).collect();
+    let u: HashMap<u64, &str> = names.iter().map(|(id, n)| (*id, n.as_str())).collect();
     let deleted = std::mem::take(&mut local.deleted);
     let mine_buried: Buried = deleted.iter().map(|t| (t.uid.as_str(), t)).collect();
     for theirs in &cloud.sets {
@@ -369,10 +371,7 @@ fn merge_sets(local: &mut Library, cloud: &Library, ids: &HashMap<u64, u64>, bef
             }
             continue;
         };
-        let (now, incoming) = {
-            let u = uids(local);
-            (set_version(&local.sets[i], &u), set_version(&new, &u))
-        };
+        let (now, incoming) = (set_version(&local.sets[i], &u), set_version(&new, &u));
         if now == incoming {
             local.sets[i].synced = Some(version);
             continue;

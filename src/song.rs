@@ -208,7 +208,7 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-fn meta_line(line: &str) -> Option<(String, String)> {
+pub(crate) fn meta_line(line: &str) -> Option<(String, String)> {
     let (k, v) = line.split_once(':')?;
     let kl = k.trim().to_lowercase();
     if META_KEYS.contains(&kl.as_str()) && !line.contains('[') {
@@ -226,7 +226,7 @@ fn is_section_label(line: &str) -> bool {
 /// A section heading written without a colon: "Refrão", "Verse 1",
 /// "[Chorus]", "PONTE", "Primeira Parte" (or the text of `{c: Chorus}`).
 /// `strict` (in the title/artist lines) only takes one word plus a number.
-fn section_heading(t: &str, strict: bool) -> Option<String> {
+pub(crate) fn section_heading(t: &str, strict: bool) -> Option<String> {
     let t = t.trim();
     if t.starts_with('(') || t.contains('{') {
         return None;

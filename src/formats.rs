@@ -231,6 +231,34 @@ pub fn replace_text(text: &str, find: &str, with: &str, case: bool) -> (String, 
     (out, n)
 }
 
+/// The number of the line where the title block (title, artist, "Key: G"…) ends, by the
+/// same rules as `song::parse`.
+pub fn body_start(text: &str) -> usize {
+    let mut names = 0;
+    let mut n = 0;
+    for l in text.lines() {
+        let t = l.trim_start_matches('\u{feff}').trim();
+        let directive = t.starts_with('{') && t.ends_with('}');
+        let inside = if t.is_empty() {
+            n == 0
+        } else if directive {
+            !["{c", "{so", "{start_of"].iter().any(|d| t.starts_with(d)) || t.starts_with("{capo")
+        } else if t.contains('[') || t.ends_with(':') {
+            false
+        } else if song::meta_line(t).is_some() {
+            true
+        } else {
+            names += 1;
+            names <= 2 && (names == 1 || song::section_heading(t, true).is_none())
+        };
+        if !inside {
+            break;
+        }
+        n += 1;
+    }
+    n
+}
+
 /// The chart as chord sites show it (Cifra Club and the like): "Tom: X",
 /// then each part as "[Name]" and the chords on their own line above the
 /// words, each over its letter. The title and artist are left out (those
@@ -242,13 +270,12 @@ pub fn to_chords_over_lyrics(text: &str) -> String {
         out.push(format!("Tom: {}", k.trim()));
         out.push(String::new());
     }
-    // the title block ends at the first empty line
-    let body = match text.split_once("\n\n") {
-        Some((_, b)) => b,
-        None => "",
-    };
-    for l in body.lines() {
+    for l in text.lines().skip(body_start(text)).skip_while(|l| l.trim().is_empty()) {
         let t = l.trim();
+        // ChordPro's own marks mean nothing there
+        if t.starts_with('{') && t.ends_with('}') {
+            continue;
+        }
         if t.ends_with(':') && !t.contains('[') && t.len() <= 40 {
             out.push(format!("[{}]", t.trim_end_matches(':').trim()));
             continue;
@@ -291,6 +318,14 @@ pub fn to_chords_over_lyrics(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chart_without_an_empty_line_keeps_its_verses() {
+        let site = to_chords_over_lyrics("{title: Song}\n{artist: X}\n{key: G}\n[G]Hello\n[D]World\n\n[C]Second");
+        assert_eq!(site, "Tom: G\n\nG\nHello\nD\nWorld\n\nC\nSecond");
+        assert_eq!(to_chords_over_lyrics("Song\r\nVerse:\r\n[G]Hello"), "[Verse]\nG\nHello");
+        assert_eq!(to_chords_over_lyrics("Song\nArtist\n \n[G]Hello"), "G\nHello");
+    }
 
     #[test]
     fn a_chart_as_chord_sites_show_it() {

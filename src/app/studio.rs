@@ -207,6 +207,7 @@ impl PalcoApp {
         st.artist = a;
         st.path = Some(p);
         st.result = None;
+        st.placing = None;
         st.error = None;
         st.selection = None;
         st.chorus_answered = false;
@@ -234,6 +235,7 @@ impl PalcoApp {
 
     /// The finished analysis shown for review (also used by checks).
     pub(super) fn studio_show(&mut self, mut a: Analysis) {
+        self.studio.placing = None;
         self.studio.heard = a.words.clone();
         self.studio.lyrics_used = false;
         if !self.studio.lyrics.trim().is_empty() {
