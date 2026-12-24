@@ -1640,6 +1640,16 @@ pub fn find_sections(a: &Analysis) -> (Vec<Section>, bool) {
         secs[i - 1].end = secs[i].start;
     }
     secs.retain(|s| s.end - s.start > 0.3);
+    // what a dropped part held goes to the one before it (the first: to the one after)
+    for i in 1..secs.len() {
+        secs[i - 1].end = secs[i].start;
+    }
+    if let Some(first) = secs.first_mut() {
+        first.start = 0.0;
+    }
+    if let Some(last) = secs.last_mut() {
+        last.end = dur;
+    }
     (merge_touching(secs), found)
 }
 
@@ -1769,8 +1779,9 @@ pub fn drag_part(orig: &[Section], grab: PartGrab, dt: f32, dur: f32, snap: impl
         }
         PartGrab::Move(i) if i < n => {
             let len = orig[i].end - orig[i].start;
-            let lo = left_limit(i);
-            let hi = (right_limit(i) - len).max(lo);
+            // the snap may point the other way: the song's ends stay covered all the same
+            let lo = if i + 1 == n { orig[i].start } else { left_limit(i) };
+            let hi = if i == 0 { orig[0].start } else { right_limit(i) - len }.max(lo);
             let start = snap(orig[i].start + dt).clamp(lo, hi);
             s[i].start = start;
             s[i].end = start + len;
@@ -2598,11 +2609,14 @@ mod tests {
         let orig = vec![sec(0.0, 20.0, Part::Verse), sec(20.0, 20.5, Part::Solo), sec(20.5, 21.0, Part::Bridge), sec(21.0, 40.0, Part::Chorus)];
         for i in 0..orig.len() {
             for grab in [PartGrab::Start(i), PartGrab::End(i), PartGrab::Move(i)] {
-                for dt in [-50.0, -10.0, -0.3, 0.3, 10.0, 50.0] {
-                    let s = drag_part(&orig, grab, dt, 40.0, |t| t);
-                    assert_eq!((s[0].start, s[3].end), (0.0, 40.0), "{grab:?} {dt}");
-                    assert!(s.windows(2).all(|w| (w[0].end - w[1].start).abs() < 0.01), "{grab:?} {dt}: {s:?}");
-                    assert!(s.iter().all(|p| p.end > p.start), "{grab:?} {dt}: {s:?}");
+                for dt in [-50.0, -10.0, -0.3, -0.01, 0.0, 0.01, 0.3, 10.0, 50.0] {
+                    // free, and on beats that start late and stop early
+                    for on_beat in [false, true] {
+                        let s = drag_part(&orig, grab, dt, 40.0, |t| if on_beat { t.round().clamp(0.5, 39.5) } else { t });
+                        assert_eq!((s[0].start, s[3].end), (0.0, 40.0), "{grab:?} {dt} {on_beat}");
+                        assert!(s.windows(2).all(|w| (w[0].end - w[1].start).abs() < 0.01), "{grab:?} {dt} {on_beat}: {s:?}");
+                        assert!(s.iter().all(|p| p.end > p.start), "{grab:?} {dt} {on_beat}: {s:?}");
+                    }
                 }
             }
         }
