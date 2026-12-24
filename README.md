@@ -30,7 +30,7 @@ These come from the original Palco 0.5.6 and 0.5.7.
 - **Undo and redo** in the song editor, in the AI Studio's parts and in its chord check: the arrows, or Ctrl+Z and Ctrl+Y (⌘ on a Mac).
 - **AI Studio timeline**: drag a part or its edge and the ones beside it follow, delete a part, zoom with the wheel or the magnifiers. Marking a chorus changes only that stretch, and the places where it seems to come back are offered.
 - **Chord check with the recording**: click the wave to play from there, with the sung word lit. Touching a chord plays from just before it, and the space bar plays and pauses.
-- **Tidier charts**: a chord line that repeats is written once with its count (`[Am] [F] [Dm] [G] x4`), and chords between sung lines keep a line of their own.
+- **Tidier charts**: chord rounds that repeat exactly are written once with their count (`[Am] [F] [Dm] [G] x4`), and chords between sung lines keep a line of their own.
 
 ### New in the 0.5.5 beta
 

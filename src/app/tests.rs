@@ -276,6 +276,22 @@ fn the_key_in_the_header_opens_the_keys_but_not_on_stage() {
     press(&mut h, spot);
     assert!(h.state().key_pick.is_none(), "touching the key again closes the box");
     press(&mut h, spot);
+    // a swipe that starts on the box, and a touch beside it, leave the song alone
+    let current = h.state().current;
+    for (x, pressed) in [(330., Some(true)), (250., None), (150., None), (90., None), (90., Some(false))] {
+        let p = egui::pos2(x, spot.y + 60.);
+        h.input_mut().events.push(egui::Event::PointerMoved(p));
+        if let Some(pressed) = pressed {
+            h.input_mut().events.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        h.run_steps(1);
+    }
+    assert_eq!(h.state().current, current);
+    h.state_mut().key_pick = Some(spot);
+    h.run_steps(1);
+    press(&mut h, egui::pos2(400., 700.));
+    assert_eq!((h.state().current, h.state().key_pick), (current, None));
+    press(&mut h, spot);
     h.state_mut().desk.mode = desk::Mode::Live;
     h.run_steps(2);
     assert!(h.state().key_pick.is_none(), "going on stage closes it");

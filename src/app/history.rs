@@ -22,7 +22,7 @@ impl<T> Default for History<T> {
 
 impl<T: Clone + PartialEq> History<T> {
     /// `before` was the state before a change made at `now`. With a `group`
-    /// ("typing", "drag"), a change less than a second after one of the same
+    /// ("typing"), a change less than a second after one of the same
     /// group joins it instead of being a step of its own.
     pub(crate) fn changed(&mut self, before: T, now: f64, group: Option<&'static str>) {
         let joins = group.is_some() && group == self.group && now - self.last < 1.0 && !self.past.is_empty();
@@ -72,9 +72,13 @@ impl<T: Clone + PartialEq> History<T> {
 
     /// The two buttons and the usual keys (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z;
     /// ⌘ on a Mac). Call before the text fields are drawn, so they do not
-    /// take the keys themselves. Gives true when `cur` was changed.
-    pub(crate) fn buttons(&mut self, ui: &mut Ui, cur: &mut T) -> bool {
+    /// take the keys themselves; without `keys` they are left for the text box
+    /// being typed in. Gives true when `cur` was changed.
+    pub(crate) fn buttons(&mut self, ui: &mut Ui, cur: &mut T, keys: bool) -> bool {
         let (key_redo, key_undo) = ui.input_mut(|i| {
+            if !keys {
+                return (false, false);
+            }
             let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y);
             (redo, i.consume_key(Modifiers::COMMAND, Key::Z))
         });

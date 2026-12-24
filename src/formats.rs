@@ -264,6 +264,16 @@ pub(crate) fn only_counts(words: &str) -> bool {
     words.split_whitespace().all(|w| w.strip_prefix(['x', 'X', '×']).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))
 }
 
+/// A line of chords with how often it is played ("Am F x4"), with the chords in brackets.
+pub(crate) fn counted_chords(line: &str) -> Option<String> {
+    let (counts, chords): (Vec<&str>, Vec<&str>) = line.split_whitespace().partition(|w| only_counts(w));
+    let first = line.split_whitespace().next()?;
+    if counts.is_empty() || only_counts(first) || !song::is_chord_line(&chords.join(" ")) {
+        return None;
+    }
+    Some(line.split_whitespace().map(|w| if only_counts(w) { w.to_string() } else { format!("[{w}]") }).collect::<Vec<_>>().join(" "))
+}
+
 /// The chart as chord sites show it (Cifra Club and the like): "Tom: X",
 /// then each part as "[Name]" and the chords on their own line above the
 /// words, each over its letter. The title and artist are left out (those
@@ -409,5 +419,8 @@ mod tests {
     fn a_repeat_count_stays_beside_its_chords() {
         let t = to_chords_over_lyrics("Song\nArtist\n\nIntro:\n[Am] [F] x4 [G]\n[C]Hello");
         assert_eq!(t.trim_end(), "[Intro]\nAm F x4 G\nC\nHello");
+        // and pasted back they are chords again
+        assert_eq!(song::convert_chords_over_lyrics("Am F x4 G\nC\nHello"), "[Am] [F] x4 [G]\n[C]Hello");
+        assert_eq!(song::convert_chords_over_lyrics("C\nx4 times"), "[C]x4 times");
     }
 }

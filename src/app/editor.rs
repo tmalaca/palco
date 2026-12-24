@@ -21,9 +21,11 @@ impl PalcoApp {
         let start = self.editor_text.clone();
         self.revisions(ui);
         let mut undone = false;
+        // with the chords as boxes, the only text box is the one for a chord's name
+        let keys = !self.editor_drag || !ui.ctx().wants_keyboard_input();
         ui.horizontal_wrapped(|ui| {
             // before the text box, which would take Ctrl+Z for itself
-            undone = self.editor_hist.buttons(ui, &mut self.editor_text);
+            undone = self.editor_hist.buttons(ui, &mut self.editor_text, keys);
             ui.add_space(8.0);
             for (label, ins) in [("[ ]", "[]"), (tr("Verso:"), tr("\nVerso:\n")), (tr("Refrão:"), tr("\nRefrão:\n")), (tr("Ponte:"), tr("\nPonte:\n")), ("Key:", "\nKey: "), ("( )", "()")] {
                 if ui.button(label).clicked() {

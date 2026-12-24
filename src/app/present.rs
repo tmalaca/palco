@@ -62,7 +62,8 @@ pub fn song_slides(text: &str, follow_flow: bool, max_lines: usize) -> Vec<Slide
                 }
                 let t: String = l.segs.iter().map(|(_, t)| t.as_str()).collect();
                 let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
-                if t.is_empty() {
+                // no words, or only how often the chords are played ("x4")
+                if crate::formats::only_counts(&t) {
                     continue;
                 }
                 if cur.len() >= max {

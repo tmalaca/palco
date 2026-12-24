@@ -21,7 +21,7 @@ pub(super) struct SongLayout {
 impl PalcoApp {
     /// Swipe left/right on the page to go to the next/previous song.
     pub(super) fn swipe(&mut self, ctx: &egui::Context, page: Rect, now: f64) {
-        if self.drawing || self.songs_open || self.panel.is_some() {
+        if self.drawing || self.songs_open || self.panel.is_some() || self.key_pick.is_some() {
             self.swipe_origin = None;
             return;
         }
@@ -120,7 +120,8 @@ impl PalcoApp {
                 if let Some(r) = key_rect {
                     self.key_hotspot(ui, r.translate(vec2(left, top)));
                 }
-                if resp.clicked() && !self.drawing {
+                // the touch that closes the box of keys does nothing else
+                if resp.clicked() && !self.drawing && self.key_pick.is_none() {
                     if let Some(p) = resp.interact_pointer_pos() {
                         let ly = p.y - origin.y;
                         let hit = sections.iter().position(|(_, y0, y1)| ly >= *y0 && ly <= *y1);
@@ -314,7 +315,7 @@ impl PalcoApp {
             self.key_hotspot(ui, r);
         }
         // taps: left third back, right third forward, middle full screen
-        if resp.clicked() {
+        if resp.clicked() && self.key_pick.is_none() {
             if let Some(p) = resp.interact_pointer_pos() {
                 let rel = (p.x - full.left()) / full.width().max(1.0);
                 if rel < 0.3 {
@@ -517,8 +518,13 @@ impl PalcoApp {
                     y += lyric_h * s.line_spacing;
                 }
                 Block::Line(line) if chords_only => {
-                    // chords only: the line's chords side by side, no words
-                    let chords: Vec<String> = line.segs.iter().filter_map(|(c, _)| c.as_ref().map(|c| song::render_chord(c, &opts))).collect();
+                    // chords only: the line's chords side by side, no words but how often they are played
+                    let counted = line.segs.iter().all(|(_, t)| crate::formats::only_counts(t));
+                    let mut chords: Vec<String> = Vec::new();
+                    for (c, t) in &line.segs {
+                        chords.extend(c.as_ref().map(|c| song::render_chord(c, &opts)));
+                        chords.extend(t.split_whitespace().filter(|_| counted).map(String::from));
+                    }
                     if chords.is_empty() {
                         continue;
                     }

@@ -1689,7 +1689,8 @@ pub fn set_part(secs: &mut Vec<Section>, start: f32, end: f32, part: Part) {
 /// Takes a part away: the part right before it (when they touch) grows over
 /// its place, else the one right after it; with gaps on both sides it just goes.
 pub fn remove_part(secs: &mut Vec<Section>, i: usize) {
-    if i >= secs.len() {
+    // the only part stays: words and chords outside every part are not written
+    if i >= secs.len() || secs.len() == 1 {
         return;
     }
     let gone = secs.remove(i);
@@ -1714,10 +1715,17 @@ pub const MIN_PART: f32 = 1.0;
 /// The parts after dragging `grab` by `dt` seconds (from `orig`, the parts as
 /// they were when the drag began). A part that touches the one dragged
 /// follows it: it grows or shrinks so there is no gap and no overlap, but
-/// never below `MIN_PART`. `snap` puts the edges that move on a beat.
+/// never below `MIN_PART`. The song's two ends stay covered: moving the first part
+/// right, or the last one left, only moves its inner edge. `snap` puts the edges that move on a beat.
 pub fn drag_part(orig: &[Section], grab: PartGrab, dt: f32, dur: f32, snap: impl Fn(f32) -> f32) -> Vec<Section> {
     let mut s = orig.to_vec();
     let n = s.len();
+    let grab = match grab {
+        PartGrab::Move(0) | PartGrab::Start(0) if n == 1 => return s,
+        PartGrab::Move(0) if dt > 0.0 => PartGrab::End(0),
+        PartGrab::Move(i) if i + 1 == n && dt < 0.0 => PartGrab::Start(i),
+        g => g,
+    };
     let touch = |a: usize, b: usize| (orig[b].start - orig[a].end).abs() < 0.05;
     // how far left / right the edges may go
     let left_limit = |i: usize| -> f32 {
@@ -1749,13 +1757,13 @@ pub fn drag_part(orig: &[Section], grab: PartGrab, dt: f32, dur: f32, snap: impl
     match grab {
         PartGrab::Start(i) if i < n => {
             let lo = left_limit(i);
-            let hi = (orig[i].end - MIN_PART).max(lo);
+            let hi = if i == 0 { orig[0].start } else { orig[i].end - MIN_PART }.max(lo);
             s[i].start = snap(orig[i].start + dt).clamp(lo, hi);
             follow(&mut s, i);
         }
         PartGrab::End(i) if i < n => {
             let hi = right_limit(i);
-            let lo = (orig[i].start + MIN_PART).min(hi);
+            let lo = if i + 1 == n { orig[i].end } else { orig[i].start + MIN_PART }.min(hi);
             s[i].end = snap(orig[i].end + dt).clamp(lo, hi);
             follow(&mut s, i);
         }
@@ -1769,6 +1777,12 @@ pub fn drag_part(orig: &[Section], grab: PartGrab, dt: f32, dur: f32, snap: impl
             follow(&mut s, i);
         }
         _ => {}
+    }
+    // no room between two very short parts: nothing moves
+    let short = s.iter().zip(orig).any(|(new, old)| new.end - new.start < (old.end - old.start).min(MIN_PART) - 0.001);
+    let past_the_end = s.last().zip(orig.last()).is_some_and(|(new, old)| new.end > dur.max(old.end) + 0.001);
+    if short || past_the_end || s.windows(2).any(|w| w[0].end > w[1].start + 0.05) {
+        return orig.to_vec();
     }
     s
 }
@@ -1927,46 +1941,21 @@ fn section_of_exact(secs: &[Section], t: f32) -> Option<usize> {
     secs.iter().position(|s| t >= s.start && t < s.end).or_else(|| if secs.last().is_some_and(|s| t >= s.end) { Some(secs.len() - 1) } else { None })
 }
 
-/// The chord chart: title, artist, key, tempo and time, then each part with
-/// its lines and the chords placed before the word they fall on.
-/// A line of chords only, with a sequence that comes round again written once
-/// with how many times: "[Am] [F] [Dm] [G] x4". A round may differ in one
-/// chord in four (a turnaround), as long as most rounds are the same; what is
-/// left over at the end, if it is the start of the round, follows the count.
+/// A line of chords only, with rounds that are exactly the same written once and
+/// counted: "[Am] [F] [Dm] [G] x3 [Am] [E]". Every chord stays: what differs follows.
 pub fn chord_run(chords: &[String]) -> String {
-    let n = chords.len();
-    for p in 2..=n / 2 {
-        let rounds = n / p;
-        let rest = &chords[rounds * p..];
-        // the round: the most common chord at each place
-        let unit: Vec<&String> = (0..p)
-            .map(|k| {
-                let mut best = (&chords[k], 0);
-                for r in 0..rounds {
-                    let c = &chords[r * p + k];
-                    let count = (0..rounds).filter(|q| &chords[q * p + k] == c).count();
-                    if count > best.1 {
-                        best = (c, count);
-                    }
-                }
-                best.0
-            })
-            .collect();
-        let diff = |r: usize| (0..p).filter(|k| &chords[r * p + k] != unit[*k]).count();
-        let allowed = (p / 4).max(1);
-        let same = (0..rounds).filter(|r| diff(*r) == 0).count();
-        let fits = (0..rounds).all(|r| diff(r) <= allowed) && 2 * same > rounds && rest.iter().zip(&unit).all(|(a, b)| a == *b);
-        if fits {
-            let mut out = format!("{} x{rounds}", unit.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(" "));
-            if !rest.is_empty() {
-                out += &format!(" {}", rest.join(" "));
-            }
-            return out;
+    for p in 2..=chords.len() / 2 {
+        let rounds = chords.chunks(p).take_while(|r| *r == &chords[..p]).count();
+        if rounds >= 2 {
+            let rest: String = chords[rounds * p..].iter().map(|c| format!(" {c}")).collect();
+            return format!("{} x{rounds}{rest}", chords[..p].join(" "));
         }
     }
     chords.join(" ")
 }
 
+/// The chord chart: title, artist, key, tempo and time, then each part with
+/// its lines and the chords placed before the word they fall on.
 pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> String) -> String {
     let mut out = String::new();
     out += &format!("{}\n", if title.trim().is_empty() { "?" } else { title.trim() });
@@ -2542,8 +2531,10 @@ mod tests {
     #[test]
     fn a_chord_sequence_that_comes_round_is_written_once_with_a_count() {
         let run = |s: &str| chord_run(&s.split(' ').map(String::from).collect::<Vec<_>>());
-        // the last round ends differently: still four rounds
-        assert_eq!(run("[Am] [F] [Dm] [G] [Am] [F] [Dm] [G] [Am] [F] [Dm] [G] [Am] [F] [Am] [G]"), "[Am] [F] [Dm] [G] x4");
+        // the last round ends differently: every chord of it is written
+        assert_eq!(run("[Am] [F] [Dm] [G] [Am] [F] [Dm] [G] [Am] [F] [Dm] [G] [Am] [F] [Am] [G]"), "[Am] [F] [Dm] [G] x3 [Am] [F] [Am] [G]");
+        assert_eq!(run("[C] [G] [C] [G] [C] [F]"), "[C] [G] x2 [C] [F]");
+        assert_eq!(run("[C] [G] [Am] [C] [G] [Am] [C] [G] [F]"), "[C] [G] [Am] x2 [C] [G] [F]");
         assert_eq!(run("[C] [G] [C] [G] [C] [G]"), "[C] [G] x3");
         // a part of the round left at the end follows the count
         assert_eq!(run("[Am] [F] [C] [G] [Am] [F] [C] [G] [Am]"), "[Am] [F] [C] [G] x2 [Am]");
@@ -2599,6 +2590,27 @@ mod tests {
         // edges land on the beat given by `snap`
         let s = drag_part(&orig, PartGrab::End(1), 4.3, 80.0, |t: f32| t.round());
         assert_eq!(s[1].end, 34.0);
+    }
+
+    #[test]
+    fn no_drag_or_removal_leaves_the_song_uncovered() {
+        let sec = |a: f32, b: f32, part: Part| Section { start: a, end: b, part };
+        let orig = vec![sec(0.0, 20.0, Part::Verse), sec(20.0, 20.5, Part::Solo), sec(20.5, 21.0, Part::Bridge), sec(21.0, 40.0, Part::Chorus)];
+        for i in 0..orig.len() {
+            for grab in [PartGrab::Start(i), PartGrab::End(i), PartGrab::Move(i)] {
+                for dt in [-50.0, -10.0, -0.3, 0.3, 10.0, 50.0] {
+                    let s = drag_part(&orig, grab, dt, 40.0, |t| t);
+                    assert_eq!((s[0].start, s[3].end), (0.0, 40.0), "{grab:?} {dt}");
+                    assert!(s.windows(2).all(|w| (w[0].end - w[1].start).abs() < 0.01), "{grab:?} {dt}: {s:?}");
+                    assert!(s.iter().all(|p| p.end > p.start), "{grab:?} {dt}: {s:?}");
+                }
+            }
+        }
+        // the first part moved right gets longer
+        assert_eq!(drag_part(&[sec(0.0, 10.0, Part::Verse), sec(10.0, 40.0, Part::Chorus)], PartGrab::Move(0), 5.0, 40.0, |t| t)[0].end, 15.0);
+        let mut one = vec![sec(0.0, 40.0, Part::Verse)];
+        remove_part(&mut one, 0);
+        assert_eq!(one.len(), 1);
     }
 
     #[test]

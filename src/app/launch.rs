@@ -410,7 +410,7 @@ impl PalcoApp {
                     app.pick_folder = app.lib.sets.iter().find(|s| s.folder && !s.songs.is_empty()).map(|s| s.name.clone());
                 }
             }
-            Some("keypick") => app.key_pick = Some(pos2(380.0, 200.0)),
+            Some("keypick") if shot => app.key_pick = Some(pos2(380.0, 200.0)),
             Some("editor") | Some("editordrag") => {
                 let c = app.current;
                 app.begin_edit(c);

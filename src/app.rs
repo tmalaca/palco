@@ -779,7 +779,11 @@ impl eframe::App for PalcoApp {
         }
         self.inject_pending_text(ctx);
         extras::LEFT_HANDED.store(self.lib.settings.left_handed, std::sync::atomic::Ordering::Relaxed);
-        if self.desk.mode!=desk::Mode::Home || self.panel.is_some() {self.keyboard(ctx, now);}
+        #[cfg(feature = "studio")]
+        let behind = self.studio.open;
+        #[cfg(not(feature = "studio"))]
+        let behind = false;
+        if (self.desk.mode!=desk::Mode::Home && !behind) || self.panel.is_some() {self.keyboard(ctx, now);}
         self.pcsync_tick(ctx, now);
         // Keep clear of the phone's/tablet's system bars.
         let screen = ctx.screen_rect();

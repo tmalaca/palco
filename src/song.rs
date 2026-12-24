@@ -727,9 +727,12 @@ pub fn convert_chords_over_lyrics(text: &str) -> String {
     let mut i = 0;
     while i < lines.len() {
         let l = lines[i];
-        if is_chord_line(l) && !l.contains('[') {
+        if let Some(chords) = crate::formats::counted_chords(l).filter(|_| !l.contains('[')) {
+            out.push(chords);
+            i += 1;
+        } else if is_chord_line(l) && !l.contains('[') {
             let next = lines.get(i + 1).copied().unwrap_or("");
-            let lyric_next = !next.trim().is_empty() && !is_chord_line(next) && !is_section_label(next) && !next.contains('[');
+            let lyric_next = !next.trim().is_empty() && !is_chord_line(next) && !is_section_label(next) && !next.contains('[') && crate::formats::counted_chords(next).is_none();
             // chord positions in chars
             let mut chords: Vec<(usize, String)> = Vec::new();
             let chars: Vec<char> = l.chars().collect();

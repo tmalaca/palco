@@ -47,7 +47,7 @@ pub(crate) struct StudioState {
     /// after marking a chorus: the other places it seems to come back, offered (not done)
     offer: Option<(Part, Vec<(f32, f32)>)>,
     /// undo/redo of the parts (and the lyrics laid on them), and of the chord check
-    parts_hist: super::history::History<(Vec<Section>, Vec<studio::Word>)>,
+    parts_hist: super::history::History<(Vec<Section>, Vec<studio::Word>, bool)>,
     place_hist: super::history::History<String>,
     /// timeline zoom (1 = the whole song) and the first second shown
     zoom: f32,
@@ -305,6 +305,8 @@ impl PalcoApp {
         self.studio.result = Some(a);
         self.studio.selection = None;
         self.studio.offer = None;
+        self.studio.part_drag = None;
+        (self.studio.zoom, self.studio.view_t0) = (1.0, 0.0);
         self.studio.parts_hist.clear();
     }
 
@@ -787,7 +789,8 @@ impl PalcoApp {
                 self.studio_play(None);
             }
             ui.add_space(12.0);
-            self.studio.place_hist.buttons(ui, &mut text);
+            let keys = !ui.ctx().wants_keyboard_input();
+            self.studio.place_hist.buttons(ui, &mut text, keys);
         });
         ui.add_space(6.0);
         // the recording: where it is playing (click to play from there), zoom
@@ -858,7 +861,9 @@ impl PalcoApp {
         let Some(mut a) = self.studio.result.take() else { return };
         let dur = a.duration.max(0.1);
         // for undo: the parts and words as the frame began
-        let start = (a.sections.clone(), a.words.clone());
+        let start = (a.sections.clone(), a.words.clone(), self.studio.lyrics_used);
+        // a whole drag is one step, kept when it ends
+        let mut dragged = None;
         let mut undone = false;
         // facts and names
         ui.horizontal(|ui| {
@@ -947,7 +952,10 @@ impl PalcoApp {
             // where the button went down, not where the drag was noticed
             if let Some(pp) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
                 match grab_at(pp) {
-                    Some(g) => self.studio.part_drag = Some((g, t_of(pp.x), a.sections.clone())),
+                    Some(g) => {
+                        self.studio.part_drag = Some((g, t_of(pp.x), a.sections.clone()));
+                        self.studio.offer = None;
+                    }
                     None => self.studio.drag_from = Some(t_of(pp.x)),
                 }
             }
@@ -958,7 +966,8 @@ impl PalcoApp {
                 self.studio.selection = None;
             }
         }
-        if resp.drag_stopped() && self.studio.part_drag.take().is_some() {
+        if let Some((_, _, orig)) = self.studio.part_drag.take_if(|_| resp.drag_stopped()) {
+            dragged = Some(orig);
             self.studio.note = Some(tr("Pode continuar a arrastar as partes e as bordas; as do lado acompanham.").into());
         }
         if let (Some(from), Some(pp)) = (self.studio.drag_from, resp.interact_pointer_pos()) {
@@ -1000,9 +1009,11 @@ impl PalcoApp {
             ui.add_space(12.0);
             zoom_buttons(ui, &v, &mut new_zoom, &mut new_t0);
             ui.add_space(12.0);
-            let mut cur = (a.sections.clone(), a.words.clone());
-            if self.studio.parts_hist.buttons(ui, &mut cur) {
-                (a.sections, a.words) = cur;
+            let mut cur = (a.sections.clone(), a.words.clone(), self.studio.lyrics_used);
+            let keys = !ui.ctx().wants_keyboard_input() && self.studio.part_drag.is_none();
+            if self.studio.parts_hist.buttons(ui, &mut cur, keys) {
+                (a.sections, a.words, self.studio.lyrics_used) = cur;
+                self.studio.note = None;
                 undone = true;
                 self.studio.selection = None;
                 self.studio.offer = None;
@@ -1039,9 +1050,10 @@ impl PalcoApp {
                     self.studio_play(Some(s));
                 }
                 // a whole part chosen: it can go (the part before takes its place)
-                if let Some(i) = a.sections.iter().position(|p| (p.start - s).abs() < 0.05 && (p.end - e).abs() < 0.05) {
+                if let Some(i) = a.sections.iter().position(|p| (p.start - s).abs() < 0.05 && (p.end - e).abs() < 0.05).filter(|_| a.sections.len() > 1) {
                     if ui.button(tr("Apagar esta parte")).clicked() {
                         studio::remove_part(&mut a.sections, i);
+                        self.studio.offer = None;
                         self.studio.selection = None;
                         self.studio.note = Some(tr("Parte apagada: a parte do lado ocupou o lugar dela.").into());
                     }
@@ -1076,6 +1088,7 @@ impl PalcoApp {
                 if primary_button(ui, tr("Usar esta letra"), APP_COLOR) && !self.studio.lyrics.trim().is_empty() {
                     use_lyrics(&mut a, &self.studio.heard, &self.studio.lyrics);
                     self.studio.lyrics_used = true;
+                    self.studio.offer = None;
                     self.studio.chorus_answered = !a.chorus_found;
                     self.studio.note = None;
                     self.studio.selection = None;
@@ -1083,6 +1096,7 @@ impl PalcoApp {
                 if self.studio.lyrics_used && ui.button(tr("Voltar à letra que ouvi")).clicked() {
                     use_lyrics(&mut a, &self.studio.heard, "");
                     self.studio.lyrics_used = false;
+                    self.studio.offer = None;
                     self.studio.chorus_answered = !a.chorus_found;
                     self.studio.note = None;
                     self.studio.selection = None;
@@ -1119,10 +1133,10 @@ impl PalcoApp {
                 ui.label(RichText::new(&text).font(FontId::monospace(14.0)).color(Color32::from_gray(25)));
             });
         });
-        if !undone {
-            let group = if self.studio.part_drag.is_some() { Some("drag") } else { None };
-            let now_state = (a.sections.clone(), a.words.clone());
-            self.studio.parts_hist.watch(&start, &now_state, now, group);
+        if !undone && self.studio.part_drag.is_none() {
+            let start = (dragged.unwrap_or(start.0), start.1, start.2);
+            let now_state = (a.sections.clone(), a.words.clone(), self.studio.lyrics_used);
+            self.studio.parts_hist.watch(&start, &now_state, now, None);
         }
         if keep {
             self.studio.result = Some(a);
@@ -1155,6 +1169,8 @@ mod tests {
         pointer(&mut h, at(20.0), Some(true));
         for t in [22.0, 26.0, 30.0] {
             pointer(&mut h, at(t), None);
+            // a pause longer than a step of typing: the harness counts 1/60 s a frame
+            h.run_steps(80);
         }
         pointer(&mut h, at(30.0), Some(false));
         h.run_steps(2);
@@ -1162,6 +1178,25 @@ mod tests {
         h.input_mut().events.push(Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
         h.run_steps(2);
         assert_eq!(parts(&h), before, "one undo takes the whole drag back");
+        assert!(!h.state().studio.parts_hist.can_undo());
+    }
+
+    #[test]
+    fn space_in_the_studio_leaves_the_song_behind_it_alone() {
+        let mut h = crate::app::tests::app();
+        h.state_mut().studio_example(false);
+        h.state_mut().studio.path = None;
+        h.state_mut().studio.result = None;
+        h.run_steps(2);
+        let before = h.state().current;
+        for _ in 0..6 {
+            for pressed in [true, false] {
+                h.input_mut().events.push(Event::Key { key: Key::Space, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+                h.run_steps(1);
+            }
+            h.run_steps(20);
+        }
+        assert_eq!(h.state().current, before);
     }
 
     #[test]
