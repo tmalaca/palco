@@ -12,6 +12,8 @@ mod editor;
 mod extras;
 mod follower;
 mod glow;
+mod history;
+mod keypick;
 mod leader;
 mod launch;
 mod media;
@@ -168,6 +170,10 @@ pub struct PalcoApp {
     editor_text: String,
     /// the editor shows the chords as boxes to drag instead of the text
     editor_drag: bool,
+    /// undo and redo in the song editor
+    editor_hist: history::History<String>,
+    /// where the box of keys opened from the song's header is
+    key_pick: Option<egui::Pos2>,
     /// song in the editor: id, uid and its text when editing began (none: a new song)
     editor_song: Option<(u64, String, String)>,
     import_text: String,
@@ -862,6 +868,7 @@ impl eframe::App for PalcoApp {
             }
             ctx.request_repaint();
         }
+        self.key_popup(ctx);
         self.language_question(ctx);
         self.save_if_dirty(ctx, now);
         self.handle_screenshot(ctx);

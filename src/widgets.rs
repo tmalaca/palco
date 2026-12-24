@@ -27,6 +27,9 @@ pub enum Icon {
     ViewSheet,
     /// magnifier: text size
     Zoom,
+    ZoomOut,
+    Undo,
+    Redo,
     /// a wrench: edit the song
     Edit,
 }
@@ -259,6 +262,28 @@ pub fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, col: Color32) {
             p.line_segment([pos2(c.x + 3.0, c.y + 3.0), pos2(c.x + 9.5, c.y + 9.5)], Stroke::new(3.0_f32, col));
             p.line_segment([pos2(o.x - 3.5, o.y), pos2(o.x + 3.5, o.y)], Stroke::new(1.6_f32, col));
             p.line_segment([pos2(o.x, o.y - 3.5), pos2(o.x, o.y + 3.5)], Stroke::new(1.6_f32, col));
+        }
+        Icon::Undo | Icon::Redo => {
+            // a curved arrow: over the top and back down, the head at the end
+            // (left for undo, right for redo)
+            let dir = if matches!(icon, Icon::Undo) { 1.0 } else { -1.0 };
+            let o = pos2(c.x, c.y + 3.0);
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|k| {
+                    let a = std::f32::consts::PI * (k as f32 / 16.0);
+                    pos2(o.x + dir * 7.0 * a.cos(), o.y - 7.0 * a.sin())
+                })
+                .collect();
+            let end = *pts.last().unwrap_or(&o);
+            p.add(egui::Shape::line(pts, Stroke::new(2.0_f32, col)));
+            p.add(egui::Shape::convex_polygon(vec![pos2(end.x - 4.5, end.y - 1.0), pos2(end.x + 4.5, end.y - 1.0), pos2(end.x, end.y + 5.5)], col, Stroke::NONE));
+        }
+        Icon::ZoomOut => {
+            // a magnifying glass with a minus
+            let o = pos2(c.x - 2.5, c.y - 2.5);
+            p.circle_stroke(o, 7.5, Stroke::new(2.0_f32, col));
+            p.line_segment([pos2(c.x + 3.0, c.y + 3.0), pos2(c.x + 9.5, c.y + 9.5)], Stroke::new(3.0_f32, col));
+            p.line_segment([pos2(o.x - 3.5, o.y), pos2(o.x + 3.5, o.y)], Stroke::new(1.6_f32, col));
         }
     }
 }

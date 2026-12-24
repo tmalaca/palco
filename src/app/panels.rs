@@ -648,6 +648,46 @@ impl PalcoApp {
         }
     }
 
+    /// The key now (big), − / + a half step, and the twelve keys to pick
+    /// from (the song's own key first); used in Style ▸ Key and when the key
+    /// in the song's header is touched.
+    pub(super) fn key_choice(&mut self, ui: &mut Ui) {
+        let Some(song) = self.current_song() else { return };
+        let meta = song::parse(&song.text).meta;
+        let pref = self.lib.settings.enharmonic;
+        let semis = self.song_transpose(&song);
+        let orig = meta.key.clone().unwrap_or_else(|| "?".into());
+        let now_key = meta.key.as_deref().map(|k| song::transpose_key(k, semis, pref)).unwrap_or_else(|| "?".into());
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::new(RichText::new("−").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
+                self.change_transpose(-1);
+            }
+            ui.vertical(|ui| {
+                ui.label(RichText::new(now_key).size(30.0).strong().color(APP_COLOR));
+                ui.label(RichText::new(crate::tf!("original {orig} · {:+} meios-tons", semis)).size(12.0).color(DARK_LABEL));
+            });
+            if ui.add(egui::Button::new(RichText::new("+").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
+                self.change_transpose(1);
+            }
+        });
+        if let Some((root, minor)) = meta.key.as_deref().and_then(song::key_root) {
+            ui.horizontal_wrapped(|ui| {
+                for i in 0..12 {
+                    let target = (root + i).rem_euclid(12);
+                    let name = accidentals::key_name(self.lib.settings.enharmonic, target, minor);
+                    let sel = semis.rem_euclid(12) == i;
+                    let b = egui::Button::new(RichText::new(name).color(if sel { Color32::BLACK } else { Color32::WHITE }))
+                        .fill(if sel { APP_COLOR } else { SEGMENTED_TRACK })
+                        .min_size(vec2(40.0, 34.0));
+                    if ui.add(b).clicked() {
+                        let t = if i > 6 { i - 12 } else { i };
+                        self.set_current_transpose(t);
+                    }
+                }
+            });
+        }
+    }
+
     fn key_tab(&mut self, ui: &mut Ui) {
         let w = ui.available_width();
         let Some(song) = self.current_song() else {
@@ -656,7 +696,6 @@ impl PalcoApp {
         };
         let meta = song::parse(&song.text).meta;
         let pref = self.lib.settings.enharmonic;
-        let semis = self.song_transpose(&song);
         group_label(ui, tr("Transpor"));
         // SongbookPro: a song can have its own key inside a set
         let in_set = self.active_set.filter(|si| self.lib.sets.get(*si).map(|s| s.songs.contains(&song.id)).unwrap_or(false));
@@ -673,36 +712,7 @@ impl PalcoApp {
             }
         }
         card(ui, |ui| {
-            let orig = meta.key.clone().unwrap_or_else(|| "?".into());
-            let now_key = meta.key.as_deref().map(|k| song::transpose_key(k, semis, pref)).unwrap_or_else(|| "?".into());
-            ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new("−").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
-                    self.change_transpose(-1);
-                }
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(now_key).size(30.0).strong().color(APP_COLOR));
-                    ui.label(RichText::new(crate::tf!("original {orig} · {:+} meios-tons", semis)).size(12.0).color(DARK_LABEL));
-                });
-                if ui.add(egui::Button::new(RichText::new("+").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
-                    self.change_transpose(1);
-                }
-            });
-            if let Some((root, minor)) = meta.key.as_deref().and_then(song::key_root) {
-                ui.horizontal_wrapped(|ui| {
-                    for i in 0..12 {
-                        let target = (root + i).rem_euclid(12);
-                        let name = accidentals::key_name(self.lib.settings.enharmonic, target, minor);
-                        let sel = semis.rem_euclid(12) == i;
-                        let b = egui::Button::new(RichText::new(name).color(if sel { Color32::BLACK } else { Color32::WHITE }))
-                            .fill(if sel { APP_COLOR } else { SEGMENTED_TRACK })
-                            .min_size(vec2(40.0, 34.0));
-                        if ui.add(b).clicked() {
-                            let t = if i > 6 { i - 12 } else { i };
-                            self.set_current_transpose(t);
-                        }
-                    }
-                });
-            }
+            self.key_choice(ui);
             ui.horizontal(|ui| {
                 if ui.button(tr("Repor")).clicked() {
                     self.set_current_transpose(0);

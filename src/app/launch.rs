@@ -107,6 +107,8 @@ impl PalcoApp {
             new_set_name: String::new(),
             editor_text: String::new(),
             editor_drag: false,
+            editor_hist: Default::default(),
+            key_pick: None,
             editor_song: None,
             import_text: String::new(),
             import_convert: true,
@@ -239,6 +241,8 @@ impl PalcoApp {
             Some("sync") => app.panel = Some(Panel::Sync),
             #[cfg(feature = "studio")]
             Some("studio") => app.open_studio(None),
+            #[cfg(feature = "studio")]
+            Some("studioparts") | Some("studiochords") if shot => app.studio_example(launch.open.as_deref() == Some("studiochords")),
             None if !shot && !app.s().start_in_song => app.go_home(),
             Some("home") => app.go_home(),
             Some("check") if shot => app.inspect_set(0),
@@ -406,6 +410,7 @@ impl PalcoApp {
                     app.pick_folder = app.lib.sets.iter().find(|s| s.folder && !s.songs.is_empty()).map(|s| s.name.clone());
                 }
             }
+            Some("keypick") => app.key_pick = Some(pos2(380.0, 200.0)),
             Some("editor") | Some("editordrag") => {
                 let c = app.current;
                 app.begin_edit(c);

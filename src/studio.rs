@@ -1640,7 +1640,24 @@ pub fn find_sections(a: &Analysis) -> (Vec<Section>, bool) {
         secs[i - 1].end = secs[i].start;
     }
     secs.retain(|s| s.end - s.start > 0.3);
-    (secs, found)
+    (merge_touching(secs), found)
+}
+
+/// Parts that join up into one: a chorus right after a chorus is one longer
+/// chorus (the same for the pre-chorus and the parts without singing).
+fn joins_up(p: Part) -> bool {
+    matches!(p, Part::Chorus | Part::PreChorus | Part::Intro | Part::Outro | Part::Solo | Part::Instrumental)
+}
+
+fn merge_touching(secs: Vec<Section>) -> Vec<Section> {
+    let mut merged: Vec<Section> = Vec::new();
+    for s in secs {
+        match merged.last_mut() {
+            Some(l) if l.part == s.part && (l.end - s.start).abs() < 0.05 && joins_up(s.part) => l.end = s.end,
+            _ => merged.push(s),
+        }
+    }
+    merged
 }
 
 /// Mark `start..end` as `part`: sections inside it are replaced, the ones
@@ -1665,15 +1682,95 @@ pub fn set_part(secs: &mut Vec<Section>, start: f32, end: f32, part: Part) {
     }
     out.push(Section { start, end, part });
     out.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
-    // neighbours of the same part that touch become one only for instrumental kinds
-    let mut merged: Vec<Section> = Vec::new();
-    for s in out {
-        match merged.last_mut() {
-            Some(l) if l.part == s.part && (l.end - s.start).abs() < 0.01 && matches!(s.part, Part::Intro | Part::Outro | Part::Solo | Part::Instrumental) => l.end = s.end,
-            _ => merged.push(s),
-        }
+    // neighbours of the same part that touch become one (not verses)
+    *secs = merge_touching(out);
+}
+
+/// Takes a part away: the part right before it (when they touch) grows over
+/// its place, else the one right after it; with gaps on both sides it just goes.
+pub fn remove_part(secs: &mut Vec<Section>, i: usize) {
+    if i >= secs.len() {
+        return;
     }
-    *secs = merged;
+    let gone = secs.remove(i);
+    if i > 0 && (gone.start - secs[i - 1].end).abs() < 0.05 {
+        secs[i - 1].end = gone.end;
+    } else if i < secs.len() && (secs[i].start - gone.end).abs() < 0.05 {
+        secs[i].start = gone.start;
+    }
+}
+
+/// What is held when a part is dragged in the Studio's timeline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PartGrab {
+    Start(usize),
+    End(usize),
+    Move(usize),
+}
+
+/// The shortest a part can be made by dragging (seconds).
+pub const MIN_PART: f32 = 1.0;
+
+/// The parts after dragging `grab` by `dt` seconds (from `orig`, the parts as
+/// they were when the drag began). A part that touches the one dragged
+/// follows it: it grows or shrinks so there is no gap and no overlap, but
+/// never below `MIN_PART`. `snap` puts the edges that move on a beat.
+pub fn drag_part(orig: &[Section], grab: PartGrab, dt: f32, dur: f32, snap: impl Fn(f32) -> f32) -> Vec<Section> {
+    let mut s = orig.to_vec();
+    let n = s.len();
+    let touch = |a: usize, b: usize| (orig[b].start - orig[a].end).abs() < 0.05;
+    // how far left / right the edges may go
+    let left_limit = |i: usize| -> f32 {
+        if i == 0 {
+            0.0
+        } else if touch(i - 1, i) {
+            orig[i - 1].start + MIN_PART
+        } else {
+            orig[i - 1].end
+        }
+    };
+    let right_limit = |i: usize| -> f32 {
+        if i + 1 >= n {
+            dur
+        } else if touch(i, i + 1) {
+            orig[i + 1].end - MIN_PART
+        } else {
+            orig[i + 1].start
+        }
+    };
+    let follow = |s: &mut Vec<Section>, i: usize| {
+        if i > 0 && touch(i - 1, i) {
+            s[i - 1].end = s[i].start;
+        }
+        if i + 1 < n && touch(i, i + 1) {
+            s[i + 1].start = s[i].end;
+        }
+    };
+    match grab {
+        PartGrab::Start(i) if i < n => {
+            let lo = left_limit(i);
+            let hi = (orig[i].end - MIN_PART).max(lo);
+            s[i].start = snap(orig[i].start + dt).clamp(lo, hi);
+            follow(&mut s, i);
+        }
+        PartGrab::End(i) if i < n => {
+            let hi = right_limit(i);
+            let lo = (orig[i].start + MIN_PART).min(hi);
+            s[i].end = snap(orig[i].end + dt).clamp(lo, hi);
+            follow(&mut s, i);
+        }
+        PartGrab::Move(i) if i < n => {
+            let len = orig[i].end - orig[i].start;
+            let lo = left_limit(i);
+            let hi = (right_limit(i) - len).max(lo);
+            let start = snap(orig[i].start + dt).clamp(lo, hi);
+            s[i].start = start;
+            s[i].end = start + len;
+            follow(&mut s, i);
+        }
+        _ => {}
+    }
+    s
 }
 
 // ------------------------------------------------------------ the chart
@@ -1832,6 +1929,44 @@ fn section_of_exact(secs: &[Section], t: f32) -> Option<usize> {
 
 /// The chord chart: title, artist, key, tempo and time, then each part with
 /// its lines and the chords placed before the word they fall on.
+/// A line of chords only, with a sequence that comes round again written once
+/// with how many times: "[Am] [F] [Dm] [G] x4". A round may differ in one
+/// chord in four (a turnaround), as long as most rounds are the same; what is
+/// left over at the end, if it is the start of the round, follows the count.
+pub fn chord_run(chords: &[String]) -> String {
+    let n = chords.len();
+    for p in 2..=n / 2 {
+        let rounds = n / p;
+        let rest = &chords[rounds * p..];
+        // the round: the most common chord at each place
+        let unit: Vec<&String> = (0..p)
+            .map(|k| {
+                let mut best = (&chords[k], 0);
+                for r in 0..rounds {
+                    let c = &chords[r * p + k];
+                    let count = (0..rounds).filter(|q| &chords[q * p + k] == c).count();
+                    if count > best.1 {
+                        best = (c, count);
+                    }
+                }
+                best.0
+            })
+            .collect();
+        let diff = |r: usize| (0..p).filter(|k| &chords[r * p + k] != unit[*k]).count();
+        let allowed = (p / 4).max(1);
+        let same = (0..rounds).filter(|r| diff(*r) == 0).count();
+        let fits = (0..rounds).all(|r| diff(r) <= allowed) && 2 * same > rounds && rest.iter().zip(&unit).all(|(a, b)| a == *b);
+        if fits {
+            let mut out = format!("{} x{rounds}", unit.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(" "));
+            if !rest.is_empty() {
+                out += &format!(" {}", rest.join(" "));
+            }
+            return out;
+        }
+    }
+    chords.join(" ")
+}
+
 pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> String) -> String {
     let mut out = String::new();
     out += &format!("{}\n", if title.trim().is_empty() { "?" } else { title.trim() });
@@ -1885,7 +2020,7 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
         if in_sec.is_empty() {
             let line: Vec<String> = chords.iter().map(|c| format!("[{}]", c.1)).collect();
             if !line.is_empty() {
-                out += &format!("{}\n", line.join(" "));
+                out += &format!("{}\n", chord_run(&line));
                 last_chord = chords.last().map(|c| c.1.clone());
             }
             continue;
@@ -1899,6 +2034,9 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
         // (word, byte offset in it) -> (time, chord)
         let mut at: std::collections::BTreeMap<(usize, usize), (f32, String)> = std::collections::BTreeMap::new();
         let mut trailing: Vec<String> = Vec::new();
+        // chords played while nobody sings (a gap of more than a bar between
+        // words): written on a line of their own before the word that follows
+        let mut gaps: std::collections::BTreeMap<usize, Vec<String>> = std::collections::BTreeMap::new();
         // every syllable of the part and when it is sung
         let mut syls: Vec<((usize, usize), f32)> = Vec::new();
         for (p, &i) in in_sec.iter().enumerate() {
@@ -1922,10 +2060,24 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
                     d(x.1).total_cmp(&d(y.1))
                 })
                 .map(|x| x.0);
+            // nobody singing: before the first word, or after a word that has
+            // ended, well before the next one, across a gap of more than a bar
+            let in_gap = |prev_end: Option<f32>, next: usize| {
+                let ns = a.words[next].start;
+                ns - t > 2.0 * beat && prev_end.is_none_or(|e| tt >= e - 0.05 && ns - e > bar)
+            };
             let slot = if let Some(k) = on_it {
                 Some(k)
             } else {
                 match in_sec.iter().rposition(|i| a.words[*i].start <= tt) {
+                    None if in_gap(None, first_word) => {
+                        gaps.entry(first_word).or_default().push(c.clone());
+                        continue;
+                    }
+                    Some(p) if in_sec.get(p + 1).is_some_and(|n| in_gap(Some(a.words[in_sec[p]].end), *n)) => {
+                        gaps.entry(in_sec[p + 1]).or_default().push(c.clone());
+                        continue;
+                    }
                     None => Some((first_word, 0)),
                     Some(p) => {
                         let i = in_sec[p];
@@ -1945,10 +2097,14 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
             };
             match slot {
                 Some(mut k) => {
-                    // two changes on one syllable: the later one goes to the next
+                    // two changes on one syllable: the later one goes to the next free one
                     if at.contains_key(&k) {
-                        if let Some(n) = syls.iter().position(|x| x.0 == k).and_then(|p| syls.get(p + 1)) {
-                            k = n.0;
+                        match syls.iter().position(|x| x.0 == k).and_then(|p| syls[p + 1..].iter().find(|x| !at.contains_key(&x.0))) {
+                            Some(n) => k = n.0,
+                            None => {
+                                trailing.push(c.clone());
+                                continue;
+                            }
                         }
                     }
                     at.insert(k, (*t, c.clone()));
@@ -1983,7 +2139,17 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
                 continue;
             }
             let mut line = String::new();
-            for i in idx {
+            for (n, i) in idx.into_iter().enumerate() {
+                if let Some(g) = gaps.get(&i) {
+                    let g: Vec<String> = g.iter().filter(|c| last_chord.replace((*c).clone()).as_deref() != Some(c.as_str())).map(|c| format!("[{c}]")).collect();
+                    if !g.is_empty() {
+                        if n == 0 {
+                            out += &format!("{}\n", chord_run(&g));
+                        } else {
+                            line += &format!("{} ", chord_run(&g));
+                        }
+                    }
+                }
                 let text = a.words[i].text.trim();
                 let mut from = 0;
                 for ((_, off), (_, c)) in at.range((i, 0)..(i, usize::MAX)) {
@@ -2003,7 +2169,7 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
         }
         if !trailing.is_empty() {
             let line: Vec<String> = trailing.iter().map(|c| format!("[{c}]")).collect();
-            out += &format!("{}\n", line.join(" "));
+            out += &format!("{}\n", chord_run(&line));
             last_chord = trailing.last().cloned();
         }
     }
@@ -2011,6 +2177,33 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
 }
 
 // ------------------------------------------------------------ putting it together
+
+/// Whisper sometimes stretches a word over a long stretch with no singing
+/// (a solo after the line): a word ends where the voice goes quiet for a while.
+pub fn trim_to_voice(mut words: Vec<Word>, voice_lv: &[f32]) -> Vec<Word> {
+    let quiet_for = (0.8 / PEAK_DT) as usize;
+    for w in words.iter_mut() {
+        if w.end - w.start < 1.5 {
+            continue;
+        }
+        let from = ((w.start + 0.3) / PEAK_DT) as usize;
+        let to = ((w.end / PEAK_DT) as usize).min(voice_lv.len());
+        let mut run = 0;
+        for i in from..to {
+            if voice_lv[i] < 0.1 {
+                run += 1;
+                if run >= quiet_for {
+                    let end = (i + 1 - run) as f32 * PEAK_DT;
+                    w.end = end.max(w.start + 0.3);
+                    break;
+                }
+            } else {
+                run = 0;
+            }
+        }
+    }
+    words
+}
 
 /// Analyse a song from its mix, its voice (if separated) and the sung words.
 /// `mix` and `voice` are mono at `rate`.
@@ -2043,6 +2236,7 @@ pub fn analyse_with(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Wo
             lv
         }
     };
+    let words = if voice.is_some() { trim_to_voice(words, &voice_lv) } else { words };
     let mut a = Analysis {
         duration,
         tempo,
@@ -2326,6 +2520,53 @@ mod tests {
     }
 
     #[test]
+    fn chords_played_between_sung_lines_get_a_line_of_their_own() {
+        // "um dia" (1–2 s), nobody sings 2–10 s, "outro dia" (10–11 s); a chord every 2 s
+        let w = |t: &str, a: f32, b: f32, brk: u8| Word { text: t.into(), start: a, end: b, brk };
+        let words = vec![w("Um", 1.0, 1.5, 1), w("dia", 1.5, 2.0, 0), w("Outro", 10.0, 10.5, 1), w("dia", 10.5, 11.0, 0)];
+        let names = [(9usize, true), (5, false), (2, true), (7, false), (9, true), (5, false)];
+        let chords = names.iter().enumerate().map(|(k, (r, m))| ChordSpan { start: k as f32 * 2.0, end: k as f32 * 2.0 + 2.0, root: *r, minor: *m }).collect();
+        let a = Analysis { duration: 12.0, tempo: 120.0, meter: 4, key: (9, true), chords, words, sections: vec![Section { start: 0.0, end: 12.0, part: Part::Verse }], ..Default::default() };
+        let t = chart(&a, "x", "", |p| p.name().to_string());
+        assert!(t.contains("[Am]Um dia\n[F] [Dm] [G] [Am]\n[F]Outro dia\n"), "{t}");
+    }
+
+    #[test]
+    fn a_word_stretched_over_silence_ends_where_the_voice_stops() {
+        // voice for 1 s, then quiet for 20 s
+        let lv: Vec<f32> = (0..(21.0 / PEAK_DT) as usize).map(|i| if (i as f32 * PEAK_DT) < 1.0 { 0.8 } else { 0.0 }).collect();
+        let w = trim_to_voice(vec![Word { text: "longe".into(), start: 0.2, end: 21.0, brk: 0 }], &lv);
+        assert!((w[0].end - 1.0).abs() < 0.06, "{}", w[0].end);
+    }
+
+    #[test]
+    fn a_chord_sequence_that_comes_round_is_written_once_with_a_count() {
+        let run = |s: &str| chord_run(&s.split(' ').map(String::from).collect::<Vec<_>>());
+        // the last round ends differently: still four rounds
+        assert_eq!(run("[Am] [F] [Dm] [G] [Am] [F] [Dm] [G] [Am] [F] [Dm] [G] [Am] [F] [Am] [G]"), "[Am] [F] [Dm] [G] x4");
+        assert_eq!(run("[C] [G] [C] [G] [C] [G]"), "[C] [G] x3");
+        // a part of the round left at the end follows the count
+        assert_eq!(run("[Am] [F] [C] [G] [Am] [F] [C] [G] [Am]"), "[Am] [F] [C] [G] x2 [Am]");
+        // nothing that comes round: as it is
+        assert_eq!(run("[Am] [F] [C] [G] [E]"), "[Am] [F] [C] [G] [E]");
+        assert_eq!(run("[Am] [F] [C] [G] [Am] [Dm] [E] [G]"), "[Am] [F] [C] [G] [Am] [Dm] [E] [G]");
+    }
+
+    #[test]
+    fn a_chorus_right_after_a_chorus_is_one_chorus() {
+        let sec = |a: f32, b: f32, part: Part| Section { start: a, end: b, part };
+        let m = merge_touching(vec![sec(0.0, 10.0, Part::Verse), sec(10.0, 20.0, Part::Chorus), sec(20.0, 30.0, Part::Chorus), sec(30.0, 40.0, Part::Verse), sec(40.0, 50.0, Part::Verse)]);
+        let parts: Vec<(f32, f32, Part)> = m.iter().map(|s| (s.start, s.end, s.part)).collect();
+        // the two verses at the end stay two verses
+        assert_eq!(parts, vec![(0.0, 10.0, Part::Verse), (10.0, 30.0, Part::Chorus), (30.0, 40.0, Part::Verse), (40.0, 50.0, Part::Verse)]);
+        // marking a chorus next to a chorus by hand joins them too
+        let mut s = vec![sec(0.0, 10.0, Part::Chorus), sec(10.0, 20.0, Part::Verse)];
+        set_part(&mut s, 10.0, 20.0, Part::Chorus);
+        assert_eq!(s.len(), 1);
+        assert_eq!((s[0].start, s[0].end), (0.0, 20.0));
+    }
+
+    #[test]
     fn part_names_in_lyrics() {
         assert_eq!(heading_part("Refrão:"), Some(Part::Chorus));
         assert_eq!(heading_part("[Verse 2]"), Some(Part::Verse));
@@ -2333,6 +2574,43 @@ mod tests {
         assert_eq!(heading_part("Ponte:"), Some(Part::Bridge));
         assert_eq!(heading_part("Final de tarde"), None);
         assert_eq!(heading_part("Solo de mim"), None);
+    }
+
+    #[test]
+    fn dragging_a_parts_edge_resizes_the_part_next_to_it() {
+        let sec = |a: f32, b: f32, part: Part| Section { start: a, end: b, part };
+        let orig = vec![sec(0.0, 10.0, Part::Intro), sec(10.0, 30.0, Part::Verse), sec(30.0, 50.0, Part::Chorus), sec(55.0, 70.0, Part::Verse)];
+        let same = |t: f32| t;
+        // verse 1 longer: the chorus after it starts later and is shorter
+        let s = drag_part(&orig, PartGrab::End(1), 4.0, 80.0, same);
+        assert_eq!((s[1].end, s[2].start, s[2].end), (34.0, 34.0, 50.0));
+        // never past the next part's own end (it keeps 1 s)
+        let s = drag_part(&orig, PartGrab::End(1), 100.0, 80.0, same);
+        assert_eq!((s[1].end, s[2].start), (49.0, 49.0));
+        // the verse's start pulls the intro's end along
+        let s = drag_part(&orig, PartGrab::Start(1), -3.0, 80.0, same);
+        assert_eq!((s[0].end, s[1].start), (7.0, 7.0));
+        // with a gap the neighbour is left alone and the edge stops at it
+        let s = drag_part(&orig, PartGrab::End(2), 10.0, 80.0, same);
+        assert_eq!((s[2].end, s[3].start), (55.0, 55.0));
+        // moving a whole part: the one before grows, the one after shrinks
+        let s = drag_part(&orig, PartGrab::Move(1), 2.0, 80.0, same);
+        assert_eq!((s[0].end, s[1].start, s[1].end, s[2].start), (12.0, 12.0, 32.0, 32.0));
+        // edges land on the beat given by `snap`
+        let s = drag_part(&orig, PartGrab::End(1), 4.3, 80.0, |t: f32| t.round());
+        assert_eq!(s[1].end, 34.0);
+    }
+
+    #[test]
+    fn a_removed_part_leaves_its_place_to_the_one_before() {
+        let sec = |a: f32, b: f32, part: Part| Section { start: a, end: b, part };
+        let mut s = vec![sec(0.0, 10.0, Part::Intro), sec(10.0, 30.0, Part::Verse), sec(30.0, 50.0, Part::Chorus)];
+        remove_part(&mut s, 1);
+        assert_eq!(s.len(), 2);
+        assert_eq!((s[0].part, s[0].end, s[1].start), (Part::Intro, 30.0, 30.0));
+        // the first part goes: the next one takes its place
+        remove_part(&mut s, 0);
+        assert_eq!((s[0].part, s[0].start, s[0].end), (Part::Chorus, 0.0, 50.0));
     }
 
     /// The model's input for a dumped recording, written to PALCO_CQT_OUT (frames × 144, f32).

@@ -10,6 +10,8 @@ pub(super) struct SongLayout {
     /// (name, top, bottom) of every section
     pub(super) sections: Vec<(String, f32, f32)>,
     pub(super) diagrams: Vec<(Rect, String)>,
+    /// where the key is written in the header (touch it to change it)
+    pub(super) key_rect: Option<Rect>,
     /// top of every line (where a page may be cut)
     pub(super) rows: Vec<f32>,
     /// where every blank line (a break between stanzas) starts
@@ -93,7 +95,7 @@ impl PalcoApp {
                 let content_w = (avail - margin * 2.0).min(900.0);
                 let left = ui.max_rect().left() + (avail - content_w) / 2.0;
                 let top = ui.max_rect().top();
-                let SongLayout { ops, height, sections, diagrams, .. } = self.layout_song(ui, &song, &parsed, content_w, 1.0);
+                let SongLayout { ops, height, sections, diagrams, key_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, 1.0);
                 let sense = if self.drawing { Sense::click_and_drag() } else { Sense::click() };
                 let (rect, resp) = ui.allocate_exact_size(vec2(avail, height + 80.0), sense);
                 let mut painter = ui.painter_at(rect);
@@ -115,6 +117,9 @@ impl PalcoApp {
                 }
                 self.paint_strokes(&painter, &song, origin);
                 self.handle_pen(&resp, pos2(left, top));
+                if let Some(r) = key_rect {
+                    self.key_hotspot(ui, r.translate(vec2(left, top)));
+                }
                 if resp.clicked() && !self.drawing {
                     if let Some(p) = resp.interact_pointer_pos() {
                         let ly = p.y - origin.y;
@@ -260,6 +265,7 @@ impl PalcoApp {
         let low = self.s().low_light;
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let inst = self.s().diagram_instrument;
+        let mut key_spot = None;
         for (k, col) in cols.iter().skip(self.page * ncols).take(ncols).enumerate() {
             let cx = x0 + k as f32 * (col_w + gap);
             let rect = Rect::from_min_size(pos2(cx, area.top()), vec2(col_w, col.y1 - col.y0));
@@ -279,6 +285,9 @@ impl PalcoApp {
                 if r.top() >= col.y0 - 1.0 && r.top() < col.y1 {
                     extras::draw_diagram(&clip, r.translate(off), n, inst, fg, APP_COLOR);
                 }
+            }
+            if let Some(r) = l.key_rect.filter(|r| r.top() >= col.y0 - 1.0 && r.top() < col.y1) {
+                key_spot = Some(r.translate(off));
             }
             self.paint_strokes(&clip, song, pos2(off.x, off.y));
             if k > 0 {
@@ -300,6 +309,9 @@ impl PalcoApp {
                 let x = full.right() - 7.0;
                 still.add(Shape::line(vec![pos2(x - 7.0, y - 14.0), pos2(x, y), pos2(x - 7.0, y + 14.0)], st));
             }
+        }
+        if let Some(r) = key_spot {
+            self.key_hotspot(ui, r);
         }
         // taps: left third back, right third forward, middle full screen
         if resp.clicked() {
@@ -391,6 +403,7 @@ impl PalcoApp {
         let meta_f = |i: usize| if i == 0 && m.key.is_some() { strong(20.0 * sc) } else { FontId::new(16.0 * sc, fam.clone()) };
         let mut right_w: f32 = 0.0;
         let mut right_bottom = y + 4.0;
+        let mut key_rect = None;
         for (i, line) in right.iter().enumerate() {
             let f = meta_f(i);
             let w = measure(line, &f);
@@ -398,6 +411,11 @@ impl PalcoApp {
             let is_key = i == 0 && m.key.is_some();
             let at = pos2(width - w, right_bottom);
             right_bottom += ui.fonts(|fs| fs.row_height(&FontId::new(21.0 * sc, fam.clone())));
+            if is_key {
+                let h = ui.fonts(|fs| fs.row_height(&f));
+                key_rect = Some(Rect::from_min_size(at, vec2(w, h)));
+                ops.push(Op::Rect { rect: Rect::from_min_size(pos2(at.x, at.y + h), vec2(w, 1.5)), color: label_col });
+            }
             ops.push(Op::Text { pos: at, text: line.clone(), font: f, color: if is_key { label_col } else { sub_col }, bold: is_key, italic: false });
         }
         let title_w = if right.is_empty() { width } else { (width - right_w - 24.0).max(width * 0.45) };
@@ -611,7 +629,7 @@ impl PalcoApp {
             last.2 = y;
         }
         close_tint(&mut ops, &mut tint, y);
-        SongLayout { ops, height: y + 20.0, sections, diagrams, rows: rows_y, breaks }
+        SongLayout { ops, height: y + 20.0, sections, diagrams, key_rect, rows: rows_y, breaks }
     }
 
     // ------------------------------------------------------------ songs menu

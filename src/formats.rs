@@ -259,6 +259,11 @@ pub fn body_start(text: &str) -> usize {
     n
 }
 
+/// Only how many times a line of chords is played ("x4"), or no words at all.
+pub(crate) fn only_counts(words: &str) -> bool {
+    words.split_whitespace().all(|w| w.strip_prefix(['x', 'X', '×']).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))
+}
+
 /// The chart as chord sites show it (Cifra Club and the like): "Tom: X",
 /// then each part as "[Name]" and the chords on their own line above the
 /// words, each over its letter. The title and artist are left out (those
@@ -295,6 +300,11 @@ pub fn to_chords_over_lyrics(text: &str) -> String {
             rest = &rest[a + b + 1..];
         }
         words += rest;
+        if only_counts(&words) && !words.trim().is_empty() {
+            // "x4" stays right after the chords it repeats
+            out.push(l.replace(['[', ']'], "").trim().to_string());
+            continue;
+        }
         let mut chords = String::new();
         for (i, c) in at {
             let n = chords.chars().count();
@@ -393,5 +403,11 @@ mod tests {
         assert_eq!(replace_text("Senhor, SENHOR", "Senhor", "Deus", true), ("Deus, SENHOR".to_string(), 1));
         assert_eq!(replace_text("ação Ação", "AÇÃO", "x", false), ("x x".to_string(), 2));
         assert_eq!(replace_text("abc", "", "x", false).1, 0);
+    }
+
+    #[test]
+    fn a_repeat_count_stays_beside_its_chords() {
+        let t = to_chords_over_lyrics("Song\nArtist\n\nIntro:\n[Am] [F] x4 [G]\n[C]Hello");
+        assert_eq!(t.trim_end(), "[Intro]\nAm F x4 G\nC\nHello");
     }
 }

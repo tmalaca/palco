@@ -13,12 +13,18 @@ impl PalcoApp {
             None => tr(library::NEW_SONG_TEMPLATE).to_string(),
         };
         self.editor_drag = false;
+        self.editor_hist.clear();
         self.panel = Some(Panel::Editor);
     }
 
     pub(super) fn editor_panel(&mut self, ui: &mut Ui, now: f64) {
+        let start = self.editor_text.clone();
         self.revisions(ui);
+        let mut undone = false;
         ui.horizontal_wrapped(|ui| {
+            // before the text box, which would take Ctrl+Z for itself
+            undone = self.editor_hist.buttons(ui, &mut self.editor_text);
+            ui.add_space(8.0);
             for (label, ins) in [("[ ]", "[]"), (tr("Verso:"), tr("\nVerso:\n")), (tr("Refrão:"), tr("\nRefrão:\n")), (tr("Ponte:"), tr("\nPonte:\n")), ("Key:", "\nKey: "), ("( )", "()")] {
                 if ui.button(label).clicked() {
                     self.editor_text.push_str(ins);
@@ -32,6 +38,8 @@ impl PalcoApp {
                 self.editor_drag = !self.editor_drag;
             }
         });
+        // typing in one go is one step; buttons, older versions and moved chords are steps of their own
+        let typing = !self.editor_drag && self.editor_text == start;
         if self.editor_drag {
             let id = format!("editor{}", self.editor_song.as_ref().map_or(0, |s| s.0));
             egui::ScrollArea::both().id_salt("editor_drag").max_height((ui.ctx().screen_rect().height() - 320.0).max(200.0)).show(ui, |ui| {
@@ -42,6 +50,9 @@ impl PalcoApp {
             });
         } else {
             ui.add(egui::TextEdit::multiline(&mut self.editor_text).margin(FIELD_MARGIN).font(FontId::monospace(15.0)).desired_width(f32::INFINITY).desired_rows(22).code_editor());
+        }
+        if !undone {
+            self.editor_hist.watch(&start, &self.editor_text, now, typing.then_some("typing"));
         }
         ui.label(
             RichText::new(tr("1.ª linha: título · 2.ª linha: artista · \"Key: G\", \"Tempo: 90\", \"Time: 4/4\", \"Capo: 2\", \"Duration: 3:30\" · secções terminam com \":\" · acordes entre [ ] · * negrito, / itálico, &red: cor, >yellow: realce"))

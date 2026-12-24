@@ -255,7 +255,7 @@ mod tests {
     use super::*;
 
     fn lay(sections: Vec<(String, f32, f32)>, rows: Vec<f32>, breaks: Vec<f32>) -> SongLayout {
-        SongLayout { ops: Vec::new(), height: 520.0, sections, diagrams: Vec::new(), rows, breaks }
+        SongLayout { ops: Vec::new(), height: 520.0, sections, diagrams: Vec::new(), rows, breaks, key_rect: None }
     }
 
     #[test]

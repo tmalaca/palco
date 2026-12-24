@@ -41,6 +41,20 @@ pub(crate) struct StudioState {
     // the review
     chorus_answered: bool,
     drag_from: Option<f32>,
+    /// a part being dragged in the coloured band: what is held, where the
+    /// drag began (seconds) and the parts as they were then
+    part_drag: Option<(studio::PartGrab, f32, Vec<Section>)>,
+    /// after marking a chorus: the other places it seems to come back, offered (not done)
+    offer: Option<(Part, Vec<(f32, f32)>)>,
+    /// undo/redo of the parts (and the lyrics laid on them), and of the chord check
+    parts_hist: super::history::History<(Vec<Section>, Vec<studio::Word>)>,
+    place_hist: super::history::History<String>,
+    /// timeline zoom (1 = the whole song) and the first second shown
+    zoom: f32,
+    view_t0: f32,
+    /// where the parts were drawn, for the tests to drag them
+    #[cfg(test)]
+    band_at: Option<Rect>,
     selection: Option<(f32, f32)>,
     note: Option<String>,
     player: Option<crate::player::Player>,
@@ -60,6 +74,51 @@ pub(crate) struct StudioState {
     /// the chart being checked before it is created: the person drags the
     /// chords onto the right syllables
     placing: Option<String>,
+}
+
+/// How far the Studio's timeline zooms in (× the whole song).
+const MAX_ZOOM: f32 = 32.0;
+
+/// Where the timeline was drawn and which stretch of the song it shows.
+struct View {
+    r: Rect,
+    band: Rect,
+    t0: f32,
+    vd: f32,
+    dur: f32,
+    zoom: f32,
+}
+
+impl View {
+    fn x_of(&self, t: f32) -> f32 {
+        self.r.left() + (t - self.t0) / self.vd * self.r.width()
+    }
+    fn t_of(&self, x: f32) -> f32 {
+        (self.t0 + (x - self.r.left()) / self.r.width() * self.vd).clamp(0.0, self.dur)
+    }
+}
+
+/// The magnifying glasses: zoom out / in around the middle of what is shown.
+fn zoom_buttons(ui: &mut Ui, v: &View, zoom: &mut f32, t0: &mut f32) {
+    let mid = v.t0 + v.vd / 2.0;
+    let lens = |ui: &mut Ui, icon: crate::widgets::Icon, tip: &str| {
+        let b = ui.add(egui::Button::new("").min_size(vec2(40.0, 32.0))).on_hover_text(tip);
+        crate::widgets::draw_icon(ui.painter(), icon, b.rect.center(), Color32::WHITE);
+        b.clicked()
+    };
+    if lens(ui, crate::widgets::Icon::ZoomOut, tr("Afastar")) {
+        *zoom = (*zoom / 2.0).max(1.0);
+        *t0 = mid - v.dur / *zoom / 2.0;
+    }
+    if lens(ui, crate::widgets::Icon::Zoom, tr("Aproximar")) {
+        *zoom = (*zoom * 2.0).min(MAX_ZOOM);
+        *t0 = mid - v.dur / *zoom / 2.0;
+    }
+    if v.zoom > 1.0 && ui.button(tr("Ver a música toda")).clicked() {
+        *zoom = 1.0;
+        *t0 = 0.0;
+    }
+    ui.label(RichText::new(tr("Roda do rato sobre a onda: aproximar ou afastar.")).size(12.0).color(DARK_LABEL));
 }
 
 fn models_dir() -> PathBuf {
@@ -245,6 +304,31 @@ impl PalcoApp {
         self.studio.chorus_answered = !a.chorus_found;
         self.studio.result = Some(a);
         self.studio.selection = None;
+        self.studio.offer = None;
+        self.studio.parts_hist.clear();
+    }
+
+    /// A made-up analysis, to draw the parts or the chord check without a recording.
+    pub(super) fn studio_example(&mut self, chords: bool) {
+        let section = |start: f32, end: f32, part| Section { start, end, part };
+        let words = "um dia eu vou cantar ao luar outra vez a noite cai devagar".split(' ').enumerate();
+        self.open_studio(None);
+        self.studio.title = "Exemplo".into();
+        self.studio_show(Analysis {
+            duration: 40.0,
+            tempo: 120.0,
+            meter: 4,
+            beats: (0..80).map(|i| i as f32 * 0.5).collect(),
+            chords: (0..20).map(|i| studio::ChordSpan { start: i as f32 * 2.0, end: i as f32 * 2.0 + 2.0, root: [0, 7, 9, 5][i % 4], minor: i % 4 == 2 }).collect(),
+            words: words.map(|(i, w)| studio::Word { text: w.into(), start: 8.0 + i as f32 * 1.5, end: 9.0 + i as f32 * 1.5, brk: u8::from(i % 7 == 0) }).collect(),
+            sections: vec![section(0.0, 8.0, Part::Intro), section(8.0, 20.0, Part::Verse), section(20.0, 40.0, Part::Chorus)],
+            peaks: (0..800).map(|i| 0.3 + 0.3 * (i as f32 / 9.0).sin().abs()).collect(),
+            voice: (0..800).map(|i| if (160..560).contains(&i) { 0.5 } else { 0.0 }).collect(),
+            ..Default::default()
+        });
+        if chords {
+            self.studio.placing = self.studio.result.as_ref().map(|a| studio::chart(a, "Exemplo", "", |p| tr(p.name()).to_string()));
+        }
     }
 
     /// Background work: model download, the analysis, the file dialog.
@@ -551,6 +635,135 @@ impl PalcoApp {
         });
     }
 
+    /// The song's timeline: parts, chords, the wave with the voice, time
+    /// marks, the chosen stretch and where the playing is; zoomed as set.
+    fn paint_timeline(&self, ui: &mut Ui, a: &Analysis, pos: Option<f32>) -> (View, egui::Response) {
+        let dur = a.duration.max(0.1);
+        let w = ui.available_width();
+        let zoom = self.studio.zoom.clamp(1.0, MAX_ZOOM);
+        let vd = dur / zoom;
+        let t0 = self.studio.view_t0.clamp(0.0, (dur - vd).max(0.0));
+        let (r, resp) = ui.allocate_exact_size(vec2(w, 210.0), Sense::click_and_drag());
+        let p = ui.painter_at(r);
+        p.rect_filled(r, CornerRadius::same(8), Color32::from_rgb(0x1B, 0x1B, 0x1D));
+        let band = Rect::from_min_size(r.min, vec2(w, 30.0));
+        let chord_row = Rect::from_min_size(pos2(r.left(), band.bottom()), vec2(w, 22.0));
+        let wave = Rect::from_min_max(pos2(r.left(), chord_row.bottom() + 4.0), pos2(r.right(), r.bottom() - 18.0));
+        let v = View { r, band, t0, vd, dur, zoom };
+        let x_of = |t: f32| v.x_of(t);
+        let t_of = |x: f32| v.t_of(x);
+        // parts
+        let titles = studio::section_titles(&a.sections, |p| tr(p.name()).to_string());
+        for (i, s) in a.sections.iter().enumerate() {
+            let rr = Rect::from_min_max(pos2(x_of(s.start), band.top()), pos2(x_of(s.end), band.bottom()));
+            p.rect_filled(rr.shrink2(vec2(1.0, 2.0)), CornerRadius::same(5), part_color(s.part));
+            p.with_clip_rect(rr.shrink(3.0)).text(pos2(rr.left() + 6.0, rr.center().y), Align2::LEFT_CENTER, &titles[i], FontId::proportional(13.0), Color32::BLACK);
+            p.rect_filled(Rect::from_min_max(pos2(rr.left(), wave.top()), pos2(rr.right(), wave.bottom())), CornerRadius::ZERO, part_color(s.part).gamma_multiply(0.12));
+        }
+        // chords
+        let mut last_x = f32::MIN;
+        for c in &a.chords {
+            let x = x_of(c.start);
+            p.line_segment([pos2(x, chord_row.top() + 2.0), pos2(x, wave.bottom())], Stroke::new(1.0_f32, Color32::from_white_alpha(18)));
+            if x - last_x > 26.0 {
+                p.text(pos2(x + 2.0, chord_row.center().y), Align2::LEFT_CENTER, studio::chord_name(c, a.key), FontId::proportional(12.0), Color32::from_rgb(0x9F, 0xE8, 0xDF));
+                last_x = x;
+            }
+        }
+        // waveform and voice
+        let mid = wave.center().y;
+        let h = wave.height() / 2.0;
+        for xi in 0..w as usize {
+            let (ta, tb) = (t_of(r.left() + xi as f32), t_of(r.left() + xi as f32 + 1.0));
+            let (i0, i1) = ((ta / studio::PEAK_DT) as usize, ((tb / studio::PEAK_DT) as usize + 1));
+            let pk = a.peaks.get(i0..i1.min(a.peaks.len())).map(|s| s.iter().cloned().fold(0.0, f32::max)).unwrap_or(0.0);
+            let vc = a.voice.get(i0..i1.min(a.voice.len())).map(|s| s.iter().cloned().fold(0.0, f32::max)).unwrap_or(0.0);
+            let x = r.left() + xi as f32 + 0.5;
+            p.line_segment([pos2(x, mid - pk * h), pos2(x, mid + pk * h)], Stroke::new(1.0_f32, Color32::from_gray(110)));
+            if vc > 0.05 {
+                p.line_segment([pos2(x, mid - vc * h * 0.8), pos2(x, mid + vc * h * 0.8)], Stroke::new(1.0_f32, APP_COLOR.gamma_multiply(0.75)));
+            }
+        }
+        // time marks, about one per 90 px
+        let step = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0].into_iter().find(|s| s / vd * w >= 90.0).unwrap_or(60.0);
+        let mut t = (t0 / step).floor() * step;
+        while t < (t0 + vd).min(dur) {
+            let x = x_of(t);
+            p.text(pos2(x + 2.0, r.bottom() - 9.0), Align2::LEFT_CENTER, mmss(t), FontId::proportional(11.0), DARK_LABEL);
+            p.line_segment([pos2(x, r.bottom() - 18.0), pos2(x, r.bottom() - 12.0)], Stroke::new(1.0_f32, DARK_LABEL));
+            t += step;
+        }
+        // selection
+        if let Some((s, e)) = self.studio.selection.filter(|_| self.studio.placing.is_none()) {
+            let sr = Rect::from_min_max(pos2(x_of(s), band.top()), pos2(x_of(e), r.bottom() - 18.0));
+            p.rect_filled(sr, CornerRadius::same(3), Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 34));
+            p.rect_stroke(sr, CornerRadius::same(3), Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Inside);
+        }
+        // playhead
+        if let Some(pt) = pos {
+            let x = x_of(pt);
+            p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(2.0_f32, Color32::from_rgb(0xFF, 0x50, 0x50)));
+        }
+        (v, resp)
+    }
+
+    /// The mouse wheel over the timeline zooms around the pointer, sideways (or
+    /// with Shift) it moves along; while playing the view follows; when zoomed,
+    /// a thin bar shows the whole song and the part shown (drag or click it).
+    /// Gives the zoom and first second wanted.
+    fn timeline_wheel(&self, ui: &mut Ui, resp: &egui::Response, v: &View, a: &Analysis, pos: Option<f32>) -> (f32, f32) {
+        let (r, w, dur) = (v.r, v.r.width(), v.dur);
+        let mut new_zoom = v.zoom;
+        let mut new_t0 = v.t0;
+        if let Some(hp) = resp.hover_pos() {
+            let (d, zd, shift) = ui.input_mut(|i| {
+                let d = i.smooth_scroll_delta;
+                i.smooth_scroll_delta = egui::Vec2::ZERO;
+                (d, i.zoom_delta(), i.modifiers.shift)
+            });
+            let (dx, dy) = if shift { (d.x + d.y, 0.0) } else { (d.x, d.y) };
+            let factor = (dy / 200.0).exp() * zd;
+            if (factor - 1.0).abs() > 1e-4 {
+                let at = v.t_of(hp.x);
+                new_zoom = (v.zoom * factor).clamp(1.0, MAX_ZOOM);
+                new_t0 = at - (hp.x - r.left()) / w * (dur / new_zoom);
+            }
+            if dx != 0.0 {
+                new_t0 -= dx / w * (dur / new_zoom);
+            }
+        }
+        if let Some(pt) = pos.filter(|_| self.studio.player.as_ref().is_some_and(|p| p.playing()) && self.studio.part_drag.is_none()) {
+            if pt > v.t0 + v.vd * 0.95 || pt < v.t0 {
+                new_t0 = pt - v.vd * 0.1;
+            }
+        }
+        if v.zoom > 1.0 {
+            let (orr, oresp) = ui.allocate_exact_size(vec2(w, 14.0), Sense::click_and_drag());
+            let op = ui.painter_at(orr);
+            let ox = |t: f32| orr.left() + t / dur * w;
+            for sct in &a.sections {
+                op.rect_filled(Rect::from_min_max(pos2(ox(sct.start), orr.top() + 3.0), pos2(ox(sct.end), orr.bottom() - 3.0)), CornerRadius::ZERO, part_color(sct.part).gamma_multiply(0.6));
+            }
+            let win = Rect::from_min_max(pos2(ox(v.t0), orr.top()), pos2(ox(v.t0 + v.vd), orr.bottom()));
+            op.rect_stroke(win, CornerRadius::same(3), Stroke::new(2.0_f32, Color32::WHITE), egui::StrokeKind::Inside);
+            if let Some(pp) = oresp.interact_pointer_pos().filter(|_| oresp.dragged() || oresp.clicked()) {
+                new_t0 = (pp.x - orr.left()) / w * dur - v.vd / 2.0;
+            }
+            if oresp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+        }
+        (new_zoom, new_t0)
+    }
+
+    fn set_view(&mut self, ui: &Ui, v: &View, zoom: f32, t0: f32) {
+        if zoom != v.zoom || t0 != v.t0 {
+            self.studio.zoom = zoom;
+            self.studio.view_t0 = t0.clamp(0.0, (v.dur - v.dur / zoom).max(0.0));
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Before the song is made: the chart with each chord in a box to drag
     /// (finger or mouse) onto the syllable where it really changes.
     fn studio_placing(&mut self, ui: &mut Ui, now: f64) {
@@ -573,12 +786,57 @@ impl PalcoApp {
             if ui.add(egui::Button::new(if playing { tr("Parar") } else { tr("Ouvir") }).min_size(vec2(110.0, 34.0))).clicked() {
                 self.studio_play(None);
             }
+            ui.add_space(12.0);
+            self.studio.place_hist.buttons(ui, &mut text);
         });
         ui.add_space(6.0);
+        // the recording: where it is playing (click to play from there), zoom
+        let pos = self.studio.player.as_ref().filter(|pl| pl.loaded.is_some()).map(|pl| pl.position().0);
+        let mut sung = None;
+        if let Some(a) = self.studio.result.take() {
+            let (v, resp) = self.paint_timeline(ui, &a, pos);
+            let (mut zoom, mut t0) = self.timeline_wheel(ui, &resp, &v, &a, pos);
+            if resp.clicked() {
+                if let Some(pp) = resp.interact_pointer_pos() {
+                    self.studio_play(Some(v.t_of(pp.x)));
+                }
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if let Some(pt) = pos {
+                    ui.label(RichText::new(format!("{} / {}", mmss(pt), mmss(v.dur))).color(DARK_LABEL));
+                }
+                ui.label(RichText::new(tr("Clique na onda para ouvir a partir daí; a palavra cantada fica marcada a amarelo.")).size(12.0).color(DARK_LABEL));
+                ui.add_space(12.0);
+                zoom_buttons(ui, &v, &mut zoom, &mut t0);
+            });
+            self.set_view(ui, &v, zoom, t0);
+            // the word being sung, while playing
+            if let Some(pt) = pos.filter(|_| self.studio.player.as_ref().is_some_and(|p| p.playing())) {
+                let heard: Vec<(String, f32, f32)> = a.words.iter().map(|w| (w.text.clone(), w.start, w.end)).collect();
+                sung = super::chordmove::sung_at(&super::chordmove::word_times(&text, &heard), pt);
+                ui.ctx().request_repaint();
+            }
+            self.studio.result = Some(a);
+            ui.add_space(6.0);
+        }
         egui::ScrollArea::both().id_salt("studio_placing").auto_shrink([false, false]).show(ui, |ui| {
             Frame::default().fill(Color32::from_rgb(0xF4, 0xF4, 0xF4)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                super::chordmove::editor(ui, "studio", &mut text, false);
+                let before = text.clone();
+                if super::chordmove::editor_singing(ui, "studio", &mut text, false, sung) {
+                    self.studio.place_hist.changed(before, now, None);
+                }
+                // a chord touched: the recording plays from a moment before it
+                if let Some((line, at)) = super::chordmove::take_picked(ui, "studio") {
+                    let t = self.studio.result.as_ref().and_then(|a| {
+                        let heard: Vec<(String, f32, f32)> = a.words.iter().map(|w| (w.text.clone(), w.start, w.end)).collect();
+                        super::chordmove::time_of_letter(&super::chordmove::word_times(&text, &heard), line, at)
+                    });
+                    if let Some(t) = t {
+                        self.studio_play(Some((t - 1.0).max(0.0)));
+                    }
+                }
             });
         });
         if done {
@@ -589,12 +847,19 @@ impl PalcoApp {
     }
 
     fn studio_review(&mut self, ui: &mut Ui, now: f64) {
+        // the space bar plays and pauses (unless a text box is being typed in)
+        if !ui.ctx().wants_keyboard_input() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Space)) {
+            self.studio_play(None);
+        }
         if self.studio.placing.is_some() {
             self.studio_placing(ui, now);
             return;
         }
         let Some(mut a) = self.studio.result.take() else { return };
         let dur = a.duration.max(0.1);
+        // for undo: the parts and words as the frame began
+        let start = (a.sections.clone(), a.words.clone());
+        let mut undone = false;
         // facts and names
         ui.horizontal(|ui| {
             ui.label(tr("Título"));
@@ -635,79 +900,66 @@ impl PalcoApp {
         } else if chorus.is_empty() && !self.studio.chorus_answered {
             banner(ui, tr("Não encontrei um refrão que se repita. Se houver, arraste com o rato sobre a onda nesse sítio e carregue em «Refrão»."));
         } else {
-            banner(ui, self.studio.note.as_deref().unwrap_or(tr("Arraste com o rato sobre a onda para escolher um trecho e diga que parte é. Clique numa parte (na faixa colorida) para a escolher inteira.")));
+            banner(ui, self.studio.note.as_deref().unwrap_or(tr("Na faixa colorida, arraste uma parte ou a sua borda para a mudar de sítio ou de tamanho: as do lado encolhem ou crescem com ela. Clique numa parte para a escolher inteira, ou arraste sobre a onda para escolher um trecho e dizer que parte é.")));
         }
         ui.add_space(8.0);
 
-        // the timeline
-        let w = ui.available_width();
-        let (r, resp) = ui.allocate_exact_size(vec2(w, 210.0), Sense::click_and_drag());
-        let p = ui.painter_at(r);
-        p.rect_filled(r, CornerRadius::same(8), Color32::from_rgb(0x1B, 0x1B, 0x1D));
-        let band = Rect::from_min_size(r.min, vec2(w, 30.0));
-        let chord_row = Rect::from_min_size(pos2(r.left(), band.bottom()), vec2(w, 22.0));
-        let wave = Rect::from_min_max(pos2(r.left(), chord_row.bottom() + 4.0), pos2(r.right(), r.bottom() - 18.0));
-        let x_of = |t: f32| r.left() + t / dur * w;
-        let t_of = |x: f32| ((x - r.left()) / w * dur).clamp(0.0, dur);
-        // parts
-        let titles = studio::section_titles(&a.sections, |p| tr(p.name()).to_string());
-        for (i, s) in a.sections.iter().enumerate() {
-            let rr = Rect::from_min_max(pos2(x_of(s.start), band.top()), pos2(x_of(s.end), band.bottom()));
-            p.rect_filled(rr.shrink2(vec2(1.0, 2.0)), CornerRadius::same(5), part_color(s.part));
-            p.with_clip_rect(rr.shrink(3.0)).text(pos2(rr.left() + 6.0, rr.center().y), Align2::LEFT_CENTER, &titles[i], FontId::proportional(13.0), Color32::BLACK);
-            p.rect_filled(Rect::from_min_max(pos2(rr.left(), wave.top()), pos2(rr.right(), wave.bottom())), CornerRadius::ZERO, part_color(s.part).gamma_multiply(0.12));
-        }
-        // chords
-        let mut last_x = f32::MIN;
-        for c in &a.chords {
-            let x = x_of(c.start);
-            p.line_segment([pos2(x, chord_row.top() + 2.0), pos2(x, wave.bottom())], Stroke::new(1.0_f32, Color32::from_white_alpha(18)));
-            if x - last_x > 26.0 {
-                p.text(pos2(x + 2.0, chord_row.center().y), Align2::LEFT_CENTER, studio::chord_name(c, a.key), FontId::proportional(12.0), Color32::from_rgb(0x9F, 0xE8, 0xDF));
-                last_x = x;
-            }
-        }
-        // waveform and voice
-        let mid = wave.center().y;
-        let h = wave.height() / 2.0;
-        let cols = w as usize;
-        for xi in 0..cols {
-            let (t0, t1) = (xi as f32 / w * dur, (xi + 1) as f32 / w * dur);
-            let (i0, i1) = ((t0 / studio::PEAK_DT) as usize, ((t1 / studio::PEAK_DT) as usize + 1));
-            let pk = a.peaks.get(i0..i1.min(a.peaks.len())).map(|s| s.iter().cloned().fold(0.0, f32::max)).unwrap_or(0.0);
-            let vc = a.voice.get(i0..i1.min(a.voice.len())).map(|s| s.iter().cloned().fold(0.0, f32::max)).unwrap_or(0.0);
-            let x = r.left() + xi as f32 + 0.5;
-            p.line_segment([pos2(x, mid - pk * h), pos2(x, mid + pk * h)], Stroke::new(1.0_f32, Color32::from_gray(110)));
-            if vc > 0.05 {
-                p.line_segment([pos2(x, mid - vc * h * 0.8), pos2(x, mid + vc * h * 0.8)], Stroke::new(1.0_f32, APP_COLOR.gamma_multiply(0.75)));
-            }
-        }
-        // time marks
-        let step = if dur > 300.0 { 30.0 } else if dur > 120.0 { 15.0 } else { 10.0 };
-        let mut t = 0.0;
-        while t < dur {
-            let x = x_of(t);
-            p.text(pos2(x + 2.0, r.bottom() - 9.0), Align2::LEFT_CENTER, mmss(t), FontId::proportional(11.0), DARK_LABEL);
-            p.line_segment([pos2(x, r.bottom() - 18.0), pos2(x, r.bottom() - 12.0)], Stroke::new(1.0_f32, DARK_LABEL));
-            t += step;
-        }
-        // selection
-        if let Some((s, e)) = self.studio.selection {
-            let sr = Rect::from_min_max(pos2(x_of(s), band.top()), pos2(x_of(e), r.bottom() - 18.0));
-            p.rect_filled(sr, CornerRadius::same(3), Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 34));
-            p.rect_stroke(sr, CornerRadius::same(3), Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Inside);
-        }
-        // playhead
+        // the timeline (zoomed: `vd` seconds shown from `t0`)
         let pos = self.studio.player.as_ref().filter(|pl| pl.loaded.is_some()).map(|pl| pl.position().0);
-        if let Some(pt) = pos {
-            let x = x_of(pt);
-            p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(2.0_f32, Color32::from_rgb(0xFF, 0x50, 0x50)));
+        let (v, resp) = self.paint_timeline(ui, &a, pos);
+        let band = v.band;
+        #[cfg(test)]
+        {
+            self.studio.band_at = Some(band);
         }
-        // mouse: drag = choose a stretch; click on the coloured band = that part; click below = play from there
-        if resp.drag_started() {
-            if let Some(pp) = resp.interact_pointer_pos() {
-                self.studio.drag_from = Some(t_of(pp.x));
+        let x_of = |t: f32| v.x_of(t);
+        let t_of = |x: f32| v.t_of(x);
+        // mouse: in the coloured band, drag a part or its edge (the parts next
+        // to it follow); below it, drag = choose a stretch; click on the band =
+        // that part; click below = play from there
+        let snap = |t: f32| a.beats.iter().copied().min_by(|x, y| (x - t).abs().partial_cmp(&(y - t).abs()).unwrap_or(std::cmp::Ordering::Equal)).filter(|b| (b - t).abs() < 0.6).unwrap_or(t);
+        let grab_at = |pp: egui::Pos2| -> Option<studio::PartGrab> {
+            if !band.contains(pp) {
+                return None;
             }
+            // an edge within 6 px; where two parts touch, the left one's end
+            let near = |t: f32| (x_of(t) - pp.x).abs() <= 6.0;
+            for (i, s) in a.sections.iter().enumerate() {
+                if near(s.end) {
+                    return Some(studio::PartGrab::End(i));
+                }
+                if near(s.start) && !(i > 0 && (a.sections[i - 1].end - s.start).abs() < 0.05) {
+                    return Some(studio::PartGrab::Start(i));
+                }
+            }
+            let t = t_of(pp.x);
+            a.sections.iter().position(|s| t >= s.start && t < s.end).map(studio::PartGrab::Move)
+        };
+        if let Some(hp) = resp.hover_pos() {
+            match (self.studio.part_drag.as_ref().map(|d| d.0), grab_at(hp)) {
+                (Some(studio::PartGrab::Move(_)), _) => ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing),
+                (Some(_), _) | (None, Some(studio::PartGrab::Start(_) | studio::PartGrab::End(_))) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
+                (None, Some(studio::PartGrab::Move(_))) => ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
+                _ => {}
+            }
+        }
+        if resp.drag_started() {
+            // where the button went down, not where the drag was noticed
+            if let Some(pp) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
+                match grab_at(pp) {
+                    Some(g) => self.studio.part_drag = Some((g, t_of(pp.x), a.sections.clone())),
+                    None => self.studio.drag_from = Some(t_of(pp.x)),
+                }
+            }
+        }
+        if let (Some((g, from, orig)), Some(pp)) = (&self.studio.part_drag, resp.interact_pointer_pos()) {
+            if resp.dragged() || resp.drag_stopped() {
+                a.sections = studio::drag_part(orig, *g, t_of(pp.x) - from, dur, snap);
+                self.studio.selection = None;
+            }
+        }
+        if resp.drag_stopped() && self.studio.part_drag.take().is_some() {
+            self.studio.note = Some(tr("Pode continuar a arrastar as partes e as bordas; as do lado acompanham.").into());
         }
         if let (Some(from), Some(pp)) = (self.studio.drag_from, resp.interact_pointer_pos()) {
             if resp.dragged() {
@@ -719,7 +971,6 @@ impl PalcoApp {
             self.studio.drag_from = None;
             // edges on the nearest beat
             if let Some((s, e)) = self.studio.selection {
-                let snap = |t: f32| a.beats.iter().copied().min_by(|x, y| (x - t).abs().partial_cmp(&(y - t).abs()).unwrap_or(std::cmp::Ordering::Equal)).filter(|b| (b - t).abs() < 0.6).unwrap_or(t);
                 let (s, e) = (snap(s), snap(e));
                 self.studio.selection = if e - s > 0.4 { Some((s, e)) } else { None };
             }
@@ -734,6 +985,7 @@ impl PalcoApp {
                 }
             }
         }
+        let (mut new_zoom, mut new_t0) = self.timeline_wheel(ui, &resp, &v, &a, pos);
         // transport
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -745,7 +997,18 @@ impl PalcoApp {
                 ui.label(RichText::new(format!("{} / {}", mmss(pt), mmss(dur))).color(DARK_LABEL));
             }
             ui.label(RichText::new(tr("Clique na onda para ouvir a partir daí.")).size(12.0).color(DARK_LABEL));
+            ui.add_space(12.0);
+            zoom_buttons(ui, &v, &mut new_zoom, &mut new_t0);
+            ui.add_space(12.0);
+            let mut cur = (a.sections.clone(), a.words.clone());
+            if self.studio.parts_hist.buttons(ui, &mut cur) {
+                (a.sections, a.words) = cur;
+                undone = true;
+                self.studio.selection = None;
+                self.studio.offer = None;
+            }
         });
+        self.set_view(ui, &v, new_zoom, new_t0);
         // what is the chosen stretch?
         if let Some((s, e)) = self.studio.selection {
             ui.add_space(4.0);
@@ -754,27 +1017,51 @@ impl PalcoApp {
                 for part in Part::ALL {
                     let b = egui::Button::new(RichText::new(tr(part.name())).size(14.0).color(Color32::BLACK)).fill(part_color(part)).min_size(vec2(70.0, 30.0));
                     if ui.add(b).clicked() {
+                        // only the stretch chosen changes; the other places where the
+                        // part seems to come back are offered, not marked
                         studio::set_part(&mut a.sections, s, e, part);
-                        let mut msg = None;
-                        if matches!(part, Part::Chorus | Part::PreChorus) {
-                            // the same part where it comes back
-                            let others = similar_ranges(&a, s, e);
-                            for (os, oe) in &others {
-                                studio::set_part(&mut a.sections, *os, *oe, part);
-                            }
+                        let joined = a.sections.iter().any(|x| x.part == part && x.start <= s + 0.05 && x.end >= e - 0.05 && (x.start < s - 0.05 || x.end > e + 0.05));
+                        self.studio.offer = None;
+                        if matches!(part, Part::Chorus | Part::PreChorus) && !joined {
+                            let others: Vec<(f32, f32)> = similar_ranges(&a, s, e).into_iter().filter(|(os, oe)| !a.sections.iter().any(|x| x.part == part && x.start <= os + 0.5 && x.end >= oe - 0.5)).collect();
                             if !others.is_empty() {
-                                msg = Some(crate::tf!("Marquei também as outras {n} vezes em que esta parte volta. Se não estiver certo, marque por cima.", n = others.len()));
+                                self.studio.offer = Some((part, others));
                             }
                         }
                         if part == Part::Chorus {
                             self.studio.chorus_answered = true;
                         }
-                        self.studio.note = msg;
+                        self.studio.note = None;
                         self.studio.selection = None;
                     }
                 }
                 if ui.button(tr("Ouvir o trecho")).clicked() {
                     self.studio_play(Some(s));
+                }
+                // a whole part chosen: it can go (the part before takes its place)
+                if let Some(i) = a.sections.iter().position(|p| (p.start - s).abs() < 0.05 && (p.end - e).abs() < 0.05) {
+                    if ui.button(tr("Apagar esta parte")).clicked() {
+                        studio::remove_part(&mut a.sections, i);
+                        self.studio.selection = None;
+                        self.studio.note = Some(tr("Parte apagada: a parte do lado ocupou o lugar dela.").into());
+                    }
+                }
+            });
+        }
+        // the other places offered after marking a chorus
+        if let Some((part, others)) = self.studio.offer.clone() {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let times: Vec<String> = others.iter().map(|(a, b)| format!("{}–{}", mmss(*a), mmss(*b))).collect();
+                ui.label(RichText::new(crate::tf!("Parece voltar em {t}.", t = times.join(", "))).color(Color32::WHITE));
+                if ui.add(egui::Button::new(RichText::new(crate::tf!("Marcar também como {p}", p = tr(part.name()))).color(Color32::BLACK)).fill(part_color(part))).clicked() {
+                    for (os, oe) in &others {
+                        studio::set_part(&mut a.sections, *os, *oe, part);
+                    }
+                    self.studio.offer = None;
+                }
+                if ui.button(tr("Não")).clicked() {
+                    self.studio.offer = None;
                 }
             });
         }
@@ -815,6 +1102,7 @@ impl PalcoApp {
                 } else {
                     self.studio_stop_sound();
                     self.studio.placing = Some(text.clone());
+                    self.studio.place_hist.clear();
                 }
             }
             if ui.add(egui::Button::new(tr("Analisar outra gravação")).min_size(vec2(170.0, 34.0))).clicked() {
@@ -831,6 +1119,11 @@ impl PalcoApp {
                 ui.label(RichText::new(&text).font(FontId::monospace(14.0)).color(Color32::from_gray(25)));
             });
         });
+        if !undone {
+            let group = if self.studio.part_drag.is_some() { Some("drag") } else { None };
+            let now_state = (a.sections.clone(), a.words.clone());
+            self.studio.parts_hist.watch(&start, &now_state, now, group);
+        }
         if keep {
             self.studio.result = Some(a);
         }
@@ -840,6 +1133,36 @@ impl PalcoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pointer(h: &mut egui_kittest::Harness<'_, PalcoApp>, p: egui::Pos2, pressed: Option<bool>) {
+        h.input_mut().events.push(Event::PointerMoved(p));
+        if let Some(pressed) = pressed {
+            h.input_mut().events.push(Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        h.run_steps(1);
+    }
+
+    #[test]
+    fn a_dragged_part_and_its_undo() {
+        let mut h = crate::app::tests::app();
+        h.state_mut().studio_example(false);
+        h.run_steps(3);
+        let parts = |h: &egui_kittest::Harness<'_, PalcoApp>| h.state().studio.result.as_ref().unwrap().sections.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>();
+        let before = parts(&h);
+        let band = h.state().studio.band_at.unwrap();
+        // the verse's end, a quarter of the song later
+        let at = |t: f32| pos2(band.left() + t / 40.0 * band.width(), band.center().y);
+        pointer(&mut h, at(20.0), Some(true));
+        for t in [22.0, 26.0, 30.0] {
+            pointer(&mut h, at(t), None);
+        }
+        pointer(&mut h, at(30.0), Some(false));
+        h.run_steps(2);
+        assert_eq!(parts(&h), vec![(0.0, 8.0), (8.0, 30.0), (30.0, 40.0)]);
+        h.input_mut().events.push(Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
+        h.run_steps(2);
+        assert_eq!(parts(&h), before, "one undo takes the whole drag back");
+    }
 
     #[test]
     fn video_titles_lose_their_tags() {

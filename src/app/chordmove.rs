@@ -53,8 +53,8 @@ pub(crate) fn split(text: &str) -> Vec<Line> {
             rest = &rest[a + b + 1..];
         }
         words += rest;
-        // a line of chords only (an instrumental part) stays as written
-        if words.trim().is_empty() && !chords.is_empty() {
+        // a line of chords only (an instrumental part, maybe "… x4") stays as written
+        if crate::formats::only_counts(&words) && !chords.is_empty() {
             out.push(Line::Other(l.to_string()));
         } else {
             out.push(Line::Lyric { words, chords });
@@ -109,9 +109,78 @@ pub(crate) fn move_chord(lines: &mut [Line], from: usize, k: usize, to: usize, a
 
 const CHORD_BG: Color32 = Color32::from_rgb(0x1E, 0x9E, 0x8F);
 
+/// For singing along: each word of the chart's lyric lines with when it is
+/// sung, found by walking the chart's words and the heard words together
+/// (a word not found a few words ahead gets no time).
+/// Gives (line, first letter, letter after the word, start, end).
+#[cfg(any(feature = "studio", test))]
+pub(crate) fn word_times(text: &str, heard: &[(String, f32, f32)]) -> Vec<(usize, usize, usize, f32, f32)> {
+    let clean = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect::<String>();
+    let heard: Vec<(String, f32, f32)> = heard.iter().map(|(w, a, b)| (clean(w), *a, *b)).collect();
+    let mut out = Vec::new();
+    let mut j = 0;
+    for (li, line) in split(text).iter().enumerate() {
+        let Line::Lyric { words, .. } = line else { continue };
+        let chars: Vec<char> = words.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i].is_whitespace() {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < chars.len() && !chars[i].is_whitespace() {
+                i += 1;
+            }
+            let w = clean(&chars[start..i].iter().collect::<String>());
+            if w.is_empty() {
+                continue;
+            }
+            if let Some(k) = (j..(j + 6).min(heard.len())).find(|k| heard[*k].0 == w) {
+                out.push((li, start, i, heard[k].1, heard[k].2));
+                j = k + 1;
+            }
+        }
+    }
+    out
+}
+
+/// The chord touched in the editor `id` since the last call: (line, letter).
+#[cfg(feature = "studio")]
+pub(crate) fn take_picked(ui: &Ui, id: &str) -> Option<(usize, usize)> {
+    let key = Id::new(("chordmove", id)).with("picked");
+    ui.data_mut(|d| d.remove_temp::<(usize, usize)>(key))
+}
+
+/// When the letter `at` of line `line` is sung: inside its word, by how far
+/// into the word it is; a letter before the line's first timed word, that word's start.
+#[cfg(any(feature = "studio", test))]
+pub(crate) fn time_of_letter(times: &[(usize, usize, usize, f32, f32)], line: usize, at: usize) -> Option<f32> {
+    let on_line: Vec<&(usize, usize, usize, f32, f32)> = times.iter().filter(|w| w.0 == line).collect();
+    let w = on_line.iter().find(|w| at >= w.1 && at < w.2.max(w.1 + 1)).or_else(|| on_line.iter().find(|w| w.1 >= at)).or(on_line.last())?;
+    let frac = if at > w.1 { ((at - w.1) as f32 / (w.2 - w.1).max(1) as f32).min(1.0) } else { 0.0 };
+    Some(w.3 + frac * (w.4 - w.3))
+}
+
+/// The word being sung at `t`: the last one started, while it lasts or until
+/// the next one if that comes soon.
+#[cfg(any(feature = "studio", test))]
+pub(crate) fn sung_at(times: &[(usize, usize, usize, f32, f32)], t: f32) -> Option<(usize, usize, usize)> {
+    let k = times.iter().rposition(|w| w.3 <= t + 0.05)?;
+    let w = times[k];
+    let next = times.get(k + 1).map(|n| n.3).unwrap_or(f32::MAX);
+    (t < w.4 + 0.3 || next - t < 1.5).then_some((w.0, w.1, w.2))
+}
+
 /// The chart with draggable chords. Returns true when a chord was moved,
 /// added, changed or deleted (then `text` holds the new chart).
 pub(crate) fn editor(ui: &mut Ui, id: &str, text: &mut String, dark: bool) -> bool {
+    editor_singing(ui, id, text, dark, None)
+}
+
+/// The same, with the word being sung lit up (line, letters) like a karaoke;
+/// the view follows it to each new line.
+pub(crate) fn editor_singing(ui: &mut Ui, id: &str, text: &mut String, dark: bool, sung: Option<(usize, usize, usize)>) -> bool {
     let mut lines = split(text);
     let font = FontId::proportional(19.0);
     let chord_font = FontId::proportional(16.0);
@@ -129,6 +198,8 @@ pub(crate) fn editor(ui: &mut Ui, id: &str, text: &mut String, dark: bool) -> bo
     let mut sel: Option<(usize, usize, bool)> = ui.data(|d| d.get_temp(sel_id));
     let mut name: String = ui.data(|d| d.get_temp(name_id)).unwrap_or_default();
     let mut changed = false;
+    // where the options for what was touched are shown: just under it
+    let mut anchor: Option<Pos2> = None;
     if let Some((li, i, is_chord)) = sel {
         let valid = match lines.get(li) {
             Some(Line::Lyric { words, chords }) => if is_chord { i < chords.len() } else { i <= words.chars().count() },
@@ -165,8 +236,115 @@ pub(crate) fn editor(ui: &mut Ui, id: &str, text: &mut String, dark: bool) -> bo
                 };
                 ui.label(egui::RichText::new(crate::i18n::tr(hint)).size(14.0).color(Color32::from_gray(40)));
             }
-            Some((li, i, is_chord)) => {
-                ui.horizontal_wrapped(|ui| {
+            Some(_) => {
+                ui.label(egui::RichText::new(crate::i18n::tr("As opções estão junto ao acorde ou à letra escolhida.")).size(14.0).color(Color32::from_gray(40)));
+            }
+        }
+    });
+    ui.add_space(6.0);
+    for (li, line) in lines.iter().enumerate() {
+        match line {
+            Line::Other(t) => {
+                let heading = t.trim().ends_with(':');
+                ui.label(egui::RichText::new(if t.is_empty() { " " } else { t.as_str() }).size(if heading { 17.0 } else { 15.0 }).color(if heading { ink } else { faint }).strong());
+            }
+            Line::Lyric { words, chords } => {
+                let galley = ui.painter().layout_no_wrap(if words.is_empty() { " ".into() } else { words.clone() }, font.clone(), ink);
+                let chord_h = 28.0;
+                let w = (galley.size().x + 60.0).max(ui.available_width());
+                let (rect, _) = ui.allocate_exact_size(vec2(w, chord_h + galley.size().y + 6.0), Sense::hover());
+                let origin = pos2(rect.left() + 4.0, rect.top() + chord_h);
+                // touching the words picks the letter for a new chord
+                let words_rect = Rect::from_min_max(pos2(rect.left(), origin.y), rect.max);
+                let wr = ui.interact(words_rect, drag_id.with(("words", li)), Sense::click());
+                if wr.clicked() {
+                    if let Some(p) = wr.interact_pointer_pos() {
+                        sel = Some((li, galley.cursor_from_pos(p - origin).ccursor.index, false));
+                        name.clear();
+                    }
+                }
+                if let Some((sl, si, false)) = sel {
+                    if sl == li {
+                        let x = origin.x + galley.pos_from_ccursor(CCursor::new(si)).min.x;
+                        anchor = Some(pos2(x - 10.0, rect.bottom() + 2.0));
+                        ui.painter().line_segment([pos2(x, rect.top() + 4.0), pos2(x, origin.y + galley.size().y)], Stroke::new(2.5_f32, Color32::from_rgb(0xF0, 0x8A, 0x24)));
+                    }
+                }
+                if let Some((_, a, b)) = sung.filter(|s| s.0 == li) {
+                    let (xa, xb) = (galley.pos_from_ccursor(CCursor::new(a)).min.x, galley.pos_from_ccursor(CCursor::new(b)).min.x);
+                    let hl = Rect::from_min_max(pos2(origin.x + xa - 3.0, origin.y - 1.0), pos2(origin.x + xb + 3.0, origin.y + galley.size().y + 2.0));
+                    ui.painter().rect_filled(hl, CornerRadius::same(5), Color32::from_rgb(0xFF, 0xD8, 0x4A));
+                    // a new line: bring it into view
+                    let seen_id = drag_id.with("sung-line");
+                    if ui.data(|d| d.get_temp::<usize>(seen_id)) != Some(li) {
+                        ui.data_mut(|d| d.insert_temp(seen_id, li));
+                        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                    }
+                }
+                ui.painter().galley(origin, galley.clone(), ink);
+                let mut next_free = f32::MIN;
+                for (k, (at, cname)) in chords.iter().enumerate() {
+                    let x = origin.x + galley.pos_from_ccursor(CCursor::new(*at)).min.x;
+                    let tw = ui.painter().layout_no_wrap(cname.clone(), chord_font.clone(), Color32::WHITE).size().x;
+                    let left = x.max(next_free);
+                    let chip = Rect::from_min_size(pos2(left, rect.top() + 1.0), vec2(tw + 14.0, 25.0));
+                    next_free = chip.right() + 3.0;
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.get_temp_mut_or_default::<Vec<(usize, usize, Rect)>>(Id::new("test-chips")).push((li, k, chip)));
+                    let resp = ui.interact(chip, drag_id.with((li, k)), Sense::click_and_drag());
+                    if resp.drag_started() {
+                        // measured from where the button went down (the drag only
+                        // starts after the mouse has moved a little)
+                        let from = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
+                        let grab = from.map(|p| chip.min - p).unwrap_or_default();
+                        dragging = Some((li, k, grab));
+                    }
+                    if resp.clicked() {
+                        sel = Some((li, k, true));
+                        name.clear();
+                        // for whoever shows the editor: which letter's chord was touched
+                        ui.data_mut(|d| d.insert_temp(drag_id.with("picked"), (li, *at)));
+                    }
+                    let held = dragging.is_some_and(|d| d.0 == li && d.1 == k);
+                    if held && resp.drag_stopped() {
+                        if let (Some(p), Some(d)) = (resp.interact_pointer_pos().or(pointer), dragging) {
+                            drop = Some((li, k, p + d.2));
+                        }
+                        dragging = None;
+                    }
+                    if resp.hovered() || held {
+                        ui.ctx().set_cursor_icon(if held { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+                    }
+                    // the letter it is on, and the box
+                    ui.painter().line_segment([pos2(x, chip.bottom()), pos2(x, origin.y + 3.0)], Stroke::new(1.5_f32, CHORD_BG.gamma_multiply(if held { 0.3 } else { 0.8 })));
+                    ui.painter().rect_filled(chip, CornerRadius::same(6), if held { CHORD_BG.gamma_multiply(0.3) } else { CHORD_BG });
+                    if sel == Some((li, k, true)) {
+                        anchor = Some(pos2(chip.left() - 10.0, rect.bottom() + 2.0));
+                        ui.painter().rect_stroke(chip.expand(2.0), CornerRadius::same(7), Stroke::new(2.5_f32, Color32::from_rgb(0xF0, 0x8A, 0x24)), StrokeKind::Outside);
+                    }
+                    ui.painter().text(chip.center(), Align2::CENTER_CENTER, cname, chord_font.clone(), Color32::WHITE);
+                }
+                #[cfg(test)]
+                {
+                    let xs: Vec<f32> = (0..=words.chars().count()).map(|i| origin.x + galley.pos_from_ccursor(CCursor::new(i)).min.x).collect();
+                    ui.data_mut(|d| d.get_temp_mut_or_default::<Vec<(usize, f32, Vec<f32>)>>(Id::new("test-letters")).push((li, origin.y, xs)));
+                }
+                placed.push((li, rect, origin, galley));
+            }
+        }
+    }
+    // the options, floating just under the chord or letter touched
+    if let (Some((li, i, is_chord)), Some(at)) = (sel, anchor) {
+        egui::Area::new(drag_id.with("options")).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(ui.ctx(), |ui| {
+            egui::Frame::default()
+                .fill(Color32::from_rgb(0xE2, 0xF4, 0xF1))
+                .stroke(Stroke::new(1.5_f32, CHORD_BG))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(8))
+                .shadow(egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(60) })
+                .show(ui, |ui| {
+                    ui.set_max_width(560.0);
+                    ui.horizontal_wrapped(|ui| {
                     if is_chord {
                         let current = match &lines[li] { Line::Lyric { chords, .. } => chords[i].1.clone(), _ => String::new() };
                         ui.label(egui::RichText::new(crate::tf!("Acorde {c}:", c = current)).size(15.0).strong().color(Color32::from_gray(30)));
@@ -208,86 +386,9 @@ pub(crate) fn editor(ui: &mut Ui, id: &str, text: &mut String, dark: bool) -> bo
                     if ui.button(crate::i18n::tr("Fechar")).clicked() {
                         sel = None;
                     }
+                                    });
                 });
-            }
-        }
-    });
-    ui.add_space(6.0);
-    for (li, line) in lines.iter().enumerate() {
-        match line {
-            Line::Other(t) => {
-                let heading = t.trim().ends_with(':');
-                ui.label(egui::RichText::new(if t.is_empty() { " " } else { t.as_str() }).size(if heading { 17.0 } else { 15.0 }).color(if heading { ink } else { faint }).strong());
-            }
-            Line::Lyric { words, chords } => {
-                let galley = ui.painter().layout_no_wrap(if words.is_empty() { " ".into() } else { words.clone() }, font.clone(), ink);
-                let chord_h = 28.0;
-                let w = (galley.size().x + 60.0).max(ui.available_width());
-                let (rect, _) = ui.allocate_exact_size(vec2(w, chord_h + galley.size().y + 6.0), Sense::hover());
-                let origin = pos2(rect.left() + 4.0, rect.top() + chord_h);
-                // touching the words picks the letter for a new chord
-                let words_rect = Rect::from_min_max(pos2(rect.left(), origin.y), rect.max);
-                let wr = ui.interact(words_rect, drag_id.with(("words", li)), Sense::click());
-                if wr.clicked() {
-                    if let Some(p) = wr.interact_pointer_pos() {
-                        sel = Some((li, galley.cursor_from_pos(p - origin).ccursor.index, false));
-                        name.clear();
-                    }
-                }
-                if let Some((sl, si, false)) = sel {
-                    if sl == li {
-                        let x = origin.x + galley.pos_from_ccursor(CCursor::new(si)).min.x;
-                        ui.painter().line_segment([pos2(x, rect.top() + 4.0), pos2(x, origin.y + galley.size().y)], Stroke::new(2.5_f32, Color32::from_rgb(0xF0, 0x8A, 0x24)));
-                    }
-                }
-                ui.painter().galley(origin, galley.clone(), ink);
-                let mut next_free = f32::MIN;
-                for (k, (at, cname)) in chords.iter().enumerate() {
-                    let x = origin.x + galley.pos_from_ccursor(CCursor::new(*at)).min.x;
-                    let tw = ui.painter().layout_no_wrap(cname.clone(), chord_font.clone(), Color32::WHITE).size().x;
-                    let left = x.max(next_free);
-                    let chip = Rect::from_min_size(pos2(left, rect.top() + 1.0), vec2(tw + 14.0, 25.0));
-                    next_free = chip.right() + 3.0;
-                    #[cfg(test)]
-                    ui.data_mut(|d| d.get_temp_mut_or_default::<Vec<(usize, usize, Rect)>>(Id::new("test-chips")).push((li, k, chip)));
-                    let resp = ui.interact(chip, drag_id.with((li, k)), Sense::click_and_drag());
-                    if resp.drag_started() {
-                        // measured from where the button went down (the drag only
-                        // starts after the mouse has moved a little)
-                        let from = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
-                        let grab = from.map(|p| chip.min - p).unwrap_or_default();
-                        dragging = Some((li, k, grab));
-                    }
-                    if resp.clicked() {
-                        sel = Some((li, k, true));
-                        name.clear();
-                    }
-                    let held = dragging.is_some_and(|d| d.0 == li && d.1 == k);
-                    if held && resp.drag_stopped() {
-                        if let (Some(p), Some(d)) = (resp.interact_pointer_pos().or(pointer), dragging) {
-                            drop = Some((li, k, p + d.2));
-                        }
-                        dragging = None;
-                    }
-                    if resp.hovered() || held {
-                        ui.ctx().set_cursor_icon(if held { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
-                    }
-                    // the letter it is on, and the box
-                    ui.painter().line_segment([pos2(x, chip.bottom()), pos2(x, origin.y + 3.0)], Stroke::new(1.5_f32, CHORD_BG.gamma_multiply(if held { 0.3 } else { 0.8 })));
-                    ui.painter().rect_filled(chip, CornerRadius::same(6), if held { CHORD_BG.gamma_multiply(0.3) } else { CHORD_BG });
-                    if sel == Some((li, k, true)) {
-                        ui.painter().rect_stroke(chip.expand(2.0), CornerRadius::same(7), Stroke::new(2.5_f32, Color32::from_rgb(0xF0, 0x8A, 0x24)), StrokeKind::Outside);
-                    }
-                    ui.painter().text(chip.center(), Align2::CENTER_CENTER, cname, chord_font.clone(), Color32::WHITE);
-                }
-                #[cfg(test)]
-                {
-                    let xs: Vec<f32> = (0..=words.chars().count()).map(|i| origin.x + galley.pos_from_ccursor(CCursor::new(i)).min.x).collect();
-                    ui.data_mut(|d| d.get_temp_mut_or_default::<Vec<(usize, f32, Vec<f32>)>>(Id::new("test-letters")).push((li, origin.y, xs)));
-                }
-                placed.push((li, rect, origin, galley));
-            }
-        }
+        });
     }
     // the box being dragged follows the finger, and shows where it will land
     if let (Some((li, k, grab)), Some(p)) = (dragging, pointer) {
@@ -430,6 +531,38 @@ mod tests {
     fn the_first_verse_moves_even_without_an_empty_line_before_it() {
         let lines = split("{title: Song}\n{key: G}\n[G]Hello\n[D]World\n\n[C]Second");
         assert_eq!(lines.iter().filter(|l| matches!(l, Line::Lyric { .. })).count(), 3);
+    }
+
+    #[test]
+    fn a_chord_on_a_letter_has_the_time_that_letter_is_sung() {
+        // line 3: "Um dia eu vou" — "dia" (letters 3..6) sung 1.4–1.9 s
+        let t = vec![(3, 0, 2, 1.0, 1.4), (3, 3, 6, 1.4, 1.9), (3, 7, 9, 2.0, 2.2)];
+        assert_eq!(time_of_letter(&t, 3, 3), Some(1.4));
+        let mid = time_of_letter(&t, 3, 4).unwrap();
+        assert!(mid > 1.5 && mid < 1.6, "{mid}");
+        // on a space before "eu": that word
+        assert_eq!(time_of_letter(&t, 3, 6), Some(2.0));
+        assert_eq!(time_of_letter(&t, 9, 0), None);
+    }
+
+    #[test]
+    fn a_repeated_chord_line_stays_as_it_is() {
+        let l = split("Song\n\nIntro:\n[Am] [F] [Dm] [G] x4\n[C]Xis");
+        assert_eq!(l[3], Line::Other("[Am] [F] [Dm] [G] x4".into()));
+        assert!(matches!(&l[4], Line::Lyric { .. }));
+    }
+
+    #[test]
+    fn the_word_being_sung_is_found_in_the_chart() {
+        let text = "Song\n\nVerse:\n[G]Um dia eu [D]vou\n[C]Outro dia";
+        let heard: Vec<(String, f32, f32)> = [("Um", 1.0, 1.4), ("dia", 1.4, 1.9), ("eu", 2.0, 2.2), ("vou,", 2.2, 3.0), ("Outro", 6.0, 6.5), ("dia", 6.5, 7.0)].iter().map(|(w, a, b)| (w.to_string(), *a, *b)).collect();
+        let t = word_times(text, &heard);
+        assert_eq!(t.len(), 6);
+        // "vou" on line 3, letters 10..13 (the chords are not letters)
+        assert_eq!(sung_at(&t, 2.5), Some((3, 10, 13)));
+        // a long rest after "vou": nothing lit until "Outro"
+        assert_eq!(sung_at(&t, 4.5), None);
+        assert_eq!(sung_at(&t, 6.1), Some((4, 0, 5)));
     }
 
     #[test]

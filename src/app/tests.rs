@@ -255,3 +255,48 @@ fn a_stray_pedal_does_not_restart_the_loop() {
     h.run_steps(2);
     assert_eq!((h.state().desk.looping, h.state().metro.epoch), before);
 }
+
+#[test]
+fn the_key_in_the_header_opens_the_keys_but_not_on_stage() {
+    let mut h = app();
+    let id = h.state_mut().lib.add_song("Song\nArtist\nKey: G\n\n[G]Hello".into());
+    h.state_mut().open_song(id, 0.);
+    h.run_steps(4);
+    let spot = h.ctx.read_response(egui::Id::new("song-key")).expect("the key can be touched").rect.center();
+    let press = |h: &mut egui_kittest::Harness<'_, PalcoApp>, p: egui::Pos2| {
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerMoved(p));
+            h.input_mut().events.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            h.run_steps(1);
+        }
+        h.run_steps(2);
+    };
+    press(&mut h, spot);
+    assert!(h.state().key_pick.is_some());
+    press(&mut h, spot);
+    assert!(h.state().key_pick.is_none(), "touching the key again closes the box");
+    press(&mut h, spot);
+    h.state_mut().desk.mode = desk::Mode::Live;
+    h.run_steps(2);
+    assert!(h.state().key_pick.is_none(), "going on stage closes it");
+    press(&mut h, spot);
+    assert!(h.state().key_pick.is_none(), "and the key cannot be touched there");
+}
+
+#[test]
+fn an_older_version_put_in_the_editor_can_be_undone() {
+    let mut h = app();
+    let id = h.state_mut().lib.add_song("Song\n\nold".into());
+    h.state_mut().open_song(id, 0.);
+    h.state_mut().begin_edit(Some(id));
+    h.run_steps(2);
+    let a = h.state_mut();
+    let before = a.editor_text.clone();
+    a.editor_text = "Song\n\nnew".into();
+    a.editor_hist.watch(&before, &a.editor_text, 1., None);
+    h.input_mut().events.push(egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
+    h.run_steps(2);
+    assert_eq!(h.state().editor_text, "Song\n\nold");
+    h.state_mut().begin_edit(Some(id));
+    assert!(!h.state().editor_hist.can_undo(), "another song starts with nothing to undo");
+}

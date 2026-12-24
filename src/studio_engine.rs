@@ -896,6 +896,17 @@ mod voiced_tests {
 }
 
 #[cfg(test)]
+mod ort_tests {
+    /// The voice model and the chord model (and a second analysis) all get the
+    /// runtime: ONNX Runtime refuses a second environment in one process.
+    #[test]
+    fn every_model_gets_the_one_runtime() {
+        assert!(super::runtime().is_ok());
+        assert!(super::runtime().is_ok());
+    }
+}
+
+#[cfg(test)]
 mod link_tests {
     use super::*;
 

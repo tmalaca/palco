@@ -8,8 +8,8 @@ use palco::{app::PalcoApp, library::Library, Launch};
 use std::path::{Path, PathBuf};
 
 /// No screen here may use the microphone, MIDI or the network.
-const SCREENS: [&str; 35] = [
-    "editordrag","setpick","about","home","check","live","rehearse","sync","language",
+const SCREENS: [&str; 36] = [
+    "keypick","editordrag","setpick","about","home","check","live","rehearse","sync","language",
     "", "songs", "sets", "folder", "groups", "artist", "settings", "style", "chords", "profiles", "cloud", "trash", "history", "replace", "stage",
     "stage2", "paper", "paperstage", "noset", "stagenoset", "classic", "scroll", "editor", "page2", "viewmenu", "zoommenu",
 ];
@@ -23,7 +23,11 @@ fn save_shot(img: &image::RgbaImage, name: &str) {
 
 /// Half of the screens each, so they are drawn side by side.
 fn every_screen_draws(name: &str, size: [f32; 2], half: usize) {
-    for open in SCREENS.into_iter().skip(half).step_by(2) {
+    draw(name, size, &SCREENS.into_iter().skip(half).step_by(2).collect::<Vec<_>>());
+}
+
+fn draw(name: &str, size: [f32; 2], screens: &[&str]) {
+    for open in screens.iter().copied() {
         let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: Some(open.to_string()) };
         let b = Harness::builder().with_size(vec2(size[0], size[1]));
         let mut h = renderer(b).build_eframe(|cc| PalcoApp::new(cc, launch));
@@ -33,6 +37,12 @@ fn every_screen_draws(name: &str, size: [f32; 2], half: usize) {
         assert!(img.pixels().any(|p| *p != first), "{open} on a {name} is blank");
         save_shot(&img, &format!("{name}-{}", if open.is_empty() { "song" } else { open }));
     }
+}
+
+#[cfg(feature = "studio")]
+#[test]
+fn the_studio_draws_its_parts_and_chords() {
+    draw("tablet", [1280.0, 800.0], &["studio", "studioparts", "studiochords"]);
 }
 
 #[test]
