@@ -47,7 +47,8 @@ fn chords_and_notes(line: &str) -> Option<(String, Vec<(usize, String)>)> {
         let mut end = word_end;
         let mut note = only_counts(&chars[i..word_end].iter().collect::<String>());
         if chars[i] == '(' {
-            if let Some(close) = (i..chars.len()).find(|&j| chars[j] == ')') {
+            // a remark is short: a line full of "(" is not read again for each
+            if let Some(close) = (i..chars.len().min(i + 200)).find(|&j| chars[j] == ')') {
                 let inner: String = chars[i + 1..close].iter().collect();
                 if !inner.trim().is_empty() && !is_chord_line(&inner) {
                     (note, end) = (true, close + 1);
@@ -159,6 +160,14 @@ mod tests {
     #[test]
     fn chords_go_into_the_words_below() {
         assert_eq!(convert_chords_over_lyrics("G       C\nAmazing grace"), "[G]Amazing [C]grace");
+    }
+
+    #[test]
+    fn a_line_of_open_brackets_is_read_quickly() {
+        let start = std::time::Instant::now();
+        let line = "( ".repeat(200_000) + "G";
+        convert_chords_over_lyrics(&line);
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
     #[test]

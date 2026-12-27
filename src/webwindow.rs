@@ -139,9 +139,9 @@ pub fn get(url: &str, title: &str) -> Option<String> {
     if !is_web(url) {
         return None;
     }
-    let out = crate::webimport::quiet_command(program()?).args(["--web-page", url, title]).output().ok()?;
-    let html = String::from_utf8_lossy(&out.stdout).into_owned();
-    (out.status.success() && !html.is_empty()).then_some(html)
+    let mut window = crate::webimport::quiet_command(program()?);
+    window.args(["--web-page", url, title]);
+    crate::webimport::page_from(window)
 }
 
 /// This program (the checks run from a folder somewhere below it).
@@ -159,7 +159,7 @@ pub fn run(url: &str, title: &str) -> ! {
         std::process::exit(2);
     }
     let events = EventLoopBuilder::<String>::with_user_event().build();
-    let icon = tao::window::Icon::from_rgba(crate::theme::app_icon(64), 64, 64).ok();
+    let icon = image::load_from_memory(include_bytes!("../site/icon.png")).ok().and_then(|i| tao::window::Icon::from_rgba(i.thumbnail_exact(64, 64).to_rgba8().into_raw(), 64, 64).ok());
     let window = tao::window::WindowBuilder::new()
         .with_title(title)
         .with_window_icon(icon)

@@ -138,15 +138,18 @@ fn fetch_like_browser(url: &str) -> Option<String> {
     if let Some(h) = crate::ime::web_get(url, &looks_ok, Duration::from_secs(30)) {
         return Some(h).filter(|h| !h.contains("<H1>Access Denied</H1>"));
     }
-    let mut out = quiet_command("curl")
+    let mut curl = quiet_command("curl");
+    // `--max-filesize` counts what travels, which may be compressed
+    curl
         // -q: no options from a file; --globoff: "[1-9]" in an address is not a range
         .args(["-q", "--globoff", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-filesize", &MAX_BYTES.to_string()])
-        .args(["-sSL", "--compressed", "--max-time", "25", "-A", UA, "-H", "Accept-Language: pt-PT,pt;q=0.9,en;q=0.8", "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "--", url])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .ok()?;
-    // `--max-filesize` counts what travels, which may be compressed
+        .args(["-sSL", "--compressed", "--max-time", "25", "-A", UA, "-H", "Accept-Language: pt-PT,pt;q=0.9,en;q=0.8", "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "--", url]);
+    page_from(curl).filter(|b| !b.contains("<H1>Access Denied</H1>"))
+}
+
+/// The page a helper program writes out; one that is too long is refused.
+pub(crate) fn page_from(mut program: std::process::Command) -> Option<String> {
+    let mut out = program.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
     let mut body = Vec::new();
     use std::io::Read;
     let read = out.stdout.take()?.take(MAX_BYTES + 1).read_to_end(&mut body);
@@ -157,7 +160,14 @@ fn fetch_like_browser(url: &str) -> Option<String> {
     }
     let done = out.wait().ok()?.success();
     let body = String::from_utf8_lossy(&body).into_owned();
-    (done && !body.is_empty() && !body.contains("<H1>Access Denied</H1>")).then_some(body)
+    (done && !body.is_empty()).then_some(body)
+}
+
+/// Is this an address for a browser? Others (`file:`, `intent:`) can start
+/// something else on the device.
+pub fn is_web(url: &str) -> bool {
+    let low = url.trim_start().get(..8).unwrap_or(url).to_ascii_lowercase();
+    low.starts_with("https://") || low.starts_with("http://")
 }
 
 /// A helper program that runs without showing itself: on Windows every

@@ -432,7 +432,8 @@ fn above_tab(chords: &Line, staff: &Line) -> String {
     for (k, (x, c)) in chords.words().iter().enumerate() {
         let at = match xs.iter().position(|s| *s > x - wide * 0.5) {
             Some(p) => p,
-            None => xs.len() - 1 + ((x - xs[xs.len() - 1]) / wide).round() as usize,
+            // a file may put text any distance off the page
+            None => xs.len() - 1 + (((x - xs[xs.len() - 1]) / wide).round() as usize).min(200),
         };
         let at = at.max(if k == 0 { 0 } else { col + 1 });
         out += &" ".repeat(at - col);
@@ -688,6 +689,16 @@ fn numbered_prefix(t: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_chord_far_off_the_page_takes_no_memory() {
+        let line = |chars: Vec<(f32, char)>| super::Line { page: 0, y: 0., size: 10., page_h: 800., text: chars.iter().map(|c| c.1).collect(), chars };
+        let staff = line("e|--0--|".chars().enumerate().map(|(i, c)| (i as f32 * 6., c)).collect());
+        for x in [1e6, 1e13, f32::INFINITY, f32::NAN] {
+            let out = super::above_tab(&line(vec![(x, 'G')]), &staff);
+            assert!(out.len() < 300 && out.ends_with("[G]"), "{x}: {}", out.len());
+        }
+        assert_eq!(super::above_tab(&line(vec![(12., 'G')]), &staff), "  [G]");
+    }
 
     /// `PALCO_PDF=file.pdf cargo test --lib dump_pdf -- --ignored --nocapture`
     #[test]

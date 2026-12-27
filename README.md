@@ -27,10 +27,10 @@ This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/8
 These come from the original Palco 0.6.0 to 0.7.3, fitted to this edition.
 
 - **Tablature** inside a chart is shown as it was written, with the chords above it and cut to the width of the screen. Style can hide it.
-- **Lyrics**: add a song with only its words, or search for them online by title and artist (LRCLIB and 16 lyrics sites). The AI Studio uses the same search.
+- **Lyrics**: add a song with only its words, or search for them online by title and artist (LRCLIB and 15 lyrics sites). The AI Studio uses the same search.
 - **Import from the internet** with one tap on a result. When a site refuses the app, open the page, copy the chart and paste it in the same panel. On Windows the page is read in a small browser window.
 - **Pages follow the finger**, scrolling is eased and autoscroll also turns pages. "Reduce motion" turns the movement off.
-- **On the computer**: one Palco at a time, charts open with it, the window comes back where it was, and F11 fills the screen. The screen stays on while a song is open.
+- **On the computer**: the window comes back where it was, on Windows a chart opened with Palco goes to the window already open, and F11 fills the screen. The screen stays on while a song is open.
 - **On Android** the Back button closes one thing at a time, and asks before leaving the stage.
 - **Computer and tablet over the USB cable**, for places without Wi-Fi. Recordings now stay on the computer: they are no longer copied to a tablet or phone, by sync or by the cloud.
 - **AI Studio**: name your own parts, and add, change or remove chords before the song is created. Words fall on the syllables sung.

@@ -166,7 +166,8 @@ impl PalcoApp {
                 crate::single::watch(d, move || ctx.request_repaint())
             }),
             awake: false,
-            window_full: false,
+            // a window closed while filling the screen opens as a window
+            window_full: true,
             pdf_set: None,
             pick_path: String::new(),
             player: None,

@@ -518,3 +518,57 @@ fn a_chart_opened_from_outside_comes_in_once() {
     assert!(file.exists(), "the person's file stays");
     std::fs::remove_file(file).unwrap();
 }
+
+#[test]
+fn an_untitled_chart_takes_its_files_name_and_comes_in_once() {
+    let mut h = app();
+    let dir = std::env::temp_dir().join(format!("palco-open-{}", crate::sync::new_uid()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("As_Rosas.txt");
+    std::fs::write(&file, "[C]la la [G]la\n[Am]la la\n").unwrap();
+    let before = h.state().lib.songs.len();
+    for _ in 0..2 {
+        h.state_mut().to_open.push(file.clone());
+        h.run_steps(3);
+        assert_eq!(h.state().lib.songs.len(), before + 1);
+        assert_eq!(library::song_title(&h.state().current_song().unwrap()), "As Rosas");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn what_is_being_written_survives_files_and_late_imports() {
+    let mut h = app();
+    let file = std::env::temp_dir().join(format!("palco-open-{}.cho", crate::sync::new_uid()));
+    std::fs::write(&file, "{title: De fora}\n\n[C]la la\n").unwrap();
+    // already in the library, and then a new one: both ways in
+    for again in [false, true] {
+        let id = h.state().lib.songs[0].id;
+        h.state_mut().open_song(id, 0.);
+        h.state_mut().begin_edit(Some(id));
+        let draft = format!("{{title: Rascunho {again}}}\n\npor gravar\n");
+        h.state_mut().editor_text = draft.clone();
+        // a page asked for before, which only now arrives
+        h.state_mut().web_save(&format!("{{title: Tarde {again}}}\n\nla\n"), 0.);
+        let a = h.state();
+        assert!(a.panel == Some(Panel::Editor) && a.current == Some(id) && a.editor_text == draft);
+        h.state_mut().to_open.push(file.clone());
+        h.run_steps(3);
+        assert_eq!(h.state().lib.song(id).unwrap().text.trim(), draft.trim());
+    }
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn a_page_that_repeats_keeps_the_question_about_leaving() {
+    let mut h = app();
+    paged(&mut h);
+    let now = h.ctx.input(|i| i.time);
+    let ctx = h.ctx.clone();
+    let a = h.state_mut();
+    a.auto.duration = 1;
+    a.start_autoscroll(now, 0.);
+    a.desk.exit = true;
+    a.auto_pages(&ctx, 0.1, now + 5.);
+    assert!(a.page == 1 && a.desk.exit, "the page turned by itself and the question stays");
+}

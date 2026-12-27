@@ -1590,7 +1590,8 @@ pub fn fit_lyrics_on(heard: &[Word], lyrics: &str, onsets: &[(f32, f32)]) -> Vec
                     best = (l, 3);
                 }
             }
-            if i > 0 && bound[i] && j >= 2 {
+            // (a whole text pasted as one line is not a misheard line)
+            if i > 0 && bound[i] && j >= 2 && i - line_from[i] <= 60 {
                 let st = line_from[i];
                 let ls = (lsyl[i] - lsyl[st]) as f32;
                 for j0 in j.saturating_sub(2 * (i - st) + 2)..=j - 2 {

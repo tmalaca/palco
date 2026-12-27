@@ -289,7 +289,8 @@ pub fn parse(text: &str) -> Parsed {
             continue;
         }
         if lines.peek().is_some_and(|n| is_tab_line(n)) {
-            if let Some(c) = only_chords(line) {
+            // ("[Solo]" over a staff is its heading)
+            if let Some(c) = only_chords(line).filter(|_| section_heading(trimmed, false).is_none()) {
                 above = c;
                 continue;
             }
@@ -940,5 +941,13 @@ mod tests {
         s.zoom = Some(1.4);
         let back: Song = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.zoom, Some(1.4));
+    }
+
+    #[test]
+    fn a_heading_over_a_staff_is_no_chord() {
+        let p = parse("T\nA\n\n[Solo]\ne|--3--|\nB|--0--|\n\n[G] [Am]\ne|--3--|\n");
+        assert!(p.blocks.iter().any(|b| matches!(b, Block::Section(n) if n == "Solo")));
+        let over: Vec<usize> = p.blocks.iter().filter_map(|b| if let Block::Tab(t) = b { Some(t.chords.len()) } else { None }).collect();
+        assert_eq!(over, [0, 2]);
     }
 }

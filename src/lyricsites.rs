@@ -23,7 +23,7 @@ struct Site {
     but: &'static [&'static str],
 }
 
-const SITES: [Site; 11] = [
+const SITES: [Site; 10] = [
     Site { name: "Vagalume", page: |t, a| format!("https://www.vagalume.com.br/{}/{}.html", slug(a, "-"), slug(t, "-")), mark: "id=lyrics", but: &[] },
     Site { name: "Letras.com.br", page: |t, a| format!("https://www.letras.com.br/{}/{}", slug(a, "-"), slug(t, "-")), mark: "class=\"lyrics-section\"", but: &["<h2", "<h3"] },
     Site { name: "Tekstowo", page: |t, a| format!("https://www.tekstowo.pl/piosenka,{},{}.html", slug(&apart(a), "_"), slug(&apart(t), "_")), mark: "class=\"inner-text\"", but: &[] },
@@ -34,7 +34,6 @@ const SITES: [Site; 11] = [
     Site { name: "eLyrics", page: |t, a| format!("https://www.elyrics.net/read/{}/{}-lyrics/{}-lyrics.html", first(a), slug(a, "-"), slug(t, "-")), mark: "id='inlyr'", but: &["<div"] },
     Site { name: "Lyrics On Demand", page: |t, a| format!("https://www.lyricsondemand.com/{}/{}lyrics/{}lyrics.html", first(a), slug(a, ""), slug(t, "")), mark: "class=\"lcontent\"", but: &[] },
     Site { name: "OldieLyrics", page: |t, a| format!("https://www.oldielyrics.com/lyrics/{}/{}.html", slug(a, "_"), slug(t, "_")), mark: "itemprop=\"text\"", but: &[] },
-    Site { name: "Absolute Lyrics", page: |t, a| format!("http://www.absolutelyrics.com/lyrics/view/{}/{}", slug(a, "_"), slug(t, "_")), mark: "id=\"view_lyrics\"", but: &[] },
 ];
 
 /// The other sources, in the order their answers are shown.
@@ -240,9 +239,10 @@ fn element<'a>(html: &'a str, mark: &str) -> Option<(&'a str, std::ops::Range<us
         let start = if mark.starts_with('<') { at } else { html[..at].rfind('<')? };
         let head = &html[start..];
         let tag: String = head[1..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-        let end = start + head.find('>')?;
         // the same words in the text or in a script are not a tag
-        if tag.is_empty() || (end < at) || tag == "script" || tag == "style" {
+        let no_tag = tag.is_empty() || tag == "script" || tag == "style";
+        let end = if no_tag { start } else { start + head.find('>')? };
+        if no_tag || end < at {
             from = at + mark.len();
             continue;
         }
@@ -274,11 +274,12 @@ fn element<'a>(html: &'a str, mark: &str) -> Option<(&'a str, std::ops::Range<us
 
 /// The page without the elements that have `mark` in their tag.
 fn without(html: &str, mark: &str) -> String {
-    let mut out = html.to_string();
-    while let Some((_, r)) = element(&out, mark) {
-        out.replace_range(r, "");
+    let (mut out, mut rest) = (String::with_capacity(html.len()), html);
+    while let Some((_, r)) = element(rest, mark) {
+        out += &rest[..r.start];
+        rest = &rest[r.end..];
     }
-    out
+    out + rest
 }
 
 fn json(url: &str) -> serde_json::Value {
@@ -390,7 +391,7 @@ mod tests {
         assert_eq!(at("Tekstowo"), "https://www.tekstowo.pl/piosenka,irmaos_verdades,don_t_fly.html");
         assert_eq!(at("eLyrics"), "https://www.elyrics.net/read/i/irmaos-verdades-lyrics/dont-fly-lyrics.html");
         assert_eq!(at("Lyrics On Demand"), "https://www.lyricsondemand.com/i/irmaosverdadeslyrics/dontflylyrics.html");
-        assert_eq!((place("LRCLIB"), place("Vagalume"), place(OVH)), (0, 1, 16));
+        assert_eq!((place("LRCLIB"), place("Vagalume"), place(OVH)), (0, 1, 15));
     }
 
     #[test]
@@ -416,6 +417,17 @@ mod tests {
         assert_eq!(read("Vagalume", "Dia - Banda ã", "<div id=lyrics>1<br>2<br>3<br>4</div>"), None);
         assert_eq!(read("Vagalume", "Noite - Banda ã", "<div id=lyrics>Letra indisponível</div>"), None);
         assert_eq!(read("Vagalume", "Noite - Banda ã", ""), None);
+    }
+
+    #[test]
+    fn hostile_pages_are_read_quickly() {
+        let start = std::time::Instant::now();
+        assert_eq!(without(&"<b></b>".repeat(800_000), "<b>"), "");
+        for page in ["< id=x ", "<script id=x "] {
+            without(&page.repeat(400_000), "id=x");
+        }
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+        assert!(SITES.iter().all(|s| (s.page)("a", "b").starts_with("https://")));
     }
 
     #[test]

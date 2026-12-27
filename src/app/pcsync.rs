@@ -3,7 +3,7 @@
 //! (the band link in `connect.rs`). What is sent and how it is joined: `crate::lan`.
 
 use super::connect::{local_ip, BEACON_PORT};
-use super::nets::{self, device_label, host};
+use super::nets::{self, device_label};
 use super::panels::primary_button;
 use super::*;
 use crate::lan::{self, Base, Door, Hello, Reply};
@@ -64,15 +64,6 @@ fn device_name(lib: &Library) -> String {
         return n.to_string();
     }
     if cfg!(any(target_os = "android", target_os = "ios")) { tr("Tablet").to_string() } else { tr("Computador").to_string() }
-}
-
-/// Where "Sync now" goes: the remembered computer, or the one on the USB cable when the
-/// remembered address is not there (Wi-Fi off; the cable's address changes every time).
-fn sync_target(found: &[(String, String, bool)], last: &str) -> String {
-    if last.is_empty() || found.iter().any(|(_, a, _)| host(a) == host(last)) {
-        return last.to_string();
-    }
-    found.iter().find(|(_, _, usb)| *usb).map_or(last, |(_, a, _)| a.as_str()).to_string()
 }
 
 fn new_code() -> String {
@@ -391,7 +382,9 @@ impl PalcoApp {
                     pick = Some(self.sync.addr_text.trim().to_string());
                 }
             });
-            let last = sync_target(&found, &self.lib.settings.lan_last);
+            // always the remembered computer: the code goes to no other unasked
+            // (one on the cable has its own row above)
+            let last = self.lib.settings.lan_last.clone();
             if !last.is_empty() && primary_button(ui, &crate::tf!("Sincronizar agora ({last})"), APP_COLOR) {
                 pick = Some(last);
             }
@@ -440,19 +433,6 @@ impl PalcoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sync_now_goes_through_the_cable_when_wifi_is_off() {
-        let cable = ("PC".to_string(), "10.54.9.177:48735".to_string(), true);
-        let wifi = ("PC".to_string(), "192.168.1.98:48735".to_string(), false);
-        // the port may not be there, when the address was typed
-        for last in ["192.168.1.98:48735", "192.168.1.98"] {
-            assert_eq!(sync_target(std::slice::from_ref(&cable), last), cable.1);
-            assert_eq!(sync_target(&[cable.clone(), wifi.clone()], last), last);
-            assert_eq!(sync_target(&[], last), last);
-        }
-        assert_eq!(sync_target(&[cable], ""), "");
-    }
 
     /// Two apps over a real socket: songs and a file each way, then a wrong code too many.
     #[test]

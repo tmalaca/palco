@@ -453,9 +453,6 @@ impl PalcoApp {
                         if let Some(l) = desc.as_deref().and_then(studio::lyrics_from_description) {
                             self.studio.lyrics = l;
                             self.studio.lyrics_from_video = true;
-                        } else {
-                            // it has none: look for them on the internet
-                            self.studio.lyr.start(&self.studio.title, &self.studio.artist);
                         }
                     }
                     Err(e) => self.studio.error = Some(e),
@@ -1292,6 +1289,19 @@ mod tests {
         h.run_steps(2);
         assert_eq!(parts(&h), before, "one undo takes the whole drag back");
         assert!(!h.state().studio.parts_hist.can_undo());
+    }
+
+    #[test]
+    fn a_finished_analysis_waits_for_its_song_before_another_recording() {
+        let mut h = crate::app::tests::app();
+        h.state_mut().studio_example(false);
+        let other = std::env::temp_dir().join("outra.mp3");
+        h.state_mut().to_open.push(other.clone());
+        h.run_steps(3);
+        assert!(h.state().studio.result.is_some() && h.state().studio.title == "Exemplo");
+        h.state_mut().studio.open = false;
+        h.run_steps(3);
+        assert!(h.state().to_open.is_empty() && h.state().studio.path == Some(other));
     }
 
     #[test]

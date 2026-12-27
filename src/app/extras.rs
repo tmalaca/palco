@@ -693,7 +693,7 @@ impl PalcoApp {
 
     /// Put an imported song in the library and open it. The same chart brought
     /// again opens the one already there.
-    fn web_save(&mut self, text: &str, now: f64) {
+    pub(super) fn web_save(&mut self, text: &str, now: f64) {
         let text = text.trim().to_string() + "\n";
         let have = self.lib.songs.iter().find(|s| s.text.trim() == text.trim()).map(|s| s.id);
         let (id, said) = match have {
@@ -705,11 +705,15 @@ impl PalcoApp {
         };
         self.web_preview.clear();
         self.web_status.clear();
-        self.active_set = None;
-        self.open_song(id, now);
-        self.panel = None;
-        self.songs_open = false;
         self.toast(said, now);
+        // the page may arrive late: whoever went on to something else (writing,
+        // on stage) stays there
+        if self.panel == Some(Panel::WebImport) && !self.performance() {
+            self.active_set = None;
+            self.open_song(id, now);
+            self.panel = None;
+            self.songs_open = false;
+        }
     }
 
     /// Start importing a page; the address stays known in case it fails.
@@ -731,9 +735,7 @@ impl PalcoApp {
         ui.label(RichText::new(tr("Pode abrir a página no navegador, copiar a cifra e colá-la aqui:")).size(14.0));
         if primary_button(ui, tr("Abrir a página"), APP_COLOR) {
             let full = if url.contains("://") { url } else { format!("https://{}", url.trim()) };
-            if !crate::ime::open_url(&full) && !self.shot_mode {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(&full));
-            }
+            self.open_link(ui.ctx(), &full);
         }
         ui.add(
             egui::TextEdit::multiline(&mut self.web_paste)

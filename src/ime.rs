@@ -497,7 +497,20 @@ mod imp {
         let state = if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
         unsafe { SetThreadExecutionState(state) };
     }
-    #[cfg(not(windows))]
+    /// macOS has a program for this, which also ends when Palco does.
+    #[cfg(target_os = "macos")]
+    pub fn keep_awake(on: bool) {
+        static HELPER: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+        let Ok(mut helper) = HELPER.lock() else { return };
+        if let Some(mut old) = helper.take() {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
+        if on {
+            *helper = std::process::Command::new("/usr/bin/caffeinate").args(["-d", "-i", "-w", &std::process::id().to_string()]).spawn().ok();
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     pub fn keep_awake(_on: bool) {}
     #[cfg(windows)]
     pub fn battery() -> Option<u8> {
@@ -686,5 +699,23 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 10, "only {seen} methods found");
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    /// `cargo test --lib live_keep_awake -- --ignored`
+    #[test]
+    #[ignore]
+    fn live_keep_awake() {
+        let held = || {
+            let me = std::process::id().to_string();
+            let out = std::process::Command::new("/bin/ps").args(["-Ao", "ppid=,command="]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).lines().any(|l| l.trim_start().starts_with(&me) && l.contains("caffeinate"))
+        };
+        super::keep_awake(true);
+        assert!(held());
+        super::keep_awake(false);
+        assert!(!held());
     }
 }

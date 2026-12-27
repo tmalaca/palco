@@ -25,3 +25,5 @@ Add a line whenever something non-obvious costs time.
 | The original's history was rewritten: `git merge` finds no common base, and `git fetch --tags` refuses its tags | Commit its new tree on top of the last "Original Palco …" commit and merge that (ADR 0005). Fetch without tags |
 | A merge keeps an enum's new variant and drops the only line that builds it: tests pass, and only "never constructed" tells | Compile with the warnings on before resolving anything else, and read each one |
 | `egui_kittest` steps a quarter of a second a frame: a 0.24 s movement is over after two | Look at one frame (`run_steps(1)`), or call the function with the time |
+| Code only for Windows (`webwindow.rs`, parts of `ime.rs`) is not compiled on a Mac: a name lost in a merge shows only in CI | Push the branch early and read the `windows` job before the rest |
+| Something that arrives late (a download, a file opened from outside) takes the screen from an editor with unsaved text | Save the draft first (`keep_draft` in `files.rs`), and navigate only if the panel that asked is still open |

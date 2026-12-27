@@ -1,5 +1,5 @@
 //! The words of a song, without chords: looked for on the internet (LRCLIB, a
-//! free and open lyrics library; then sixteen other sites, see `lyricsites`)
+//! free and open lyrics library; then fifteen other sites, see `lyricsites`)
 //! and made ready to be a song.
 
 use crate::i18n::tr;

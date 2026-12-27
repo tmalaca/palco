@@ -108,7 +108,9 @@ impl PalcoApp {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if !self.shot_mode {
             if self.saving.is_some() {
-                return; // that window is already open
+                // that window is already open
+                self.toast(tr("Não foi guardado"), now);
+                return;
             }
             let start = self.export_dir.clone().filter(|d| std::fs::create_dir_all(d).is_ok());
             let name = name.to_string();
@@ -202,12 +204,18 @@ impl PalcoApp {
         }
         #[cfg(feature = "studio")]
         {
-            // the Studio is at work: they wait until it is closed
-            if self.studio.open && self.studio.job.is_some() {
+            // the Studio is at work, or has a song not created yet that another
+            // recording would replace: they wait until it is closed
+            let audio = self.to_open.iter().any(|p| crate::sheet::kind_of(p) == FileKind::Audio);
+            if self.studio.open && (self.studio.job.is_some() || audio && self.studio.result.is_some()) {
+                if asked {
+                    self.toast(tr("O ficheiro abre quando fechar o Estúdio. Crie antes a música, se a quiser guardar."), now);
+                }
                 return;
             }
             self.studio.open = false;
         }
+        self.keep_draft(now);
         let files = std::mem::take(&mut self.to_open);
         // a chart that is already in the library is shown, not brought in twice
         if let [one] = files.as_slice() {
@@ -222,6 +230,13 @@ impl PalcoApp {
         self.bring_in(&files, now);
     }
 
+    /// What is being written is saved before something else takes its place.
+    fn keep_draft(&mut self, now: f64) {
+        if self.panel == Some(Panel::Editor) {
+            self.save_editor(now);
+        }
+    }
+
     /// The song in the library with exactly the text this file has.
     fn already_here(&self, file: &Path) -> Option<u64> {
         if matches!(crate::sheet::kind_of(file), FileKind::Audio | FileKind::Image) {
@@ -231,7 +246,7 @@ impl PalcoApp {
         if crate::importer::is_pdf(&bytes) || crate::importer::is_zip(&bytes) {
             return None;
         }
-        let imp = crate::importer::from_bytes(file.file_name()?.to_str()?, &bytes);
+        let imp = crate::importer::from_bytes(Self::picked_name(file.file_name()?.to_str()?), &bytes);
         let [text] = imp.songs.as_slice() else { return None };
         self.lib.songs.iter().find(|s| s.text.trim() == text.trim()).map(|s| s.id)
     }
@@ -241,6 +256,7 @@ impl PalcoApp {
     pub(super) fn bring_in(&mut self, files: &[PathBuf], now: f64) {
         #[cfg(feature = "studio")]
         if let Some(p) = files.iter().find(|p| crate::sheet::kind_of(p) == FileKind::Audio).cloned() {
+            self.keep_draft(now);
             self.open_studio(Some(p));
             return;
         }
@@ -251,6 +267,7 @@ impl PalcoApp {
 
     /// Use picked files. `moved`: the files are our own copies (Android) and may be moved.
     pub(super) fn handle_picked(&mut self, purpose: PickFor, paths: &[PathBuf], moved: bool, now: f64) {
+        self.keep_draft(now);
         let dir = self.files_dir();
         let mut msgs = Vec::new();
         let mut info = Vec::new();

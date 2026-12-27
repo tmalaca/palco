@@ -12,4 +12,6 @@
 - *Windows page reader*: sites that answer only browsers are read in WebView2, in a second process of the same program. Elsewhere the person copies the chart by hand.
 - *Left out as before*: Linux packages, the Windows installer, the original's release workflow and its translated READMEs, which describe its own downloads.
 
+- *Nothing leaves unasked*: the original searches lyrics sites by itself when a video has none, and points "Sync now" at any computer found on the cable. Here lyrics are searched on the button, "Sync now" keeps to the remembered computer, and the one on the cable has its own row. Sites without HTTPS are not asked.
+
 **Trade-offs.** A tablet used to play backing tracks no longer gets new ones by sync; they have to be attached there. The code sent over the cable or the Wi-Fi is as readable as before.

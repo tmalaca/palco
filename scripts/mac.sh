@@ -28,7 +28,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>com.tmalaca.palco</string>
 <key>CFBundleIconFile</key><string>Palco.icns</string>
 <key>CFBundleShortVersionString</key><string>0.7.3</string>
-<key>CFBundleVersion</key><string>50901</string>
+<key>CFBundleVersion</key><string>70301</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Palco uses your microphone for tuning and rehearsal recordings.</string>

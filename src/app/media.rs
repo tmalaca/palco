@@ -474,7 +474,8 @@ impl PalcoApp {
             }
         }
         let name = src.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let imp = crate::importer::from_bytes(name, &bytes);
+        // an untitled song takes the file's own name, not our copy's
+        let imp = crate::importer::from_bytes(Self::picked_name(name), &bytes);
         if pdf {
             if imp.songs.is_empty() {
                 // a scan or music notation: keep it as sheet music
@@ -777,7 +778,10 @@ impl PalcoApp {
 
     /// Open a web address: the phone's app on Android, the browser on a computer.
     pub(super) fn open_link(&self, ctx: &egui::Context, url: &str) {
-        if !crate::ime::open_url(url) && !self.shot_mode {
+        if self.shot_mode || !crate::webimport::is_web(url) {
+            return;
+        }
+        if !crate::ime::open_url(url) {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
     }

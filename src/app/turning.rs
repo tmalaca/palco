@@ -61,8 +61,14 @@ impl PalcoApp {
             return;
         }
         let key = self.page * 2 + (self.sheet.active && self.sheet.half) as usize;
-        if self.auto.page_due(key, share, now) {
+        if self.holding_section() {
+            // the section repeats: its time starts again when it is let go
+            self.auto.page = Some((key, now));
+        } else if self.auto.page_due(key, share, now) {
+            // only a turn by hand answers "leave the stage?"
+            let exit = self.desk.exit;
             self.turn_page(1, now);
+            self.desk.exit = exit;
         }
         self.auto.progress = self.page as f32 / (self.page_count - 1) as f32;
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
