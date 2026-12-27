@@ -3,6 +3,7 @@ package org.palco.app;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.ViewGroup;
 import android.net.Uri;
 import android.webkit.ValueCallback;
@@ -10,6 +11,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import java.util.TreeMap;
 
 /**
  * Some chord sites only answer real browsers. This loads a page in a
@@ -28,7 +30,9 @@ public class Web {
                 w.getSettings().setJavaScriptEnabled(true);
                 w.getSettings().setDomStorageEnabled(true);
                 w.getSettings().setLoadsImagesAutomatically(false);
-                w.setWebViewClient(new AdBlock(Uri.parse(url).getHost()));
+                w.setFocusable(false); // the Back button and the keyboard stay with the app
+                final AdBlock guard = new AdBlock(Uri.parse(url).getHost());
+                w.setWebViewClient(guard);
                 // attached to the window so the page really runs
                 a.addContentView(w, new ViewGroup.LayoutParams(1, 1));
                 w.loadUrl(url);
@@ -47,6 +51,7 @@ public class Web {
                             ViewGroup parent = (ViewGroup) w.getParent();
                             if (parent != null) parent.removeView(w);
                             w.destroy();
+                            Log.i("Palco", guard.report());
                             return;
                         }
                         w.evaluateJavascript("document.readyState == 'loading' ? '' : document.documentElement.outerHTML", send);
@@ -66,6 +71,7 @@ public class Web {
      */
     static class AdBlock extends WebViewClient {
         final String site;
+        final TreeMap<String, Integer> blocked = new TreeMap<String, Integer>();
 
         AdBlock(String host) {
             String h = host == null ? "" : host;
@@ -80,13 +86,27 @@ public class Web {
             site = b.toString();
         }
 
+        /** What was kept out, for the log. */
+        String report() {
+            synchronized (blocked) {
+                int n = 0;
+                for (int c : blocked.values()) n += c;
+                return "ad blocker: " + n + " requests blocked from " + blocked.size() + " sites " + blocked.keySet();
+            }
+        }
+
         static boolean allowed(String host, String site) {
             if (host == null) return false;
             return host.equals(site) || host.endsWith("." + site) || host.equals("sscdn.co") || host.endsWith(".sscdn.co");
         }
 
         public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-            if (allowed(r.getUrl().getHost(), site)) return null;
+            String host = r.getUrl().getHost();
+            if (allowed(host, site)) return null;
+            synchronized (blocked) {
+                Integer n = blocked.get(String.valueOf(host));
+                blocked.put(String.valueOf(host), n == null ? 1 : n + 1);
+            }
             return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
         }
     }

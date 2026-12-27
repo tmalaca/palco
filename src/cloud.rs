@@ -142,6 +142,9 @@ pub fn send(dav: &Dav, lib: &Library) -> Result<Sent, String> {
     for f in lib.songs.iter().flat_map(|s| &s.files) {
         let name = attachment(&file_name(&f.path));
         if !dav.exists(&name) {
+            if !sync::KEEPS_AUDIO && sync::is_audio(&f.path) && !Path::new(&f.path).exists() {
+                continue; // the recording is on the computer, as it should be
+            }
             match std::fs::read(&f.path).map_err(|e| e.to_string()).and_then(|b| dav.put(&name, &b, OnlyIf::Always)) {
                 Ok(()) => files += 1,
                 Err(_) => failed.push(f.name.clone()),
@@ -162,7 +165,7 @@ pub fn get(dav: &Dav, dir: &Path) -> Result<(Library, Vec<String>), String> {
     for f in lib.songs.iter().flat_map(|s| &s.files) {
         let name = file_name(&f.path);
         let dest = dir.join(&name);
-        if dest.exists() {
+        if dest.exists() || (!sync::KEEPS_AUDIO && sync::is_audio(&name)) {
             continue;
         }
         // whole or not at all: half a file would be taken for the real one

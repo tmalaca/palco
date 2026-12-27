@@ -25,6 +25,10 @@ pub fn kind_of(path: &Path) -> FileKind {
     }
 }
 
+/// File endings offered by a computer's window for opening files.
+pub const EXT_SHEETS: [&str; 5] = ["pdf", "png", "jpg", "jpeg", "webp"];
+pub const EXT_AUDIO: [&str; 8] = ["mp3", "wav", "ogg", "oga", "flac", "m4a", "aac", "mp4"];
+
 /// MIME types offered in the file picker for each use.
 pub const MIME_SHEETS: &str = "application/pdf,image/png,image/jpeg,image/webp";
 pub const MIME_AUDIO: &str = "audio/*,audio/mpeg,audio/wav,audio/x-wav,audio/ogg,audio/flac,audio/mp4,audio/aac";

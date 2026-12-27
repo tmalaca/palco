@@ -112,15 +112,22 @@ impl PalcoApp {
             key_pick: None,
             editor_song: None,
             import_text: String::new(),
+            words_new: Default::default(),
             import_convert: true,
             message_text: String::new(),
             recent_messages: Vec::new(),
             flash: None,
             toast: None,
             metro: Metronome { running: false, bpm, start: 0.0, taps: Vec::new(), beats_per_bar: 4, epoch: 0 },
-            auto: Autoscroll { running: false, start: 0.0, from: 0.0, duration: 300, delay: 0.0 },
+            auto: Autoscroll { running: false, start: 0.0, from: 0.0, duration: 300, delay: 0.0, page: None, long: false, progress: 0.0 },
             scroll_offset: 0.0,
             set_scroll: None,
+            scroll_to: None,
+            page_shown: None,
+            page_slide: None,
+            page_dir: 1.0,
+            drag_x: 0.0,
+            metas: Default::default(),
             content_h: 0.0,
             view_h: 0.0,
             sections_y: Vec::new(),
@@ -150,6 +157,16 @@ impl PalcoApp {
             fonts_classic: None,
             next_token: 0,
             desktop_pick: None,
+            picking: None,
+            saving: None,
+            to_open: launch.files,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            handed: launch.data_dir.as_ref().filter(|_| !shot).map(|d| {
+                let ctx = cc.egui_ctx.clone();
+                crate::single::watch(d, move || ctx.request_repaint())
+            }),
+            awake: false,
+            window_full: false,
             pdf_set: None,
             pick_path: String::new(),
             player: None,
@@ -182,6 +199,7 @@ impl PalcoApp {
             shot_requested: false,
             sound: None,
             sound_failed: false,
+            tone_last: 0.0,
             sound_on: true,
             metro_gain: 1.0,
             metro_pan: 0.0,
@@ -209,8 +227,12 @@ impl PalcoApp {
             web_url: String::new(),
             web_job: None,
             web_status: String::new(),
+            web_page: None,
+            web_failed: false,
+            web_paste: String::new(),
             web_hits: Vec::new(),
             web_preview: String::new(),
+            web_one_tap: false,
         };
         let first = app.lib.last_song.filter(|id| app.lib.song(*id).is_some()).or(app.lib.songs.first().map(|s| s.id));
         if let Some(id) = first {
@@ -243,6 +265,11 @@ impl PalcoApp {
             Some("sync") => app.panel = Some(Panel::Sync),
             #[cfg(feature = "studio")]
             Some("studio") => app.open_studio(None),
+            // the band link from the start: leading, or following the leader at an address
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Some("lead") => app.band_lead(0.0),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Some(o) if o.starts_with("follow:") => app.band_follow(o["follow:".len()..].to_string()),
             #[cfg(feature = "studio")]
             Some("studioparts") | Some("studiochords") if shot => app.studio_example(launch.open.as_deref() == Some("studiochords")),
             None if !shot && !app.s().start_in_song => app.go_home(),
@@ -292,7 +319,7 @@ impl PalcoApp {
                     Some((p, n)) if kind == "importstage" => (p, n.parse().unwrap_or(0)),
                     _ => (path, 0),
                 };
-                app.handle_picked(media::PickFor::NewSongs, &[std::path::PathBuf::from(path)], false, 0.0);
+                app.handle_picked(files::PickFor::NewSongs, &[std::path::PathBuf::from(path)], false, 0.0);
                 app.songs_open = kind == "importlist";
                 if kind == "importstage" {
                     app.lib.settings.stage_mode = true;
@@ -401,6 +428,40 @@ impl PalcoApp {
             Some("flow") => app.panel = Some(Panel::Flow),
             Some("restore") => app.panel = Some(Panel::Restore),
             Some("web") => app.panel = Some(Panel::WebImport),
+            Some("import") => app.panel = Some(Panel::Import),
+            // "Só a letra": empty, or with the answer to a search ("lyricsadd:<title>|<artist>")
+            Some("lyricsadd") => app.panel = Some(Panel::LyricsOnly),
+            Some(o) if o.starts_with("lyricsadd:") => {
+                let (t, a) = o["lyricsadd:".len()..].split_once('|').unwrap_or((&o["lyricsadd:".len()..], ""));
+                app.words_new.title = t.into();
+                app.words_new.artist = a.into();
+                app.words_new.search.show(crate::lyrics::search(t, a));
+                app.panel = Some(Panel::LyricsOnly);
+            }
+            // Estúdio IA with a recording chosen and its lyrics looked for ("studiolyrics:<recording>|<title>|<artist>")
+            #[cfg(feature = "studio")]
+            Some(o) if o.starts_with("studiolyrics:") => {
+                let p: Vec<&str> = o["studiolyrics:".len()..].split('|').collect();
+                app.open_studio(Some(std::path::PathBuf::from(p[0])));
+                app.studio_lyrics_shown(p.get(1).unwrap_or(&""), p.get(2).unwrap_or(&""));
+            }
+            // a chart with tablature, scrolling and in pages
+            Some(o @ ("tab" | "tabpages")) => {
+                let staff = "e|--0---3---0---2---3---2---0-------|\nB|----1---1---3---3---3---3---1--3--|\nG|------0-------2-----------2-------|\nD|----------------------------------|\nA|--3-------3-----------------------|\nE|----------------------------------|\n";
+                let text = format!("Noite de verão\nBanda Exemplo\nKey: C\n\nIntro:\n[C]            [G]\n{staff}\n[Am] [F] x2\n\nVerso 1:\n[C]Uma noite de [G]verão sobre a cidade\n[Am]e a guitarra à es[F]pera\n\nSolo:\n[C]            [G]\n{staff}");
+                let id = app.lib.add_song(text);
+                app.lib.settings.page_mode = o == "tabpages";
+                app.active_set = None;
+                app.open_song(id, 0.0);
+            }
+            // the internet panel after a site refused the page
+            Some("webrefused") => {
+                app.panel = Some(Panel::WebImport);
+                app.web_page = Some(("https://www.cifraclub.com.br/banda-exemplo/noite-de-verao/".into(), "Noite De Verão".into(), "Banda Exemplo".into()));
+                app.web_failed = true;
+                let e = tr("o site recusou o pedido (bloqueia aplicações)");
+                app.web_status = crate::tf!("Não foi possível importar: {e}");
+            }
             Some("drawing") => app.drawing = true,
             Some("about") => app.panel = Some(Panel::About),
             Some("setpick") => {

@@ -1,6 +1,7 @@
 //! The song on screen: scrolling view, pages, swipes and the chart's layout.
 
 use super::glow::cue_bars;
+use super::turning::{arriving, fit_chars};
 use super::*;
 
 /// A song laid out as one long column (content coordinates from the top).
@@ -71,7 +72,7 @@ impl PalcoApp {
                 return;
             }
             let parsed = song::parse(&song.text);
-            let parsed = if self.s().follow_flow { song::apply_flow(&parsed).unwrap_or(parsed) } else { parsed };
+            let parsed = if self.s().follow_flow { crate::flow::apply_flow(&parsed).unwrap_or(parsed) } else { parsed };
             let light = self.song_light(&song, &parsed.meta);
             self.paint_light(ui.painter(), ui.max_rect(), light, now);
             if (self.performance() || self.s().stage_mode) && !self.drawing {
@@ -84,6 +85,23 @@ impl PalcoApp {
             }
             let (opacity, slide) = self.page_entrance(ctx);
             let mut sa = ScrollArea::vertical().id_salt("viewer").auto_shrink([false, false]).drag_to_scroll(!self.drawing);
+            if let Some(target) = self.scroll_to {
+                // a finger, the wheel or autoscroll takes over
+                let taken = self.auto.running || ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.is_decidedly_dragging());
+                if taken {
+                    self.scroll_to = None;
+                } else {
+                    if self.set_scroll.is_none() {
+                        let target = target.clamp(0.0, (self.content_h - self.view_h).max(0.0));
+                        let y = anim::approach(self.scroll_offset, target, ctx.input(|i| i.stable_dt), anim::SCROLL_RATE);
+                        self.set_scroll = Some(y);
+                        if y == target {
+                            self.scroll_to = None;
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            }
             if let Some(y) = self.set_scroll.take() {
                 let max = (self.content_h - self.view_h).max(0.0);
                 sa = sa.vertical_scroll_offset(y.clamp(0.0, max));
@@ -107,8 +125,12 @@ impl PalcoApp {
                         painter.rect_filled(bar, CornerRadius::same(2), rgb(light));
                     }
                 }
+                let seen = painter.clip_rect();
                 for op in ops {
-                    op.paint(&painter, origin.to_vec2());
+                    let (y0, y1) = op.span();
+                    if origin.y + y0 <= seen.bottom() && origin.y + y1 >= seen.top() {
+                        op.paint(&painter, origin.to_vec2());
+                    }
                 }
                 let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
                 let inst = self.s().diagram_instrument;
@@ -131,9 +153,9 @@ impl PalcoApp {
                             // OpenSong hybrid: a tapped section goes to the projector
                             self.present_follow_section(i, 0);
                         } else if rel < 0.25 {
-                            self.set_scroll = Some(self.scroll_offset - self.view_h * self.s().scroll_percentage);
+                            self.glide_by(-self.view_h * self.s().scroll_percentage);
                         } else if rel > 0.75 {
-                            self.set_scroll = Some(self.scroll_offset + self.view_h * self.s().scroll_percentage);
+                            self.glide_by(self.view_h * self.s().scroll_percentage);
                         } else {
                             self.full_screen = !self.full_screen;
                         }
@@ -148,9 +170,14 @@ impl PalcoApp {
             self.view_h = out.inner_rect.height();
 
             // autoscroll: linear over the song's duration
+            if self.auto.running && self.auto.page.is_some() {
+                self.auto.running = false; // it was turning pages: the view changed
+            }
             if self.auto.running {
+                self.auto.long = true;
                 let t = (now - self.auto.start) as f32 - self.auto.delay;
                 let max = (self.content_h - self.view_h).max(0.0);
+                self.auto.progress = if max > 0.0 { self.scroll_offset / max } else { 0.0 };
                 if t >= 0.0 && max > 0.0 {
                     let speed = max / self.auto.duration.max(1) as f32;
                     let y = self.auto.from + speed * t;
@@ -257,46 +284,66 @@ impl PalcoApp {
         self.sections_y = l.sections.clone();
 
         let resp = ui.interact(full, Id::new("page_view"), Sense::click());
-        let mut painter = ui.painter_at(full);
-        let still = painter.clone();
-        let (opacity, slide) = self.page_entrance(ui.ctx());
-        painter.multiply_opacity(opacity);
+        let painter = ui.painter_at(full);
         let total_w = col_w * ncols as f32 + gap * (ncols as f32 - 1.0);
-        let x0 = area.left() + (area.width() - total_w) / 2.0 + slide;
+        let x0 = area.left() + (area.width() - total_w) / 2.0;
         let low = self.s().low_light;
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let inst = self.s().diagram_instrument;
         let mut key_spot = None;
-        for (k, col) in cols.iter().skip(self.page * ncols).take(ncols).enumerate() {
-            let cx = x0 + k as f32 * (col_w + gap);
-            let rect = Rect::from_min_size(pos2(cx, area.top()), vec2(col_w, col.y1 - col.y0));
-            // a little room for the bold offset and chord boxes
-            let clip = painter.with_clip_rect(rect.expand2(vec2(6.0, 0.0)).intersect(full));
-            let off = vec2(cx, area.top() - col.y0);
-            for op in &l.ops {
-                let y = match op {
-                    Op::Text { pos, .. } | Op::Galley { pos, .. } => pos.y,
-                    Op::Rect { rect, .. } => rect.top(),
-                };
-                if y >= col.y0 - 1.0 && y < col.y1 {
-                    op.clone().paint(&clip, off);
+        // the page, and beside it the one leaving or the one the finger is pulling in
+        let w = full.width();
+        let mut draws: Vec<(usize, f32, f32)> = Vec::new();
+        match self.page_turn_anim(ui.ctx(), w, now) {
+            Some((t, dir, Some(from))) => {
+                draws.push((self.page, w * dir * (1.0 - t), 1.0));
+                draws.push((from, -w * dir * t, 1.0));
+            }
+            Some((t, dir, None)) => draws.push((self.page, w * 0.25 * dir * (1.0 - t), arriving(t))),
+            None => {
+                let dx = self.page_drag(ui.ctx());
+                draws.push((self.page, dx, 1.0));
+                if dx < 0.0 && self.page + 1 < pages {
+                    draws.push((self.page + 1, dx + w, 1.0));
+                } else if dx > 0.0 && self.page > 0 {
+                    draws.push((self.page - 1, dx - w, 1.0));
                 }
-            }
-            for (r, n) in &l.diagrams {
-                if r.top() >= col.y0 - 1.0 && r.top() < col.y1 {
-                    extras::draw_diagram(&clip, r.translate(off), n, inst, fg, APP_COLOR);
-                }
-            }
-            if let Some(r) = l.key_rect.filter(|r| r.top() >= col.y0 - 1.0 && r.top() < col.y1) {
-                key_spot = Some(r.translate(off));
-            }
-            self.paint_strokes(&clip, song, pos2(off.x, off.y));
-            if k > 0 {
-                let lx = cx - gap / 2.0;
-                painter.line_segment([pos2(lx, area.top() + 10.0), pos2(lx, area.bottom() - 10.0)], Stroke::new(1.0_f32, if low { SEGMENTED_TRACK } else { Color32::from_rgb(0xD9, 0xD7, 0xE0) }));
             }
         }
-        cue_bars(&still, pos2(full.center().x, full.bottom() - 17.0), full.width() * 0.8, pages, self.page, low);
+        for (pg, dx, alpha) in draws {
+            for (k, col) in cols.iter().skip(pg * ncols).take(ncols).enumerate() {
+                let cx = x0 + dx + k as f32 * (col_w + gap);
+                let rect = Rect::from_min_size(pos2(cx, area.top()), vec2(col_w, col.y1 - col.y0));
+                // a little room for the bold offset and chord boxes
+                let mut clip = painter.with_clip_rect(rect.expand2(vec2(6.0, 0.0)).intersect(full));
+                clip.multiply_opacity(alpha);
+                let off = vec2(cx, area.top() - col.y0);
+                for op in &l.ops {
+                    let y = match op {
+                        Op::Text { pos, .. } | Op::Galley { pos, .. } => pos.y,
+                        Op::Rect { rect, .. } => rect.top(),
+                    };
+                    if y >= col.y0 - 1.0 && y < col.y1 {
+                        op.clone().paint(&clip, off);
+                    }
+                }
+                for (r, n) in &l.diagrams {
+                    if r.top() >= col.y0 - 1.0 && r.top() < col.y1 {
+                        extras::draw_diagram(&clip, r.translate(off), n, inst, fg, APP_COLOR);
+                    }
+                }
+                // (only on a page at rest: it must not be touched on its way)
+                if let Some(r) = l.key_rect.filter(|r| dx == 0.0 && r.top() >= col.y0 - 1.0 && r.top() < col.y1) {
+                    key_spot = Some(r.translate(off));
+                }
+                self.paint_strokes(&clip, song, pos2(off.x, off.y));
+                if k > 0 {
+                    let lx = cx - gap / 2.0;
+                    painter.line_segment([pos2(lx, area.top() + 10.0), pos2(lx, area.bottom() - 10.0)], Stroke::new(1.0_f32, if low { SEGMENTED_TRACK } else { Color32::from_rgb(0xD9, 0xD7, 0xE0) }));
+                }
+            }
+        }
+        cue_bars(&painter, pos2(full.center().x, full.bottom() - 17.0), full.width() * 0.8, pages, self.page, low);
         // MobileSheets "Show semi-transparent arrows for page turns"
         if self.s().page_arrows && pages > 1 {
             let c = if low { STAR_OFF } else { Color32::from_rgb(0xA8, 0xA4, 0xB4) };
@@ -304,11 +351,11 @@ impl PalcoApp {
             let st = Stroke::new(2.5_f32, c);
             if self.page > 0 {
                 let x = full.left() + 7.0;
-                still.add(Shape::line(vec![pos2(x + 7.0, y - 14.0), pos2(x, y), pos2(x + 7.0, y + 14.0)], st));
+                painter.add(Shape::line(vec![pos2(x + 7.0, y - 14.0), pos2(x, y), pos2(x + 7.0, y + 14.0)], st));
             }
             if self.page + 1 < pages {
                 let x = full.right() - 7.0;
-                still.add(Shape::line(vec![pos2(x - 7.0, y - 14.0), pos2(x, y), pos2(x - 7.0, y + 14.0)], st));
+                painter.add(Shape::line(vec![pos2(x - 7.0, y - 14.0), pos2(x, y), pos2(x - 7.0, y + 14.0)], st));
             }
         }
         if let Some(r) = key_spot {
@@ -328,8 +375,11 @@ impl PalcoApp {
             }
         }
         self.swipe(ui.ctx(), full, now);
-        // autoscroll has nothing to scroll in page view
-        self.auto.running = false;
+        let share = match (self.page_starts.get(self.page), self.page_starts.get(self.page + 1)) {
+            (Some(a), Some(b)) => (b - a) / l.height.max(1.0),
+            _ => 1.0 / pages as f32,
+        };
+        self.auto_pages(ui.ctx(), share, now);
     }
 
     /// Lay the chart out for `width` points: paint operations, total height
@@ -517,20 +567,63 @@ impl PalcoApp {
                     ops.push(Op::Text { pos: pos2(0.0, y), text: c.clone(), font: lyric_f.clone(), color: sub_col, bold: false, italic: true });
                     y += lyric_h * s.line_spacing;
                 }
-                Block::Line(line) if chords_only => {
-                    // chords only: the line's chords side by side, no words but how often they are played
-                    let counted = line.segs.iter().all(|(_, t)| crate::formats::only_counts(t));
-                    let mut chords: Vec<String> = Vec::new();
-                    for (c, t) in &line.segs {
-                        chords.extend(c.as_ref().map(|c| song::render_chord(c, &opts)));
-                        chords.extend(t.split_whitespace().filter(|_| counted).map(String::from));
+                Block::Tab(_) if lyrics_only => {}
+                Block::Tab(tab) if s.show_tabs && !chords_only => {
+                    // each piece stays whole when the page turns
+                    let letter = |size: f32| measure("----------", &FontId::monospace(size)) / 10.0;
+                    let fits = (width / letter(16.0 * sc) * 16.0 * sc / tab.columns().max(1) as f32).min(16.0 * sc);
+                    let size = fits.max(11.5 * sc);
+                    let (f, col_w) = (FontId::monospace(size), letter(size));
+                    let row_h = ui.fonts(|fs| fs.row_height(&f));
+                    if shift != 0 {
+                        // (the frets are the ones of the chart as it was written)
+                        let f = FontId::new(13.0 * sc, fam.clone());
+                        let h = ui.fonts(|fs| fs.row_height(&f));
+                        ops.push(Op::Text { pos: pos2(0.0, y), text: tr("Tablatura no tom original").into(), font: f, color: sub_col, bold: false, italic: true });
+                        y += h + 2.0;
                     }
+                    for piece in tab.pieces((width / col_w) as usize) {
+                        rows_y.push(y);
+                        let mut end = f32::MIN;
+                        for (at, c) in &piece.chords {
+                            let c = song::render_chord(c, &opts);
+                            let cw = measure(&c, &chord_f);
+                            let x = (*at as f32 * col_w).max(end);
+                            if chord_box {
+                                ops.push(Op::Rect { rect: Rect::from_min_size(pos2(x - 3.0, y), vec2(cw + 6.0, chord_h - 2.0)), color: CHORD_BOX });
+                            }
+                            ops.push(Op::Text { pos: pos2(x, if chord_box { y + 2.0 } else { y }), text: c, font: chord_f.clone(), color: chord_col, bold: true, italic: false });
+                            end = x + cw + gap + 6.0;
+                        }
+                        if !piece.chords.is_empty() {
+                            y += chord_h + 2.0;
+                        }
+                        for l in &piece.lines {
+                            ops.push(Op::Text { pos: pos2(0.0, y), text: l.clone(), font: f.clone(), color: text_col, bold: false, italic: false });
+                            y += row_h;
+                        }
+                        y += lyric_h * 0.35;
+                    }
+                }
+                Block::Line(_) | Block::Tab(_) if chords_only || matches!(block, Block::Tab(_)) => {
+                    // chords only: the line's chords side by side, no words
+                    // (repeat counts and bar lines stay beside them)
+                    let chord = |c: &String| (song::render_chord(c, &opts), true);
+                    let chords: Vec<(String, bool)> = match block {
+                        Block::Line(l) => {
+                            let marks = l.only_marks();
+                            l.segs.iter().flat_map(|(c, t)| c.as_ref().map(chord).into_iter().chain(t.split_whitespace().filter(move |_| marks).map(|w| (w.to_string(), false)))).collect()
+                        }
+                        Block::Tab(t) => t.chords.iter().map(|(_, c)| chord(c)).collect(),
+                        _ => Vec::new(),
+                    };
                     if chords.is_empty() {
                         continue;
                     }
                     rows_y.push(y);
                     let mut x = 0.0;
-                    for c in chords {
+                    for (c, is_chord) in chords {
+                        let chord_box = chord_box && is_chord;
                         let cw = measure(&c, &chord_f);
                         let place = measure(&c, &chord_m);
                         if x > 0.0 && x + place > width {
@@ -540,12 +633,16 @@ impl PalcoApp {
                         if chord_box {
                             ops.push(Op::Rect { rect: Rect::from_min_size(pos2(x - 3.0, y), vec2(cw + 6.0, chord_h - 2.0)), color: CHORD_BOX });
                         }
-                        ops.push(Op::Text { pos: pos2(x, if chord_box { y + 2.0 } else { y }), text: c, font: chord_f.clone(), color: chord_col, bold: true, italic: false });
+                        ops.push(Op::Text { pos: pos2(x, if chord_box { y + 2.0 } else { y }), text: c, font: chord_f.clone(), color: if is_chord { chord_col } else { sub_col }, bold: is_chord, italic: false });
                         x += place + chord_f.size * 1.4;
                     }
                     y += chord_h + 8.0;
                 }
+                Block::Line(line) if lyrics_only && line.only_marks() => {}
                 Block::Line(line) => {
+                    // "x2" and bar lines sit beside the chords, not under them
+                    let marks = line.only_marks();
+                    let inline = inline || marks;
                     let fmt = &line.fmt;
                     let lcol = if fmt.instruction { sub_col } else { fmt.color.as_deref().and_then(named_color).unwrap_or(text_col) };
                     // unbreakable tokens (a word, even when a chord sits inside it)
@@ -578,13 +675,40 @@ impl PalcoApp {
                             let cw = ch.as_ref().map(|c| measure(c, &chord_m)).unwrap_or(0.0);
                             let adv = if ch.is_none() {
                                 tw
-                            } else if inline {
-                                cw + 6.0 + tw
+                            } else if inline && !(marks && t.trim().is_empty()) {
+                                cw + 6.0 + tw + if marks { gap } else { 0.0 }
                             } else {
                                 tw.max(cw + gap + if chord_box { 6.0 } else { 0.0 })
                             };
                             parts.push((w, ch, t, adv));
                             w += adv;
+                        }
+                        // the space after a word may hang over the edge
+                        let tail = |t: &str| measure(t, &lyric_f) - measure(t.trim_end(), &lyric_f);
+                        if w > width && w - parts.last().map_or(0.0, |p| tail(&p.2)) > width {
+                            // one word wider than the screen (a link, "hallelu-u-u-u…"):
+                            // broken between its chords, and inside when that is not enough
+                            for (_, mut ch, t, mut adv) in parts {
+                                let mut rest = t.as_str();
+                                loop {
+                                    let over = adv - tail(rest) > width;
+                                    let cut = if over { fit_chars(rest, width, |s| measure(s, &lyric_f)) } else { rest.len() };
+                                    let (part, next) = rest.split_at(cut);
+                                    let a = if next.is_empty() { adv } else { measure(part, &lyric_f) };
+                                    if x > 0.0 && x + a - tail(part) > width {
+                                        rows.push(Vec::new());
+                                        x = 0.0;
+                                    }
+                                    rows.last_mut().unwrap().push((x, ch.take(), part.to_string(), a));
+                                    x += a;
+                                    if next.is_empty() {
+                                        break;
+                                    }
+                                    rest = next;
+                                    adv = measure(rest, &lyric_f);
+                                }
+                            }
+                            continue;
                         }
                         if x > 0.0 && x + w > width {
                             rows.push(Vec::new());
@@ -629,6 +753,7 @@ impl PalcoApp {
                         y = ly + body_h + 2.0;
                     }
                 }
+                Block::Tab(_) => {}
             }
         }
         if let Some(last) = sections.last_mut() {

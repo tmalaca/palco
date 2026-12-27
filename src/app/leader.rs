@@ -3,7 +3,7 @@
 
 use super::connect::BandState;
 use std::io::Write;
-use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -107,10 +107,8 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
 }
 
 fn announce(msg: &str, port: u16, stop: &AtomicBool) {
-    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
-    let _ = sock.set_broadcast(true);
     while !stop.load(Ordering::Relaxed) {
-        let _ = sock.send_to(msg.as_bytes(), ("255.255.255.255", port));
+        super::nets::announce(msg, port);
         std::thread::sleep(Duration::from_secs(2));
     }
 }

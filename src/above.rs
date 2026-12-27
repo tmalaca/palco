@@ -80,7 +80,7 @@ fn is_directive(t: &str) -> bool {
 /// Would the view read this line as the words under a chord line?
 fn takes_chords(l: &str) -> bool {
     let t = l.trim();
-    !t.is_empty() && !t.contains('[') && !is_directive(t) && !is_chord_row(t) && !is_section_label(t) && meta_line(t).is_none() && section_heading(t, false).is_none()
+    !t.is_empty() && !t.contains('[') && !is_directive(t) && !is_chord_row(t) && !is_section_label(t) && meta_line(t).is_none() && section_heading(t, false).is_none() && !crate::tab::is_tab_line(t)
 }
 
 /// The title block as `song::parse` sees it: a title or an artist may look like a chord ("A").

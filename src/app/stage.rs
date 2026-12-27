@@ -56,6 +56,8 @@ fn stage_plan(parsed: &Parsed) -> (Vec<usize>, Vec<(String, String)>) {
                 }
                 blank += 1;
             }
+            // (a staff has no words: it is not what names the part)
+            Block::Tab(_) => cur.get_or_insert_with(Default::default).2 += 1,
             Block::Line(_) | Block::Comment(_) => {
                 let t: String = match b {
                     Block::Line(l) => l.segs.iter().map(|(_, t)| t.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "),
@@ -120,10 +122,12 @@ impl PalcoApp {
         self.page_count = n;
         self.page = self.page.min(n - 1);
         let sec = self.page;
+        // the height at normal size is part of the key: on the very first frame the
+        // chart's own font is not loaded yet, and a size measured then is wrong
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (song.text.as_str(), song.zoom.map(f32::to_bits), sec, area.width() as i32, area.height() as i32, serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
+            (song.text.as_str(), song.zoom.map(f32::to_bits), sec, area.width() as i32, area.height() as i32, l1.height.to_bits(), ui.ctx().pixels_per_point().to_bits(), serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
             h.finish()
         };
         let mul = match self.stage_cache {
@@ -157,7 +161,7 @@ impl PalcoApp {
         // section buttons in the bottom bar jump to sections here
         self.page_starts = blocks.iter().map(|b| b.1 + 4.0).collect();
         let mut painter = ui.painter_at(full);
-        let (opacity, slide) = self.page_entrance(ui.ctx());
+        let (slide, opacity) = self.section_motion(ui.ctx(), full.width(), now);
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let sub = if low { DARK_LABEL } else { Color32::from_rgb(0x5E, 0x59, 0x6B) };
         let head_y = full.top() + head / 2.0;
@@ -171,7 +175,7 @@ impl PalcoApp {
         if let Some((_, y0, y1)) = blocks.get(sec).cloned() {
             let h = y1 - y0;
             let top = area.top() + ((area.height() - h) / 2.0).max(0.0);
-            let boxr = Rect::from_min_size(pos2(area.left(), top - 8.0), vec2(area.width(), h + 16.0));
+            let boxr = Rect::from_min_size(pos2(area.left() + slide, top - 8.0), vec2(area.width(), h + 16.0));
             let clip = painter.with_clip_rect(boxr.shrink(2.0));
             let off = vec2(area.left() + 12.0 + slide, top - y0);
             for op in &l.ops {
@@ -239,7 +243,9 @@ impl PalcoApp {
             }
         }
         self.swipe(ui.ctx(), full, now);
-        self.auto.running = false;
+        let total: f32 = blocks.iter().map(|b| b.2 - b.1).sum();
+        let share = blocks.get(self.page).map_or(1.0, |b| b.2 - b.1) / total.max(1.0);
+        self.auto_pages(ui.ctx(), share, now);
     }
 
     /// Title of the next song in the playing set, if any.

@@ -80,6 +80,9 @@ static TITLES: &[u8] = include_bytes!("../assets/fonts/BricolageGrotesque-ExtraB
 /// The classic typeface (egui's own) is in use: it has no bold.
 static CLASSIC: AtomicBool = AtomicBool::new(false);
 
+/// How long egui's own fades take.
+pub const FADES: f32 = 0.15;
+
 /// Typeface for the whole app: modern or classic. The classic faces stay behind the
 /// modern ones for any letter they lack (♯ ♭, symbols).
 pub fn set_fonts(ctx: &egui::Context, classic: bool) {
@@ -94,8 +97,10 @@ pub fn set_fonts(ctx: &egui::Context, classic: bool) {
         f.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(data)));
     }
     for (family, own) in &mut families {
-        let own = if classic { &[] } else { *own };
-        f.families.insert(family.clone(), own.iter().map(|s| s.to_string()).chain(base.iter().cloned()).collect());
+        let own = own.iter().map(|s| s.to_string());
+        // each stands in for the letters the other lacks (the classic faces have no arrows)
+        let faces = if classic { base.iter().cloned().chain(own).collect() } else { own.chain(base.iter().cloned()).collect() };
+        f.families.insert(family.clone(), faces);
     }
     CLASSIC.store(classic, Ordering::Relaxed);
     ctx.set_fonts(f);
@@ -157,6 +162,11 @@ pub fn apply(ctx: &egui::Context) {
     style.spacing.icon_width = 22.0;
     style.spacing.icon_width_inner = 14.0;
     use egui::TextStyle;
+    // egui's own fades (menus, folding sections, scroll bars, tooltips)
+    style.animation_time = FADES;
+    // thin scroll bars that widen under the mouse and leave no gutter
+    style.spacing.scroll = egui::style::ScrollStyle::floating();
+    crate::anim::install(ctx);
     style.text_styles = [
         (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
         (TextStyle::Body, FontId::new(16.0, FontFamily::Proportional)),

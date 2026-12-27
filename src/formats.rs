@@ -141,7 +141,7 @@ pub fn opensong_to_text(xml: &str) -> Option<String> {
             body.push('\n');
         }
     }
-    out += &song::convert_chords_over_lyrics(&body);
+    out += &crate::overlyrics::convert_chords_over_lyrics(&body);
     Some(out.trim_end().to_string() + "\n")
 }
 
@@ -153,7 +153,7 @@ pub fn import_text(t: &str) -> String {
             return s;
         }
     }
-    let t = if t.contains('[') || t.contains('{') { t.to_string() } else { song::convert_chords_over_lyrics(t) };
+    let t = if t.contains('[') || t.contains('{') { t.to_string() } else { crate::overlyrics::convert_chords_over_lyrics(t) };
     t.trim().to_string() + "\n"
 }
 
@@ -259,9 +259,13 @@ pub fn body_start(text: &str) -> usize {
     n
 }
 
-/// Only how many times a line of chords is played ("x4"), or no words at all.
+/// Only how many times a line of chords is played ("x4", "2x", "(×3)"), or no words at all.
 pub(crate) fn only_counts(words: &str) -> bool {
-    words.split_whitespace().all(|w| w.strip_prefix(['x', 'X', '×']).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))
+    let x = ['x', 'X', '×'];
+    words.split_whitespace().all(|w| {
+        let w = w.strip_prefix('(').and_then(|w| w.strip_suffix(')')).unwrap_or(w);
+        w.strip_prefix(x).or(w.strip_suffix(x)).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    })
 }
 
 /// A line of chords with how often it is played ("Am F x4"), with the chords in brackets.
@@ -420,7 +424,7 @@ mod tests {
         let t = to_chords_over_lyrics("Song\nArtist\n\nIntro:\n[Am] [F] x4 [G]\n[C]Hello");
         assert_eq!(t.trim_end(), "[Intro]\nAm F x4 G\nC\nHello");
         // and pasted back they are chords again
-        assert_eq!(song::convert_chords_over_lyrics("Am F x4 G\nC\nHello"), "[Am] [F] x4 [G]\n[C]Hello");
-        assert_eq!(song::convert_chords_over_lyrics("C\nx4 times"), "[C]x4 times");
+        assert_eq!(crate::overlyrics::convert_chords_over_lyrics("Am F x4 G\nC\nHello"), "[Am] [F] x4 [G]\n[C]Hello");
+        assert_eq!(crate::overlyrics::convert_chords_over_lyrics("C\nx4 times"), "[C]x4 times");
     }
 }

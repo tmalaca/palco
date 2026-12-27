@@ -34,7 +34,7 @@ pub const TUNER_MEDIAN_WINDOW: usize = 5;
 pub const TUNER_MISS_HOLD: u32 = 6;
 /// TunerController.noteInfo: cents are clamped to ±50.
 pub const TUNER_CENTS_LIMIT: i32 = 50;
-/// Reference pitch for A4. Estimated: noteInfo takes it as a parameter; the default was not read.
+/// Reference pitch for A4: 440.0 in the original's starting settings (function 0x34e1e70, at 0x34e207b).
 pub const TUNER_REFERENCE_HZ: f32 = 440.0;
 
 /// TunerController.<clinit>: NAMES / FLATS (♯ and ♭ written as # and b because the bundled

@@ -49,6 +49,8 @@ pub enum Part {
     Solo,
     Instrumental,
     Outro,
+    /// a part the person named (`Analysis::part_names`, by number)
+    Custom(u8),
 }
 
 impl Part {
@@ -65,6 +67,15 @@ impl Part {
             Part::Solo => "Solo",
             Part::Instrumental => "Instrumental",
             Part::Outro => "Final",
+            Part::Custom(_) => "Outra parte",
+        }
+    }
+
+    /// The name shown: a named part's own name, else `tr_name` of the usual one.
+    pub fn title(self, names: &[String], tr_name: impl Fn(&'static str) -> String) -> String {
+        match self {
+            Part::Custom(i) => names.get(i as usize).cloned().unwrap_or_else(|| tr_name(self.name())),
+            _ => tr_name(self.name()),
         }
     }
 
@@ -83,6 +94,7 @@ impl Part {
             Part::Solo => [0xE0, 0x4F, 0x6A],
             Part::Instrumental => [0xB8, 0xA0, 0x48],
             Part::Outro => [0x6C, 0x76, 0x82],
+            Part::Custom(i) => [[0x2F, 0xB5, 0xC8], [0xD9, 0x5F, 0xB0], [0x8F, 0xC0, 0x3A], [0xE8, 0x6A, 0x3C], [0x5A, 0x6F, 0xD8], [0xC9, 0x9A, 0x6B]][i as usize % 6],
         }
     }
 }
@@ -119,6 +131,8 @@ pub struct Analysis {
     pub chroma_t: Vec<f32>,
     /// where sung syllables start in the voice: (time, strength)
     pub onsets: Vec<(f32, f32)>,
+    /// names of the parts the person added (`Part::Custom`)
+    pub part_names: Vec<String>,
 }
 
 /// Time step of `peaks` and `voice`.
@@ -722,6 +736,9 @@ pub struct ChordResult {
     pub chroma_t: Vec<f32>,
 }
 
+/// For the dumped tests: 1 = no repeats, 2 = bar lines also with the model.
+pub static EXP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub fn detect_chords(x: &[f32], rate: u32, beats: &[f32], duration: f32) -> ChordResult {
     detect_chords_with(x, rate, beats, duration, None)
 }
@@ -742,7 +759,7 @@ pub fn detect_chords_with(x: &[f32], rate: u32, beats: &[f32], duration: f32, mo
         Some(fc) if !fc.probs.is_empty() => model_scores(fc, &bounds),
         _ => tb.iter().zip(&bb).zip(&energy).map(|((t, b), e)| beat_scores(t, b, *e < quiet_level)).collect(),
     };
-    let scores = with_repeats(&scores, &tb, &bb);
+    let scores = if EXP.load(std::sync::atomic::Ordering::Relaxed) & 1 != 0 { scores } else { with_repeats(&scores, &tb, &bb) };
     let mut sum = [0f32; 12];
     for c in &tb {
         for k in 0..12 {
@@ -754,7 +771,12 @@ pub fn detect_chords_with(x: &[f32], rate: u32, beats: &[f32], duration: f32, mo
     let key = key_from_chords(&p1, &sum);
     let p2 = viterbi(&scores, Some(key), 0.6, None);
     let (meter, phase) = meter_from_changes(&p2);
-    let p3 = viterbi(&scores, Some(key), 0.6, Some((meter, phase)));
+    // the bar lines steady the guessed chords, but the model already hears
+    // where its chords change: pulled to a bar line they come a beat or two
+    // early (the two test songs: 1 and 0 such instead of 3 and 4, and no
+    // more chords out of the song's loop)
+    let bars = model.is_none() || EXP.load(std::sync::atomic::Ordering::Relaxed) & 2 != 0;
+    let p3 = if bars { viterbi(&scores, Some(key), 0.6, Some((meter, phase))) } else { p2.clone() };
     let key = key_from_chords(&p3, &sum);
     let mut spans: Vec<ChordSpan> = Vec::new();
     for (i, &s) in p3.iter().enumerate() {
@@ -969,8 +991,20 @@ fn line_likeness(a: &[String], b: &[String]) -> f32 {
 
 /// The block of lines that comes back most (the chorus): (length, starts).
 pub fn repeated_block(texts: &[Vec<String>]) -> Option<(usize, Vec<usize>)> {
+    repeated_block_with::<()>(texts, None)
+}
+
+/// The same, where lines with the same chords (`chords`, per line) count as
+/// alike with fewer words in common (words misheard one of the times).
+pub fn repeated_block_with<C: PartialEq>(texts: &[Vec<String>], chords: Option<&[Vec<C>]>) -> Option<(usize, Vec<usize>)> {
     let n = texts.len();
-    let same = |i: usize, j: usize| line_likeness(&texts[i], &texts[j]) >= 0.6;
+    let same = |i: usize, j: usize| {
+        let l = line_likeness(&texts[i], &texts[j]);
+        l >= 0.6 || (l >= 0.4 && chords.is_some_and(|c| c[i].len() >= 2 && c[i] == c[j]))
+    };
+    // how often each line comes back anywhere (a chorus line, "oh, oh…",
+    // is sung many times, more than the block itself comes back)
+    let back: Vec<usize> = (0..n).map(|i| (0..n).filter(|j| *j != i && same(i, *j)).count()).collect();
     let mut best: Option<(f32, usize, Vec<usize>)> = None;
     for len in 1..=8.min(n / 2) {
         for i in 0..n.saturating_sub(len) {
@@ -989,7 +1023,8 @@ pub fn repeated_block(texts: &[Vec<String>]) -> Option<(usize, Vec<usize>)> {
                 if words < 4 {
                     continue;
                 }
-                let v = (len as f32).powf(1.2) * (starts.len() - 1) as f32;
+                let more = (i..i + len).map(|k| back[k] as f32).sum::<f32>() / len as f32 - (starts.len() - 1) as f32;
+                let v = (len as f32).powf(1.2) * (starts.len() - 1) as f32 * (1.0 + 0.1 * more.max(0.0));
                 if best.as_ref().is_none_or(|b| v > b.0) {
                     best = Some((v, len, starts));
                 }
@@ -1164,6 +1199,25 @@ fn plain(w: &str) -> String {
         .collect()
 }
 
+/// How alike two texts are by their letters in order, 0..1 (longest common
+/// run of letters, not necessarily together).
+fn letters_likeness(a: &str, b: &str) -> f32 {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let mut row = vec![0u16; b.len() + 1];
+    for x in &a {
+        let mut diag = 0;
+        for (k, y) in b.iter().enumerate() {
+            let up = row[k + 1];
+            row[k + 1] = if x == y { diag + 1 } else { up.max(row[k]) };
+            diag = up;
+        }
+    }
+    2.0 * row[b.len()] as f32 / (a.len() + b.len()) as f32
+}
+
 /// How alike two words are, 0..1 (edit distance).
 fn word_likeness(a: &str, b: &str) -> f32 {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
@@ -1313,11 +1367,123 @@ pub fn lyrics_from_description(desc: &str) -> Option<String> {
     }
 }
 
+/// Words that were not heard, sung before `t1` (starts from `lo` on are
+/// theirs): each goes on a syllable start heard in the voice there, in order,
+/// near where spreading them by their syllables would put them. Without a
+/// start near, a word keeps the time it had.
+fn place_on_voice(ws: &mut [Word], lo: f32, t1: f32, onsets: &[(f32, f32)]) {
+    // (they are sung from the first start that is theirs)
+    let t0 = ws.first().map(|w| w.start).unwrap_or(lo).max(lo).min(t1 - 0.05);
+    let syl: Vec<usize> = ws.iter().map(|w| syllable_starts(w.text.trim()).len().max(1)).collect();
+    let total: usize = syl.iter().sum();
+    let span = (t1 - t0).max(0.05);
+    // where each word would start, by syllables
+    let mut acc = 0;
+    let expect: Vec<f32> = syl
+        .iter()
+        .map(|n| {
+            let e = t0 + span * acc as f32 / total as f32;
+            acc += n;
+            e
+        })
+        .collect();
+    let cand: Vec<(f32, f32)> = onsets.iter().copied().filter(|o| o.0 > lo && o.0 < t1 - 0.06).collect();
+    if cand.is_empty() {
+        return;
+    }
+    // ordered matching: a word on a start costs how far it is from where
+    // expected; a word left without one, or a clear start left over, costs too
+    let (n, m) = (ws.len(), cand.len());
+    const MISS: f32 = 0.35;
+    let leave = |j: usize| 0.06 * (cand[j].1 / 5.0).clamp(0.3, 1.5);
+    let mut cost = vec![vec![f32::MAX; m + 1]; n + 1];
+    let mut from = vec![vec![0u8; m + 1]; n + 1];
+    cost[0][0] = 0.0;
+    for j in 1..=m {
+        cost[0][j] = cost[0][j - 1] + leave(j - 1);
+    }
+    for k in 1..=n {
+        cost[k][0] = k as f32 * MISS;
+        from[k][0] = 1;
+        for j in 1..=m {
+            let skip_start = cost[k][j - 1] + leave(j - 1);
+            let skip_word = cost[k - 1][j] + MISS;
+            let take = cost[k - 1][j - 1] + (cand[j - 1].0 - expect[k - 1]).abs() / span.max(0.5);
+            let (b, f) = if take <= skip_start && take <= skip_word { (take, 2) } else if skip_word <= skip_start { (skip_word, 1) } else { (skip_start, 0) };
+            cost[k][j] = b;
+            from[k][j] = f;
+        }
+    }
+    let (mut k, mut j) = (n, m);
+    let mut at: Vec<Option<f32>> = vec![None; n];
+    while k > 0 {
+        match from[k][j] {
+            2 => {
+                at[k - 1] = Some(cand[j - 1].0);
+                k -= 1;
+                j -= 1;
+            }
+            1 => k -= 1,
+            _ => j -= 1,
+        }
+    }
+    for (w, t) in ws.iter_mut().zip(&at) {
+        if let Some(t) = t {
+            w.start = *t;
+        }
+    }
+    // in order, each until the next
+    for i in 1..ws.len() {
+        if ws[i].start < ws[i - 1].start + 0.05 {
+            ws[i].start = ws[i - 1].start + 0.05;
+        }
+    }
+    for i in 0..ws.len() {
+        let next = ws.get(i + 1).map(|w| w.start).unwrap_or(t1);
+        ws[i].end = next.max(ws[i].start + 0.05);
+    }
+}
+
+/// Words on the syllable starts heard in the voice: each word's start moves
+/// to the nearest start heard from 0.25 s before it to 0.12 s after it (the
+/// words heard come a little late or early), never back over the word before.
+pub fn settle_on_voice(words: &mut [Word], onsets: &[(f32, f32)]) {
+    if onsets.is_empty() {
+        return;
+    }
+    for i in 0..words.len() {
+        let w = words[i].start;
+        let floor = if i > 0 { words[i - 1].start + 0.08 } else { f32::MIN };
+        // earlier only while the word before keeps a start for each of its syllables
+        let keeps = |t: f32| i == 0 || t >= w || onsets.iter().filter(|o| o.0 >= words[i - 1].start - 0.03 && o.0 < t - 0.03).count() >= syllable_starts(words[i - 1].text.trim()).len();
+        let best = onsets.iter().filter(|o| o.0 >= (w - 0.25).max(floor) && o.0 <= w + 0.12 && keeps(o.0)).min_by(|a, b| (a.0 - w).abs().total_cmp(&(b.0 - w).abs()));
+        if let Some(o) = best {
+            words[i].start = o.0;
+        }
+        if i > 0 && words[i - 1].end > words[i].start {
+            words[i - 1].end = words[i].start;
+        }
+        if words[i].end < words[i].start + 0.05 {
+            words[i].end = words[i].start + 0.05;
+        }
+        if i > 0 && words[i - 1].end < words[i - 1].start + 0.05 {
+            words[i - 1].end = words[i - 1].start + 0.05;
+        }
+    }
+}
+
 /// The lyrics the person gave (one line per sung line, a blank line between
 /// parts, part names allowed) laid over what was heard: every lyric word
 /// gets the time of the heard word it matches (an alignment that allows
 /// words misheard, missing or extra); the rest are spread between them.
 pub fn fit_lyrics(heard: &[Word], lyrics: &str) -> Vec<Word> {
+    fit_lyrics_on(heard, lyrics, &[])
+}
+
+/// The same, with the syllable starts heard in the voice (`onsets`): words
+/// not heard are put on the starts sung where they should be, by their
+/// syllables, instead of being spread by their length.
+pub fn fit_lyrics_on(heard: &[Word], lyrics: &str, onsets: &[(f32, f32)]) -> Vec<Word> {
     // the lyric words, with where lines and stanzas start
     let mut lw: Vec<Word> = Vec::new();
     let mut next_brk = 2u8;
@@ -1349,7 +1515,16 @@ pub fn fit_lyrics(heard: &[Word], lyrics: &str) -> Vec<Word> {
             w.brk = 10 + Part::ALL.iter().position(|x| *x == p).unwrap_or(0) as u8;
         }
     }
-    let (n, m) = (lw.len(), heard.len());
+    // lyrics in one block (a video's description often has no blank lines):
+    // no parts from them, the parts come from what repeats
+    let stanzas = lw.iter().filter(|w| w.brk >= 2).count() >= 2;
+    if !stanzas {
+        for w in lw.iter_mut() {
+            w.brk = w.brk.min(1);
+        }
+    }
+    let n = lw.len();
+    let m = heard.len();
     let lp: Vec<String> = lw.iter().map(|w| plain(&w.text)).collect();
     let hp: Vec<String> = heard.iter().map(|w| plain(&w.text)).collect();
     let pair = |i: usize, j: usize| -> f32 {
@@ -1360,40 +1535,220 @@ pub fn fit_lyrics(heard: &[Word], lyrics: &str) -> Vec<Word> {
             if l >= 0.6 { 1.0 } else { -0.6 }
         }
     };
-    // global alignment (gaps cost 1; skipping heard words at either end is free)
-    let mut dp = vec![vec![0f32; m + 1]; n + 1];
-    let mut from = vec![vec![0u8; m + 1]; n + 1]; // 1 diagonal, 2 lyric word unheard, 3 heard word extra
-    for i in 1..=n {
-        dp[i][0] = -(i as f32);
-        from[i][0] = 2;
+    // alignment where the lyrics may be sung again from any line (lyrics
+    // often give a chorus once though it is sung three times): a lyric word
+    // unheard or a heard word extra inside a line costs 1, a heard word
+    // between lines less (heard words before the lyrics are free), going back
+    // (or ahead) to another line costs `JUMP`
+    const JUMP: f32 = 5.0;
+    const BETWEEN: f32 = 0.5;
+    let bound: Vec<bool> = (0..=n).map(|i| i == 0 || i == n || lw[i].brk >= 1).collect();
+    let neg = f32::MIN / 4.0;
+    let mut dp = vec![vec![neg; m + 1]; n + 1];
+    // 1 diagonal, 2 lyric word unheard, 3 heard word extra, 4 jump, 5 start, 6 line misheard
+    let mut from = vec![vec![0u8; m + 1]; n + 1];
+    let mut jump_from = vec![0usize; m + 1];
+    // a whole line sung as heard words that are not its words but sound
+    // a little alike and are as long (misheard), costs a little per word
+    const SUB: f32 = 0.1;
+    let syl = |t: &str| syllable_starts(t.trim()).len().max(1);
+    let mut lsyl = vec![0usize; n + 1];
+    for i in 0..n {
+        lsyl[i + 1] = lsyl[i] + syl(&lw[i].text);
     }
-    for j in 1..=m {
-        from[0][j] = 3;
+    let mut hsyl = vec![0usize; m + 1];
+    for j in 0..m {
+        hsyl[j + 1] = hsyl[j] + syl(&heard[j].text);
     }
+    let mut line_from = vec![0usize; n + 1];
+    let mut last = 0;
     for i in 1..=n {
-        for j in 1..=m {
-            let d = dp[i - 1][j - 1] + pair(i - 1, j - 1);
-            let u = dp[i - 1][j] - 1.0;
-            let l = dp[i][j - 1] - if i == n { 0.0 } else { 1.0 };
-            let (v, f) = if d >= u && d >= l { (d, 1) } else if u >= l { (u, 2) } else { (l, 3) };
-            dp[i][j] = v;
-            from[i][j] = f;
+        line_from[i] = last;
+        if bound[i] {
+            last = i;
         }
     }
-    let (mut i, mut j) = (n, m);
-    while i > 0 {
+    let mut sub_from = vec![vec![0u32; m + 1]; n + 1];
+    for j in 0..=m {
+        for i in 0..=n {
+            let mut best = if i == 0 { (0.0, 5u8) } else { (neg, 0u8) };
+            if i > 0 && j > 0 {
+                let d = dp[i - 1][j - 1] + pair(i - 1, j - 1);
+                if d > best.0 {
+                    best = (d, 1);
+                }
+            }
+            if i > 0 {
+                let u = dp[i - 1][j] - 1.0;
+                if u > best.0 {
+                    best = (u, 2);
+                }
+            }
+            if j > 0 {
+                let l = dp[i][j - 1] - if bound[i] { BETWEEN } else { 1.0 };
+                if l > best.0 {
+                    best = (l, 3);
+                }
+            }
+            if i > 0 && bound[i] && j >= 2 {
+                let st = line_from[i];
+                let ls = (lsyl[i] - lsyl[st]) as f32;
+                for j0 in j.saturating_sub(2 * (i - st) + 2)..=j - 2 {
+                    let hs = (hsyl[j] - hsyl[j0]) as f32;
+                    if hs < 0.6 * ls || hs > 1.6 * ls {
+                        continue;
+                    }
+                    // (the more its letters sound alike, the less)
+                    let lt: String = lp[st..i].concat();
+                    let ht: String = hp[j0..j].concat();
+                    let like = letters_likeness(&lt, &ht);
+                    if like < 0.4 {
+                        continue;
+                    }
+                    let v = dp[st][j0] - SUB * (j - j0) as f32 - 1.5 * (1.0 - like);
+                    if v > best.0 {
+                        best = (v, 6);
+                        sub_from[i][j] = j0 as u32;
+                    }
+                }
+            }
+            dp[i][j] = best.0;
+            from[i][j] = best.1;
+        }
+        // from the end of the best line to the start of another
+        let Some(e) = (1..=n).filter(|i| bound[*i]).max_by(|a, b| dp[*a][j].total_cmp(&dp[*b][j])) else { continue };
+        jump_from[j] = e;
+        let v = dp[e][j] - JUMP;
+        for s in (0..n).filter(|s| bound[*s] && *s != e) {
+            if v > dp[s][j] {
+                dp[s][j] = v;
+                from[s][j] = 4;
+            }
+        }
+        for i in 1..=n {
+            let u = dp[i - 1][j] - 1.0;
+            if u > dp[i][j] {
+                dp[i][j] = u;
+                from[i][j] = 2;
+            }
+        }
+    }
+    // the singing ends at the end of a line (before the lyrics' end costs a little)
+    const EARLY_END: f32 = 2.0;
+    let end = (1..=n).filter(|i| bound[*i]).max_by(|a, b| {
+        let s = |i: usize| dp[i][m] - if i < n { EARLY_END } else { 0.0 };
+        s(*a).total_cmp(&s(*b))
+    });
+    enum Step {
+        Lyric(usize, Option<usize>),
+        Heard(usize, bool),
+        Jump,
+        Sub(usize, usize, usize),
+    }
+    let mut steps = Vec::new();
+    let (mut i, mut j) = (end.unwrap_or(n), m);
+    loop {
         match from[i][j] {
             1 => {
-                // matched, or misheard in the same place: its time either way
-                lw[i - 1].start = heard[j - 1].start;
-                lw[i - 1].end = heard[j - 1].end;
+                steps.push(Step::Lyric(i - 1, Some(j - 1)));
                 i -= 1;
                 j -= 1;
             }
-            2 => i -= 1,
-            _ => j -= 1,
+            2 => {
+                steps.push(Step::Lyric(i - 1, None));
+                i -= 1;
+            }
+            3 => {
+                steps.push(Step::Heard(j - 1, bound[i] && i > 0));
+                j -= 1;
+            }
+            4 => {
+                steps.push(Step::Jump);
+                i = jump_from[j];
+            }
+            6 => {
+                let (st, j0) = (line_from[i], sub_from[i][j] as usize);
+                steps.push(Step::Sub(st, i, j0));
+                i = st;
+                j = j0;
+            }
+            _ => break,
         }
     }
+    steps.reverse();
+    // lyrics sung once through but their last lines not heard: still theirs
+    let end_at = end.unwrap_or(n);
+    if end_at < n && !steps.iter().any(|s| matches!(s, Step::Jump)) {
+        steps.extend((end_at..n).map(|i| Step::Lyric(i, None)));
+    }
+    // the words sung: lyric words with the time of the heard word they match
+    // (or misheard in the same place), and heard lines the lyrics don't have
+    let stanza_brk = if stanzas { 2 } else { 1 };
+    let mut out: Vec<Word> = Vec::new();
+    let mut run: Vec<usize> = Vec::new();
+    let mut fresh = false;
+    let flush = |run: &mut Vec<usize>, out: &mut Vec<Word>, fresh: &mut bool| {
+        if run.len() >= 4 {
+            for (k, &h) in run.iter().enumerate() {
+                let mut w = heard[h].clone();
+                w.brk = if k == 0 { stanza_brk } else { w.brk.min(1) };
+                out.push(w);
+            }
+            *fresh = true;
+        }
+        run.clear();
+    };
+    for st in steps {
+        match st {
+            Step::Lyric(i, h) => {
+                flush(&mut run, &mut out, &mut fresh);
+                let mut w = lw[i].clone();
+                if let Some(h) = h {
+                    w.start = heard[h].start;
+                    w.end = heard[h].end;
+                }
+                if fresh && bound[i] && !out.is_empty() {
+                    w.brk = w.brk.max(stanza_brk);
+                }
+                fresh = false;
+                out.push(w);
+            }
+            Step::Heard(h, between) => {
+                if between {
+                    run.push(h);
+                }
+            }
+            Step::Jump => {
+                flush(&mut run, &mut out, &mut fresh);
+                fresh = true;
+            }
+            Step::Sub(a, b, h) => {
+                // the line starts where those words start; its words go on the voice
+                flush(&mut run, &mut out, &mut fresh);
+                for i in a..b {
+                    let mut w = lw[i].clone();
+                    if i == a {
+                        w.start = heard[h].start;
+                        w.end = heard[h].end;
+                        if fresh && !out.is_empty() {
+                            w.brk = w.brk.max(stanza_brk);
+                        }
+                    }
+                    out.push(w);
+                }
+                fresh = false;
+            }
+        }
+    }
+    flush(&mut run, &mut out, &mut fresh);
+    if out.is_empty() {
+        return heard.to_vec();
+    }
+    if stanzas {
+        out[0].brk = out[0].brk.max(2);
+    }
+    let mut lw = out;
+    let n = lw.len();
     // words with no time: spread between their neighbours by their length
     let mut k = 0;
     while k < n {
@@ -1407,14 +1762,29 @@ pub fn fit_lyrics(heard: &[Word], lyrics: &str) -> Vec<Word> {
         }
         let len = |w: &Word| w.text.chars().count() as f32 + 1.0;
         let total: f32 = lw[a..k].iter().map(len).sum();
-        let t0 = if a > 0 { lw[a - 1].end.max(lw[a - 1].start + 0.1) } else { (lw.get(k).map(|w| w.start).unwrap_or(0.0) - 0.3 * (k - a) as f32).max(0.0) };
+        // (a missed word right after a heard one starts after that one's sound)
+        let t0 = if a > 0 { if onsets.is_empty() { lw[a - 1].end.max(lw[a - 1].start + 0.1) } else { lw[a - 1].start + 0.1 } } else { (lw.get(k).map(|w| w.start).unwrap_or(0.0) - 0.3 * (k - a) as f32).max(0.0) };
         let t1 = lw.get(k).map(|w| w.start).unwrap_or(t0 + 0.3 * (k - a) as f32).max(t0 + 0.05 * (k - a) as f32);
+        // (sung on from the word before, not spread over a solo up to the next)
+        let syl_run: usize = lw[a..k].iter().map(|w| syllable_starts(w.text.trim()).len().max(1)).sum();
+        let t1 = if a > 0 { t1.min(t0 + 0.6 * syl_run as f32 + 1.0) } else { t1 };
         let mut t = t0;
         for w in lw[a..k].iter_mut() {
             let d = (t1 - t0) * len(w) / total;
             w.start = t;
             w.end = t + d;
             t += d;
+        }
+        if !onsets.is_empty() {
+            // the heard word before keeps a start for each of its syllables
+            let lo = if a > 0 {
+                let prev = &lw[a - 1];
+                let n = syllable_starts(prev.text.trim()).len();
+                onsets.iter().filter(|o| o.0 >= prev.start - 0.03).nth(n).map(|o| o.0 - 0.01).unwrap_or(t1)
+            } else {
+                t0 - 0.3
+            };
+            place_on_voice(&mut lw[a..k], lo, t1, onsets);
         }
     }
     // in order, each lasting until the next
@@ -1504,22 +1874,216 @@ pub fn find_sections(a: &Analysis) -> (Vec<Section>, bool) {
     if runs.is_empty() && !lns.is_empty() {
         runs.push((line_time(0).0, line_time(lns.len() - 1).1));
     }
-    // chorus lines
-    let mut chorus_lines = vec![false; lns.len()];
-    let block = repeated_block(&texts);
+    // each line's chords, to tell lines apart that were heard a little
+    // differently each time (only when the song has more than one chord pattern)
+    let line_chords: Vec<Vec<(usize, bool)>> = (0..lns.len())
+        .map(|i| {
+            let (s, e) = line_time(i);
+            let mut seq: Vec<(usize, bool)> = Vec::new();
+            for c in a.chords.iter().filter(|c| c.end > s + 0.1 && c.start < e - 0.1) {
+                if seq.last() != Some(&(c.root, c.minor)) {
+                    seq.push((c.root, c.minor));
+                }
+            }
+            seq
+        })
+        .collect();
+    let pairs = (lns.len() * lns.len().saturating_sub(1) / 2).max(1);
+    let same_pairs = (0..lns.len()).flat_map(|i| (i + 1..lns.len()).map(move |j| (i, j))).filter(|(i, j)| line_chords[*i] == line_chords[*j]).count();
+    let chords_tell = same_pairs * 2 < pairs;
+    let chords_of = if chords_tell { Some(&line_chords[..]) } else { None };
+    // chorus lines: the block of lines that comes back most
+    let mut line_part: Vec<Option<Part>> = vec![None; lns.len()];
+    let block = repeated_block_with(&texts, chords_of);
     if let Some((len, starts)) = &block {
         for s in starts {
             for k in 0..*len {
-                chorus_lines[s + k] = true;
+                line_part[s + k] = Some(Part::Chorus);
             }
         }
     }
     let found = block.is_some();
+    // how often the music comes back decides too: the first lines of the block
+    // that never come back on their own are a pre-chorus, and lines alike to
+    // the chorus later on (a last chorus sung differently) are chorus too
+    let alike = |i: usize, j: usize| {
+        let l = line_likeness(&texts[i], &texts[j]);
+        l >= 0.6 || (l >= 0.4 && chords_of.is_some_and(|c| c[i].len() >= 2 && c[i] == c[j]))
+    };
+    if let Some((len, starts)) = &block {
+        let (len, first) = (*len, starts[0]);
+        let in_block = |j: usize| starts.iter().any(|s| j >= *s && j < s + len);
+        let elsewhere = |k: usize| (0..lns.len()).filter(|j| !in_block(*j) && alike(first + k, *j)).count();
+        // (and the last ones that never come back alone are what follows the chorus)
+        let lead = (0..len).take_while(|k| elsewhere(*k) == 0).count();
+        let trail = if lead < len { (lead..len).rev().take_while(|k| elsewhere(*k) == 0).count() } else { 0 };
+        let mut core: Vec<usize> = (0..len).collect();
+        if lead + trail < len && len - lead - trail >= 2 {
+            core = (lead..len - trail).collect();
+            for s in starts {
+                for k in 0..lead {
+                    line_part[s + k] = Some(Part::PreChorus);
+                }
+                for k in len - trail..len {
+                    line_part[s + k] = Some(Part::Bridge);
+                }
+            }
+        }
+        // more chorus: free lines alike to two different chorus lines in their
+        // order, within three lines, with what lies between them (one line
+        // alike again and again, "la, la", is not enough)
+        let chorus_like: Vec<Option<usize>> = (0..lns.len()).map(|j| if line_part[j].is_none() { core.iter().copied().find(|k| alike(first + k, j)) } else { None }).collect();
+        let mut j = 0;
+        while j < lns.len() {
+            if let Some(kj) = chorus_like[j] {
+                // the next line within three alike to a later chorus line
+                if let Some(nx) = (j + 1..(j + 3).min(lns.len() - 1) + 1).find(|x| chorus_like[*x].is_some_and(|kx| kx > kj)) {
+                    if (j..=nx).all(|x| line_part[x].is_none() || chorus_like[x].is_some()) {
+                        for x in j..=nx {
+                            line_part[x] = Some(Part::Chorus);
+                        }
+                    }
+                    j = nx;
+                    continue;
+                }
+            }
+            j += 1;
+        }
+        // and a free line right after a chorus line that goes on with the
+        // chorus in its order (the chorus's last line, sung once more at the end)
+        let ks = |j: usize| -> Vec<usize> { core.iter().copied().filter(|k| alike(first + k, j)).collect() };
+        for j in 1..lns.len() {
+            if line_part[j].is_none() && line_part[j - 1] == Some(Part::Chorus) {
+                let (before, now) = (ks(j - 1), ks(j));
+                if before.iter().any(|kp| now.contains(&(kp + 1))) {
+                    line_part[j] = Some(Part::Chorus);
+                }
+            }
+        }
+    }
+    if std::env::var_os("PALCO_STUDIO_DEBUG").is_some() {
+        for (i, t) in texts.iter().enumerate() {
+            eprintln!("line {i:>2} {:>6.1} {:?} {}", line_time(i).0, line_part[i], t.join(" "));
+        }
+        eprintln!("chorus block {block:?}, chords tell lines apart: {chords_tell}");
+    }
+    // then, word by word (heard lines are often cut in odd places): the words
+    // that end the stretches before a chorus and are alike in two or more of
+    // them are the pre-chorus; those that begin the stretches after a chorus
+    // ("la, la…") are the bridge
+    let word_part: Vec<Option<Part>> = {
+        let mut m = vec![None; ws.len()];
+        for (i, (s, e)) in lns.iter().enumerate() {
+            m[*s..*e].iter_mut().for_each(|x| *x = line_part[i]);
+        }
+        m
+    };
+    let in_chorus: Vec<bool> = word_part.iter().map(|p| p.is_some()).collect();
+    let mut extra_parts: Vec<(f32, Part)> = Vec::new();
+    if found {
+        // stretches of words outside the chorus: (first, end, after a chorus, before one)
+        let mut stretches: Vec<(usize, usize, bool, bool)> = Vec::new();
+        let mut i = 0;
+        while i < ws.len() {
+            if in_chorus[i] {
+                i += 1;
+                continue;
+            }
+            let st = i;
+            while i < ws.len() && !in_chorus[i] {
+                i += 1;
+            }
+            // (right after / right before the chorus itself, not its pre-chorus)
+            stretches.push((st, i, st > 0 && word_part[st - 1] == Some(Part::Chorus), i < ws.len() && word_part[i] == Some(Part::Chorus)));
+        }
+        let lyric_lines = ws.iter().any(|w| w.brk > 0);
+        let words_of = |a: usize, b: usize| -> Vec<String> { ws[a..b].iter().map(|w| clean(&w.text)).collect() };
+        const ALIKE: f32 = 0.7;
+        // how many words two stretches share from their ends (or starts)
+        let from_end = |x: (usize, usize), y: (usize, usize), tail: bool| -> (usize, usize) {
+            let (mut p, mut q) = (words_of(x.0, x.1), words_of(y.0, y.1));
+            if tail {
+                p.reverse();
+                q.reverse();
+            }
+            let (n, m) = (p.len().min(60), q.len().min(60));
+            let mut dp = vec![vec![0usize; m + 1]; n + 1];
+            for i in 1..=n {
+                for j in 1..=m {
+                    dp[i][j] = if p[i - 1] == q[j - 1] { dp[i - 1][j - 1] + 1 } else { dp[i - 1][j].max(dp[i][j - 1]) };
+                }
+            }
+            let mut best = (0, 0);
+            for i in 6..=n {
+                for j in 6..=m {
+                    let c = dp[i][j];
+                    // (the last word of each counts: the stretch must end alike)
+                    // (and its last words too: two verses that end alike
+                    // before the same pre-chorus are not part of it)
+                    // (words from the lyrics are the same each time: stricter)
+                    let need = if lyric_lines { 5 } else { 4 };
+                    let close = c - dp[i - 6][j] >= need && c - dp[i][j - 6] >= need;
+                    if c >= 6 && close && c as f32 >= ALIKE * i.max(j) as f32 && p[i - 1] == q[j - 1] && i + j > best.0 + best.1 {
+                        best = (i, j);
+                    }
+                }
+            }
+            best
+        };
+        for tail in [true, false] {
+            let part = if tail { Part::PreChorus } else { Part::Bridge };
+            let idx: Vec<usize> = (0..stretches.len()).filter(|k| if tail { stretches[*k].3 } else { stretches[*k].2 }).collect();
+            let mut take = vec![0usize; stretches.len()];
+            for (x, &ka) in idx.iter().enumerate() {
+                for &kb in &idx[x + 1..] {
+                    let (sa, sb) = (stretches[ka], stretches[kb]);
+                    let (la, lb) = from_end((sa.0, sa.1), (sb.0, sb.1), tail);
+                    take[ka] = take[ka].max(la);
+                    take[kb] = take[kb].max(lb);
+                }
+            }
+            for (k, n) in take.iter().enumerate() {
+                let (st, en, _, _) = stretches[k];
+                if *n == 0 || *n > en - st {
+                    continue;
+                }
+                if tail {
+                    // lyric lines given: the pre-chorus starts at a line
+                    let mut c = en - n;
+                    if lyric_lines {
+                        if let Some(&(a, b)) = lns.iter().find(|(a, b)| *a < c && c < *b) {
+                            c = if c - a < b - c { a } else { b.min(en - 1) };
+                        }
+                    }
+                    if std::env::var_os("PALCO_STUDIO_DEBUG").is_some() {
+                        eprintln!("pre-chorus from word {} ({}) snapped to {} ({})", en - n, ws[en - n].text, c, ws[c].text);
+                    }
+                    extra_parts.push((ws[c].start, part));
+                } else {
+                    extra_parts.push((ws[st].start, part));
+                    // the bridge goes on while the singing does (its last
+                    // "la, la" was heard differently); after a pause, a verse
+                    let mut n = *n;
+                    while st + n < en && ws[st + n].start - ws[st + n - 1].end < bar {
+                        n += 1;
+                    }
+                    if st + n + 6 <= en {
+                        extra_parts.push((ws[st + n].start, Part::Verse));
+                    }
+                }
+            }
+        }
+        if std::env::var_os("PALCO_STUDIO_DEBUG").is_some() {
+            eprintln!("pre-chorus and bridge cuts {extra_parts:?}");
+        }
+    }
+    let blocks: Vec<(usize, Vec<usize>)> = block.iter().cloned().collect();
 
     // the singing cut into stanzas: chorus blocks, long pauses, and new
     // stanzas where the tune comes back (strophic songs)
     let mut cuts: Vec<(f32, Part)> = Vec::new(); // start of each sung stanza and its part
-    let given = ws.iter().any(|w| w.brk == 2);
+    // (a stanza under a heading, "Refrão:", is marked by its part instead of 2)
+    let given = ws.iter().any(|w| w.brk >= 2);
     let mut found = found;
     if given {
         let (c, f) = given_stanzas(&ws);
@@ -1529,12 +2093,28 @@ pub fn find_sections(a: &Analysis) -> (Vec<Section>, bool) {
     for (i, _) in lns.iter().enumerate().filter(|_| !given) {
         let (s, _) = line_time(i);
         let prev_gap = if i == 0 { f32::MAX } else { s - line_time(i - 1).1 };
-        let part = if chorus_lines[i] { Part::Chorus } else { Part::Verse };
-        let starts_block = block.as_ref().is_some_and(|(_, st)| st.contains(&i));
-        let changes = i == 0 || chorus_lines[i] != chorus_lines[i - 1] || starts_block;
+        let part = line_part[i].unwrap_or(Part::Verse);
+        let starts_block = blocks.iter().any(|(_, st)| st.contains(&i));
+        let changes = i == 0 || line_part[i] != line_part[i - 1] || starts_block;
         if changes || prev_gap > (2.2 * bar).max(3.0) {
             cuts.push((s, part));
         }
+    }
+    if !given && !extra_parts.is_empty() {
+        // a bridge then a pre-chorus in one stretch: the bridge's verse cut
+        // goes when the pre-chorus starts first
+        cuts.retain(|c| !extra_parts.iter().any(|e| (e.0 - c.0).abs() < 0.5));
+        cuts.extend(extra_parts.iter().copied());
+        cuts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        // a verse cut inside a pre-chorus or a bridge goes
+        let mut kept: Vec<(f32, Part)> = Vec::new();
+        for c in cuts {
+            if c.1 == Part::Verse && kept.last().is_some_and(|l| matches!(l.1, Part::PreChorus) && extra_parts.iter().all(|e| (e.0 - c.0).abs() > 0.01)) {
+                continue;
+            }
+            kept.push(c);
+        }
+        cuts = kept;
     }
     // a verse stretch whose tune comes back (strophic songs, or two verses in
     // a row): new stanza at each repeat, on the word nearest to it
@@ -2238,6 +2818,10 @@ pub fn analyse_with(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Wo
         }
     };
     let words = if voice.is_some() { trim_to_voice(words, &voice_lv) } else { words };
+    // each word on the syllable start heard in the voice
+    let onsets = voice.map(|v| voice_onsets(v, rate)).unwrap_or_default();
+    let mut words = words;
+    settle_on_voice(&mut words, &onsets);
     let mut a = Analysis {
         duration,
         tempo,
@@ -2253,7 +2837,8 @@ pub fn analyse_with(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Wo
         voice: voice_lv,
         chroma: cr.chroma,
         chroma_t: cr.chroma_t,
-        onsets: voice.map(|v| voice_onsets(v, rate)).unwrap_or_default(),
+        onsets,
+        part_names: Vec::new(),
     };
     let (secs, found) = find_sections(&a);
     a.sections = secs;
@@ -2379,6 +2964,132 @@ mod tests {
         assert_eq!(secs.last().unwrap().end, end);
         let song = chart(&Analysis { sections: secs, ..a }, "T", "A", |p| format!("{p:?}"));
         assert!(song.contains("Waiting for the winter"), "{song}");
+    }
+
+    #[test]
+    fn what_comes_back_before_and_after_the_chorus() {
+        // verse, pre-chorus, chorus, a short tag after it; twice; then the
+        // chorus once more at the end
+        let verse1 = ["Walking down the road today", "Thinking of the things I say"];
+        let verse2 = ["Morning comes and light is new", "All the colours coming through"];
+        let pre = ["Hold on hold on we are almost there", "Hold on the night is cold out there"];
+        let chorus = ["Sing it loud and sing it high", "Underneath the open sky", "Every heart will learn to fly", "Never ever say goodbye"];
+        let tag = ["Oh oh oh yeah oh oh oh", "Oh oh oh yeah oh oh oh"];
+        let end = chorus;
+        let mut words = Vec::new();
+        let mut t = 8.0;
+        let mut at: Vec<(Part, f32)> = Vec::new();
+        for (part, block) in [(Part::Verse, &verse1[..]), (Part::PreChorus, &pre[..]), (Part::Chorus, &chorus[..]), (Part::Bridge, &tag[..]), (Part::Verse, &verse2[..]), (Part::PreChorus, &pre[..]), (Part::Chorus, &chorus[..]), (Part::Bridge, &tag[..]), (Part::Chorus, &end[..])] {
+            at.push((part, t));
+            let (ws, e) = sung(block, t, 1.4);
+            words.extend(ws);
+            t = e + 1.0;
+            if part == Part::Bridge {
+                t += 10.0;
+            }
+        }
+        let dur = t + 6.0;
+        let beats: Vec<f32> = (0..(dur * 2.0) as usize).map(|i| i as f32 * 0.5).collect();
+        let a = Analysis { duration: dur, tempo: 120.0, beats, meter: 4, words, ..Default::default() };
+        let (secs, found) = find_sections(&a);
+        assert!(found);
+        // each part is found where it was sung
+        for (part, t) in &at {
+            let s = secs.iter().find(|s| s.start <= t + 0.6 && s.end > t + 0.6).unwrap();
+            assert_eq!(s.part, *part, "at {t}: {secs:?}");
+        }
+    }
+
+    #[test]
+    fn words_sit_on_the_syllables_sung() {
+        let w = |t: &str, s: f32, e: f32| Word { text: t.into(), start: s, end: e, brk: 0 };
+        // heard a little late and a little early; the voice starts each syllable
+        let mut ws = vec![w("Se", 1.2, 1.4), w("fores", 1.45, 2.0), w("tu", 2.05, 2.3)];
+        let on = [(1.0, 5.0), (1.5, 5.0), (1.75, 4.0), (2.15, 5.0)];
+        settle_on_voice(&mut ws, &on);
+        assert_eq!(ws.iter().map(|w| w.start).collect::<Vec<_>>(), vec![1.0, 1.5, 2.15]);
+        assert!(ws[0].end <= ws[1].start && ws[1].end <= ws[2].start);
+        // never onto the last syllable of the word before ("fo-res": 1.5 and 1.75)
+        let mut ws = vec![w("fores", 1.5, 1.9), w("tu", 1.95, 2.3)];
+        settle_on_voice(&mut ws, &[(1.5, 5.0), (1.75, 5.0)]);
+        assert_eq!(ws[1].start, 1.95);
+    }
+
+    #[test]
+    fn lyric_words_not_heard_go_where_the_voice_sings_them() {
+        // heard: "canta" and "Marília"; the lyrics have "canta ao Marília"
+        let w = |t: &str, s: f32, e: f32| Word { text: t.into(), start: s, end: e, brk: 0 };
+        let heard = vec![w("canta", 10.0, 10.5), w("Marília", 11.0, 12.0)];
+        let on = [(10.0, 5.0), (10.3, 4.0), (10.7, 5.0), (11.0, 5.0)];
+        let got = fit_lyrics_on(&heard, "canta ao Marília", &on);
+        assert_eq!(got.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), vec!["canta", "ao", "Marília"]);
+        // "ao" on the voice's start at 10.7, not halfway by its letters
+        assert!((got[1].start - 10.7).abs() < 0.01, "{got:?}");
+        // without the voice, as before: spread between its neighbours
+        let old = fit_lyrics(&heard, "canta ao Marília");
+        assert!(old[1].start > 10.4 && old[1].start < 11.0, "{old:?}");
+    }
+
+    #[test]
+    fn a_chorus_given_once_is_sung_each_time() {
+        // the lyrics give the chorus once; it is sung twice, misheard the
+        // second time ("cantar" for "contar"), with a line the lyrics lack
+        let w = |t: &str, s: f32| Word { text: t.into(), start: s, end: s + 0.4, brk: 0 };
+        let mut heard = Vec::new();
+        let mut t = 1.0;
+        let say = |line: &str, heard: &mut Vec<Word>, t: &mut f32| {
+            for x in line.split_whitespace() {
+                heard.push(w(x, *t));
+                *t += 0.5;
+            }
+            *t += 1.0;
+        };
+        say("o barco desce o rio devagar", &mut heard, &mut t);
+        say("a lua acende a serra inteira", &mut heard, &mut t);
+        say("vem comigo ver o mar", &mut heard, &mut t);
+        say("sempre a contar estrelas", &mut heard, &mut t);
+        say("o vento leva a voz do norte", &mut heard, &mut t);
+        say("vem comigo ver o mar", &mut heard, &mut t);
+        say("sempre a cantar estrelas", &mut heard, &mut t);
+        say("dança dança roda roda gira", &mut heard, &mut t);
+        let lyrics = "O barco desce o rio devagar\nA lua acende a serra inteira\nVem comigo ver o mar\nSempre a contar estrelas\nO vento leva a voz do norte";
+        let got = fit_lyrics(&heard, lyrics);
+        let text: Vec<&str> = got.iter().map(|w| w.text.as_str()).collect();
+        let s = text.join(" ");
+        // the chorus comes back with the lyrics' words, the line not in them as heard
+        assert_eq!(s.matches("Vem comigo ver o mar Sempre a contar estrelas").count(), 2, "{s}");
+        assert!(s.ends_with("dança dança roda roda gira"), "{s}");
+        // in time order
+        assert!(got.windows(2).all(|p| p[0].start < p[1].start), "{got:?}");
+        // one block of lyrics: no stanzas from it, the parts come from what repeats
+        assert!(got.iter().all(|w| w.brk <= 1));
+    }
+
+    #[test]
+    fn a_part_the_person_named() {
+        let w = |t: &str, s: f32| Word { text: t.into(), start: s, end: s + 0.8, brk: 0 };
+        let words = vec![w("Sol", 1.0), w("nasceu", 2.0), w("Ah", 9.0), w("ah", 10.0)];
+        let beats: Vec<f32> = (0..40).map(|i| i as f32 * 0.5).collect();
+        let mut a = Analysis { duration: 16.0, tempo: 120.0, beats, meter: 4, words, ..Default::default() };
+        a.sections = vec![Section { start: 0.0, end: 8.0, part: Part::Verse }, Section { start: 8.0, end: 16.0, part: Part::Verse }];
+        a.part_names = vec!["Interlúdio".into()];
+        set_part(&mut a.sections, 8.0, 16.0, Part::Custom(0));
+        let t = chart(&a, "x", "", |p| p.title(&a.part_names, |n| n.to_string()));
+        assert!(t.contains("Interlúdio:\nAh ah"), "{t}");
+        assert!(t.contains("Verso:\nSol nasceu"), "{t}");
+    }
+
+    #[test]
+    fn lyrics_with_part_names_keep_them() {
+        // every stanza under a heading: the headings give the parts
+        let heard: Vec<Word> = "um dois três quatro cinco seis sete oito nove dez onze doze".split(' ').enumerate().map(|(i, t)| Word { text: t.into(), start: 2.0 + i as f32 * 2.0, end: 3.5 + i as f32 * 2.0, brk: 0 }).collect();
+        let lyrics = "Verso 1:\num dois três\n\nPré-Refrão:\nquatro cinco seis\n\nRefrão:\nsete oito nove\n\nPonte:\ndez onze doze\n";
+        let words = fit_lyrics(&heard, lyrics);
+        let beats: Vec<f32> = (0..60).map(|i| i as f32 * 0.5).collect();
+        let a = Analysis { duration: 28.0, tempo: 120.0, beats, meter: 4, words, ..Default::default() };
+        let (secs, _) = find_sections(&a);
+        let parts: Vec<Part> = secs.iter().map(|s| s.part).filter(|p| *p != Part::Intro && *p != Part::Outro).collect();
+        assert_eq!(parts, vec![Part::Verse, Part::PreChorus, Part::Chorus, Part::Bridge], "{secs:?}");
     }
 
     #[test]
@@ -2763,10 +3474,195 @@ mod tests {
             err += c.abs_diff(n);
         }
         eprintln!("SCORE exact {exact} / {} ; count error {err}", words.len());
+        // where the nearest voice start lies around each word start (−0.5..+0.3 s, 50 ms bins)
+        let mut hist = [0usize; 16];
+        for w in &words {
+            if let Some(o) = on.iter().filter(|o| o.0 > w.start - 0.5 && o.0 < w.start + 0.3).min_by(|a, b| (a.0 - w.start).abs().total_cmp(&(b.0 - w.start).abs())) {
+                hist[(((o.0 - w.start) + 0.5) / 0.05).floor().clamp(0.0, 15.0) as usize] += 1;
+            }
+        }
+        for (k, c) in hist.iter().enumerate() {
+            eprintln!("offset {:+.2} {:>4} {}", -0.5 + k as f32 * 0.05, c, "#".repeat(*c / 2));
+        }
         if std::env::var_os("PALCO_STUDIO_DEBUG").is_some() {
             for w in &words {
                 let inside: Vec<String> = on.iter().filter(|o| o.0 >= w.start - 0.1 && o.0 < w.end).map(|o| format!("{:.2}({:.1})", o.0, o.1)).collect();
                 eprintln!("{:>6.2} {:>6.2} {:<14} {} | {}", w.start, w.end, w.text, syllable_starts(w.text.trim()).len(), inside.join(" "));
+            }
+        }
+    }
+
+    /// How well the words sit on the voice's syllables: as heard, settled, and
+    /// with the right lyrics laid on (old and new way).
+    /// PALCO_STUDIO_DUMP=dir [PALCO_STUDIO_LYRICS=file]
+    #[test]
+    #[ignore]
+    fn dumped_syllable_sync() {
+        let Some(dir) = std::env::var_os("PALCO_STUDIO_DUMP").map(std::path::PathBuf::from) else { return };
+        let voice: Vec<f32> = std::fs::read(dir.join("voice.f32")).unwrap().chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let heard: Vec<Word> = serde_json::from_slice(&std::fs::read(dir.join("words.json")).unwrap()).unwrap();
+        let on = voice_onsets(&voice, 44_100);
+        let score = |name: &str, ws: &[Word]| {
+            let on_start = ws.iter().filter(|w| on.iter().any(|o| (o.0 - w.start).abs() < 0.04)).count();
+            let mut exact = 0;
+            for (i, w) in ws.iter().enumerate() {
+                let end = ws.get(i + 1).map(|x| x.start).unwrap_or(w.end).min(w.end + 0.3);
+                let c = on.iter().filter(|o| o.0 >= w.start - 0.03 && o.0 < end - 0.03).count();
+                exact += (c == syllable_starts(w.text.trim()).len()) as usize;
+            }
+            eprintln!("{name:<22} words {:>4}: start on a syllable {:>4} ({:>3.0} %), syllables all there {:>4} ({:>3.0} %)", ws.len(), on_start, 100.0 * on_start as f32 / ws.len() as f32, exact, 100.0 * exact as f32 / ws.len() as f32);
+        };
+        score("heard", &heard);
+        let mut settled = heard.clone();
+        settle_on_voice(&mut settled, &on);
+        score("heard, settled", &settled);
+        if let Some(f) = std::env::var_os("PALCO_STUDIO_LYRICS") {
+            let lyrics = std::fs::read_to_string(f).unwrap();
+            score("lyrics (old)", &fit_lyrics(&heard, &lyrics));
+            let mut new = fit_lyrics_on(&settled, &lyrics, &on);
+            settle_on_voice(&mut new, &on);
+            score("lyrics (new)", &new);
+        }
+    }
+
+    /// How far the chord changes in the chart are from the model's own
+    /// changes, with parts of the chord finding turned off.
+    /// PALCO_STUDIO_DUMP=dir PALCO_CHORD_MODEL=onnx
+    #[cfg(feature = "studio")]
+    #[test]
+    #[ignore]
+    fn dumped_timing() {
+        let Some(dir) = std::env::var_os("PALCO_STUDIO_DUMP").map(std::path::PathBuf::from) else { return };
+        let raw = |n: &str| std::fs::read(dir.join(n)).unwrap().chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<f32>>();
+        let mix = raw("mix.f32");
+        let m = std::env::var_os("PALCO_CHORD_MODEL").unwrap();
+        let fc = crate::studio_engine::chord_frames(std::path::Path::new(&m), &mix, 44_100, 4).unwrap();
+        // the model's changes: runs of one chord at least 0.5 s long
+        let arg: Vec<usize> = fc.probs.iter().map(|p| (0..25).max_by(|a, b| p[*a].partial_cmp(&p[*b]).unwrap()).unwrap()).collect();
+        let mut runs: Vec<(usize, f32, f32)> = Vec::new();
+        for (i, k) in arg.iter().enumerate() {
+            let t = i as f32 * fc.dt;
+            match runs.last_mut() {
+                Some(r) if r.0 == *k => r.2 = t + fc.dt,
+                _ => runs.push((*k, t, t + fc.dt)),
+            }
+        }
+        runs.retain(|r| r.2 - r.1 >= 0.5 && r.0 < 24);
+        let mut model_changes: Vec<f32> = Vec::new();
+        for w in runs.windows(2) {
+            if w[0].0 != w[1].0 {
+                model_changes.push(w[1].1);
+            }
+        }
+        let dur = mix.len() as f32 / 44_100.0;
+        let (_, beats) = detect_beats(&mix, 44_100);
+        for exp in [0u32, 2, 1] {
+            EXP.store(exp, std::sync::atomic::Ordering::Relaxed);
+            let r = detect_chords_with(&mix, 44_100, &beats, dur, Some(&fc));
+            let ours: Vec<f32> = r.spans.windows(2).filter(|w| (w[0].root, w[0].minor) != (w[1].root, w[1].minor)).map(|w| w[1].start).collect();
+            let d: Vec<f32> = ours.iter().filter_map(|t| model_changes.iter().map(|m| t - m).min_by(|a, b| a.abs().total_cmp(&b.abs()))).filter(|d| d.abs() < 1.2).collect();
+            let mean = d.iter().sum::<f32>() / d.len().max(1) as f32;
+            let early = d.iter().filter(|x| **x < -0.6).count();
+            let late = d.iter().filter(|x| **x > 0.6).count();
+            let mut sorted = d.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let med = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+            // PALCO_LOOP="G,D,A,Bm": changes that do not follow the loop
+            let off_loop = std::env::var("PALCO_LOOP").ok().map(|l| {
+                let lp: Vec<String> = l.split(',').map(|x| x.to_string()).collect();
+                let names: Vec<String> = r.spans.iter().map(|c| chord_name(c, r.key)).collect();
+                let mut seq: Vec<String> = Vec::new();
+                for n in names {
+                    if seq.last() != Some(&n) {
+                        seq.push(n);
+                    }
+                }
+                let bad = seq.windows(2).filter(|w| lp.iter().position(|x| *x == w[0]).map(|i| lp[(i + 1) % lp.len()] != w[1]).unwrap_or(true)).count();
+                format!(", {bad} of {} changes off the loop", seq.len().saturating_sub(1))
+            }).unwrap_or_default();
+            eprintln!("exp {exp}: {} changes, {} near the model's; mean {:+.2} s, median {:+.2} s, {early} more than 0.6 s early, {late} late{off_loop}", ours.len(), d.len(), mean, med);
+        }
+        EXP.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The bass note of each stretch of a dumped recording (the band without
+    /// the voice), to check where the chords really change.
+    /// PALCO_STUDIO_DUMP=dir PALCO_BASS="from,step,count"
+    #[test]
+    #[ignore]
+    fn dumped_bass() {
+        let Some(dir) = std::env::var_os("PALCO_STUDIO_DUMP").map(std::path::PathBuf::from) else { return };
+        let raw = |n: &str| std::fs::read(dir.join(n)).unwrap().chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<f32>>();
+        let (mix, voice) = (raw("mix.f32"), raw("voice.f32"));
+        let band: Vec<f32> = mix.iter().zip(&voice).map(|(a, b)| a - b).collect();
+        let v: Vec<f32> = std::env::var("PALCO_BASS").unwrap().split(',').map(|x| x.parse().unwrap()).collect();
+        let sr = 44_100.0;
+        let names = ["A", "Bb", "B", "C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#"];
+        for i in 0..v[2] as usize {
+            let a = v[0] + i as f32 * v[1];
+            let seg = &band[((a + 0.03) * sr) as usize..((a + v[1] - 0.03) * sr) as usize];
+            let n = seg.len();
+            let mut e = [0.0f32; 12];
+            for (k, ek) in e.iter_mut().enumerate() {
+                // the note in the two lowest octaves (A1..G#3)
+                for oct in [1.0, 2.0, 4.0] {
+                    let f = 55.0 * 2f32.powf(k as f32 / 12.0) * oct;
+                    let w = 2.0 * std::f32::consts::PI * f / sr;
+                    let (mut s1, mut s2) = (0.0f32, 0.0f32);
+                    for (j, x) in seg.iter().enumerate() {
+                        let h = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * j as f32 / n as f32).cos();
+                        let s0 = x * h + 2.0 * w.cos() * s1 - s2;
+                        s2 = s1;
+                        s1 = s0;
+                    }
+                    *ek += (s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).sqrt() / oct;
+                }
+            }
+            let mut o: Vec<usize> = (0..12).collect();
+            o.sort_by(|x, y| e[*y].partial_cmp(&e[*x]).unwrap());
+            eprintln!("{:>7.2} {:>3} {:>3} {:.2}", a, names[o[0]], names[o[1]], e[o[0]] / e[o[1]]);
+        }
+        // the beats found, in the stretch
+        {
+            let (_, beats) = detect_beats(&mix, 44_100);
+            let (t0, t1) = (v[0], v[0] + v[1] * v[2]);
+            let shown: Vec<String> = beats.iter().filter(|b| **b >= t0 && **b <= t1).map(|b| format!("{b:.2}")).collect();
+            eprintln!("beats {}", shown.join(" "));
+        }
+        // PALCO_VOICE=1: the voice level, 10 per second
+        if std::env::var_os("PALCO_VOICE").is_some() {
+            let lv = levels(&voice, 44_100);
+            let (t0, t1) = (v[0], v[0] + v[1] * v[2]);
+            let mut line = String::new();
+            for (i, l) in lv.iter().enumerate() {
+                let t = i as f32 * PEAK_DT;
+                if t < t0 || t > t1 {
+                    continue;
+                }
+                line += &format!("{:>6.2} {:.2} {}\n", t, l, "#".repeat((l * 40.0) as usize));
+            }
+            eprint!("{line}");
+        }
+        // PALCO_CHORD_MODEL: the model's own chord, frame by frame (runs)
+        #[cfg(feature = "studio")]
+        if let Some(m) = std::env::var_os("PALCO_CHORD_MODEL") {
+            let fc = crate::studio_engine::chord_frames(std::path::Path::new(&m), &mix, 44_100, 4).unwrap();
+            let cn = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B"];
+            let name = |k: usize| if k == 24 { "N".to_string() } else if k >= 12 { format!("{}m", cn[k - 12]) } else { cn[k].to_string() };
+            let (t0, t1) = (v[0], v[0] + v[1] * v[2]);
+            let mut run: Option<(usize, f32)> = None;
+            for (i, p) in fc.probs.iter().enumerate() {
+                let t = i as f32 * fc.dt;
+                if t < t0 || t > t1 {
+                    continue;
+                }
+                let k = (0..25).max_by(|a, b| p[*a].partial_cmp(&p[*b]).unwrap()).unwrap();
+                if run.map(|r| r.0) != Some(k) {
+                    if let Some((rk, rt)) = run {
+                        eprintln!("model {:>7.2} {:>7.2} {}", rt, t, name(rk));
+                    }
+                    run = Some((k, t));
+                }
             }
         }
     }
@@ -2781,7 +3677,11 @@ mod tests {
         let mut words: Vec<Word> = serde_json::from_slice(&std::fs::read(dir.join("words.json")).unwrap()).unwrap();
         // PALCO_STUDIO_LYRICS=file: the right lyrics laid over what was heard
         if let Some(f) = std::env::var_os("PALCO_STUDIO_LYRICS") {
-            words = fit_lyrics(&words, &std::fs::read_to_string(f).unwrap());
+            let on = voice_onsets(&voice, 44_100);
+            let mut w = words.clone();
+            settle_on_voice(&mut w, &on);
+            words = fit_lyrics_on(&w, &std::fs::read_to_string(f).unwrap(), &on);
+            settle_on_voice(&mut words, &on);
             for w in &words {
                 if std::env::var_os("PALCO_STUDIO_DEBUG").is_some() {
                     eprintln!("{:>6.2} {:>6.2} {} {}", w.start, w.end, w.brk, w.text);

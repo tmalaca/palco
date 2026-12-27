@@ -133,6 +133,8 @@ fn runtime() -> Result<&'static ort::environment::Environment, String> {
 /// MDX-Net vocal model: the STFT goes in, the voice's STFT comes out.
 pub struct Mdx {
     session: ort::session::Session,
+    /// running on the graphics card
+    card: bool,
     fwd: Arc<dyn Fft<f32>>,
     inv: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
@@ -144,28 +146,34 @@ const DIM_F: usize = 3072;
 const DIM_T: usize = 256;
 
 impl Mdx {
+    /// On the graphics card when there is one (any make, through WebGPU); else,
+    /// or when the card cannot take it, on the processor.
     pub fn load(path: &Path, threads: usize) -> Result<Self, String> {
-        let builder = ort::session::Session::builder(runtime()?)
+        if gpu_choice().is_some() {
+            GPU_USED.store(true, Ordering::Relaxed);
+            match Self::load_on(path, threads, true) {
+                Ok(m) => return Ok(m),
+                Err(e) => eprintln!("voice separation on the graphics card: {e}; using the processor"),
+            }
+        }
+        Self::load_on(path, threads, false)
+    }
+
+    fn load_on(path: &Path, threads: usize, card: bool) -> Result<Self, String> {
+        let mut builder = ort::session::Session::builder(runtime()?)
             .map_err(|e| e.to_string())?
             .with_intra_threads(threads)
             .map_err(|e| e.to_string())?;
-        // on the graphics card when there is one (any make, through WebGPU); else the processor
-        #[cfg(feature = "gpu")]
-        let builder = if gpu_choice().is_some() {
-            GPU_USED.store(true, Ordering::Relaxed);
-            let eps = gpu_providers();
-            match builder.with_execution_providers(eps) {
-                Ok(b) => b,
-                Err(e) => e.recover(),
+        if card {
+            #[cfg(feature = "gpu")]
+            {
+                builder = builder.with_execution_providers(gpu_providers()).map_err(|e| e.to_string())?;
             }
-        } else {
-            builder
-        };
-        let mut builder = builder;
+        }
         let session = builder.commit_from_file(path).map_err(|e| e.to_string())?;
         let mut p = FftPlanner::new();
         let window = (0..N_FFT).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N_FFT as f32).cos()).collect();
-        Ok(Self { session, fwd: p.plan_fft_forward(N_FFT), inv: p.plan_fft_inverse(N_FFT), window })
+        Ok(Self { session, card, fwd: p.plan_fft_forward(N_FFT), inv: p.plan_fft_inverse(N_FFT), window })
     }
 
     fn chunk() -> usize {
@@ -488,6 +496,17 @@ fn gpu_choice() -> Option<i32> {
     None
 }
 
+/// The name of the graphics card the Studio works on; None = the processor.
+/// (Asks the driver, which takes a moment: call it from the background.)
+pub fn card_name() -> Option<String> {
+    let n = gpu_choice()?;
+    #[cfg(feature = "gpu")]
+    if let Some(d) = whisper_rs::vulkan::list_devices().into_iter().find(|d| d.id == n) {
+        return Some(d.name);
+    }
+    Some(format!("GPU {n}"))
+}
+
 /// The graphics card was used in this run of the app.
 static GPU_USED: AtomicBool = AtomicBool::new(false);
 
@@ -670,6 +689,8 @@ pub struct Options {
 pub enum Msg {
     /// what is being done (a Portuguese key) and how far the whole job is (0..1)
     Step(&'static str, f32),
+    /// what it works on: the graphics card's name, or None for the processor
+    Card(Option<String>),
     Done(Box<Result<Analysis, String>>),
 }
 
@@ -696,11 +717,23 @@ fn run(path: &Path, opts: &Options, cancel: &Arc<AtomicBool>, tx: &Sender<Msg>) 
         let _ = tx.send(Msg::Step(k, f));
     };
     step("A ler o ficheiro…", 0.01);
+    let _ = tx.send(Msg::Card(card_name()));
     let (l, r) = decode(path)?;
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16);
     step("A separar a voz…", 0.03);
-    let mut mdx = Mdx::load(&opts.models.join(MODELS[0].0), threads).map_err(|e| crate::tf!("modelo da voz: {e}"))?;
-    let [vl, vr] = mdx.vocals(&l, &r, cancel, |p| step("A separar a voz…", 0.03 + 0.37 * p))?;
+    let voice_model = opts.models.join(MODELS[0].0);
+    let mut mdx = Mdx::load(&voice_model, threads).map_err(|e| crate::tf!("modelo da voz: {e}"))?;
+    let on = |p| step("A separar a voz…", 0.03 + 0.37 * p);
+    let split = match mdx.vocals(&l, &r, cancel, on) {
+        // the card gave up half way (little memory, driver): again on the processor
+        Err(e) if mdx.card && !cancel.load(Ordering::Relaxed) => {
+            eprintln!("voice separation on the graphics card: {e}; using the processor");
+            mdx = Mdx::load_on(&voice_model, threads, false).map_err(|e| crate::tf!("modelo da voz: {e}"))?;
+            mdx.vocals(&l, &r, cancel, on)
+        }
+        other => other,
+    };
+    let [vl, vr] = split?;
     drop(mdx);
     let mix: Vec<f32> = l.iter().zip(&r).map(|(a, b)| (a + b) * 0.5).collect();
     let voice: Vec<f32> = vl.iter().zip(&vr).map(|(a, b)| (a + b) * 0.5).collect();
@@ -787,6 +820,13 @@ fn find_program(name: &str, folders: impl Iterator<Item = PathBuf>) -> Option<Pa
     folders.filter(|d| d.is_absolute()).map(|d| d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))).find(|f| f.is_file())
 }
 
+/// The lines a program writes. A line that isn't valid UTF-8 comes with marks in
+/// place of the bad letters, instead of ending the reading there.
+pub(crate) fn lines_lossy(r: impl Read) -> impl Iterator<Item = String> {
+    use std::io::BufRead;
+    std::io::BufReader::new(r).split(b'\n').map_while(Result::ok).map(|l| String::from_utf8_lossy(&l).into_owned())
+}
+
 /// Fetch the sound of a web video (YouTube and many other sites) into `out_dir`.
 pub fn fetch_link(url: String, out_dir: PathBuf, cancel: Arc<AtomicBool>) -> Receiver<LinkMsg> {
     let (tx, rx) = channel();
@@ -799,7 +839,9 @@ pub fn fetch_link(url: String, out_dir: PathBuf, cancel: Arc<AtomicBool>) -> Rec
             let js = js_runtime();
             std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
             let _ = tx.send(LinkMsg::Step(tr("A buscar o áudio…").into(), 0.3));
-            let mut child = std::process::Command::new(&exe)
+            let mut child = crate::webimport::quiet_command(&exe)
+                // on Windows it would otherwise write accents in the system's old code page
+                .args(["--encoding", "utf-8"])
                 .args(["--no-playlist", "--newline", "--progress", "--no-colors", "--windows-filenames", "--write-description"])
                 .args(js.iter().flat_map(|j| ["--js-runtimes", j.as_str()]))
                 .args(["-f", "bestaudio[ext=m4a]/bestaudio[ext=mp3]/best[ext=mp4]/bestaudio/best"])
@@ -822,8 +864,7 @@ pub fn fetch_link(url: String, out_dir: PathBuf, cancel: Arc<AtomicBool>) -> Rec
             for (k, s) in lines.into_iter().enumerate() {
                 let ltx = ltx.clone();
                 std::thread::spawn(move || {
-                    use std::io::BufRead;
-                    for l in std::io::BufReader::new(s).lines().map_while(Result::ok) {
+                    for l in lines_lossy(s) {
                         let _ = ltx.send((k == 0, l));
                     }
                 });
@@ -925,6 +966,14 @@ mod link_tests {
         assert!(is_link("https://www.youtube.com/watch?v=abc123"));
         assert!(!is_link("ficheiro.mp3"));
         assert!(!is_link("https://a b"));
+    }
+
+    /// An accent in the old Windows code page must not hide the lines after it.
+    #[test]
+    fn a_badly_written_accent_does_not_stop_the_reading() {
+        let l: Vec<String> = lines_lossy(&b"Ambr\xf3sio.m4a\r\n[download] 100%\r\n"[..]).collect();
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[1].trim(), "[download] 100%");
     }
 
     /// Needs the internet and yt-dlp: PALCO_LINK_TEST=<url>

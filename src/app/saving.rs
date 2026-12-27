@@ -97,6 +97,7 @@ impl PalcoApp {
     pub(super) fn replace_joined(&mut self, joined: Library, now: f64) {
         let active = self.active_set.and_then(|i| self.lib.sets.get(i)).map(|s| s.uid.clone());
         self.lib = joined;
+        self.sheet.forget(); // files may have come with it
         self.dirty = true;
         self.desk.inspection = None;
         // sets may have come, gone or changed places

@@ -78,7 +78,7 @@ impl PalcoApp {
                 }
             }
             if !above && ui.button(tr("Converter acordes por cima")).on_hover_text(tr("Passa acordes escritos na linha de cima para dentro da letra")).clicked() {
-                self.editor_text = song::convert_chords_over_lyrics(&self.editor_text);
+                self.editor_text = crate::overlyrics::convert_chords_over_lyrics(&self.editor_text);
             }
             if !self.editor_drag {
                 let (label, tip) = if above {

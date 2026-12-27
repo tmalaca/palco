@@ -1,8 +1,8 @@
 [package]
 name = "palco"
-version = "0.5.9-beta.1"
+version = "0.7.3-beta.1"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
 license = "MIT"
 
@@ -43,12 +43,14 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis", "flac", "aac", "isomp4"] }
 # Studio: spectra for tempo, chords and parts (pure Rust).
 rustfft = "6"
+# Every network of this device: the sync also goes over a USB cable.
+if-addrs = "0.16"
 rusqlite = { version = "0.44.0", features = ["bundled", "serialize"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # MIDI pedals and keyboards on computers and iPhone/iPad (Android uses its own MIDI service).
 midir = "0.11"
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
 
 # Studio on computers: voice separation (ONNX Runtime) and sung words (whisper.cpp),
 # native file dialogs.
@@ -67,6 +69,21 @@ jni = "0.21"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
+
+[target."cfg(windows)".dependencies]
+tao = "0.38.0"
+wry = "0.58.2"
+# the ad blocker of the small browser window (the same versions wry uses)
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# Optimised even while developing: an unoptimised egui drops frames.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 opt-level = 2
@@ -124,4 +141,4 @@ theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
 [package.metadata.android.application.activity]
 orientation = "unspecified"
 # Keep the app running (instead of restarting it) when a tablet rotates, docks a keyboard or changes size.
-config_changes = "orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density|navigation"
+config_changes = "orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density|navigation|fontScale|locale|layoutDirection|touchscreen|mcc|mnc|colorMode|fontWeightAdjustment"

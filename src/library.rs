@@ -144,6 +144,8 @@ pub struct Settings {
     // Chord diagrams: 0 guitar, 1 ukulele, 2 piano, 3 cavaquinho, 4 mandolin (OpenSong instrument list)
     pub diagram_instrument: usize,
     pub show_diagrams_bar: bool,
+    // Tablature in the charts (hidden, only its chords are shown)
+    pub show_tabs: bool,
     // Tuner / tone generator reference A4
     pub reference_hz: f32,
     // Bottom bar with set position and section shortcuts (always shown while a set plays)
@@ -261,6 +263,7 @@ impl Default for Settings {
             follow_flow: true,
             diagram_instrument: 0,
             show_diagrams_bar: false,
+            show_tabs: true,
             reference_hz: 440.0,
             show_live_bar: false,
             accent_bar: true,
@@ -693,7 +696,7 @@ impl Library {
         if matches!(kind, crate::sheet::FileKind::Pdf | crate::sheet::FileKind::Image) {
             // first sheet on a song without a chart of its own: show it
             let p = song::parse(&song.text);
-            if p.blocks.iter().all(|b| !matches!(b, song::Block::Line(_))) {
+            if p.blocks.iter().all(|b| !matches!(b, song::Block::Line(_) | song::Block::Tab(_))) {
                 song.sheet = true;
             }
         }

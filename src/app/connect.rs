@@ -5,6 +5,7 @@
 //! library (SongbookPro "Backup & Sync", "Sync.WebDav").
 
 use super::leader::Leader;
+use super::nets::{device_label, Found, Net};
 use super::panels::primary_button;
 use super::*;
 use crate::cloud::{self, Dav};
@@ -12,7 +13,7 @@ use crate::sync::{self, file_name};
 use serde::{Deserialize, Serialize};
 use std::net::UdpSocket;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub const BEACON_PORT: u16 = 48730;
 pub const LINK_PORT: u16 = 48731;
@@ -44,10 +45,12 @@ pub(crate) struct ConnState {
     pub last_sent: Option<BandState>,
     pub inbox: Option<Receiver<BandState>>,
     pub follower_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
-    pub leaders: Arc<Mutex<Vec<(String, String, f64)>>>,
-    /// computers offering to sync (name, address, last heard)
-    pub computers: Arc<Mutex<Vec<(String, String, f64)>>>,
-    beacon_listen: bool,
+    pub leaders: Found,
+    /// computers offering to sync
+    pub computers: Found,
+    pub(super) beacon_listen: bool,
+    /// this device's networks and when they were looked up
+    pub(super) nets: Option<(std::time::Instant, Vec<Net>)>,
     pub ip_text: String,
     pub take_songs: bool,
     /// how much came since following began (`MAX_TAKEN`)
@@ -100,9 +103,6 @@ pub fn local_ip() -> Option<String> {
 /// New songs taken from a leader before asking again: 5 MB, or 300 songs.
 const MAX_TAKEN: usize = 5 << 20;
 
-/// Keeps a noisy network from filling the list.
-const MAX_LEADERS: usize = 32;
-
 /// Transposition that makes `own` (the follower's version of the song) sound in the key
 /// the leader is playing. Both versions may be written in different keys.
 pub fn follow_transpose(leader: &str, leader_shift: i32, own: &str) -> i32 {
@@ -112,41 +112,6 @@ pub fn follow_transpose(leader: &str, leader_shift: i32, own: &str) -> i32 {
         (Some(l), Some(o)) if l != o => (l + leader_shift - o + 6).rem_euclid(12) - 6,
         _ => leader_shift,
     }
-}
-
-/// Listen for leaders' and sync computers' announcements.
-fn listen_beacons(leaders: Arc<Mutex<Vec<(String, String, f64)>>>, syncs: Arc<Mutex<Vec<(String, String, f64)>>>) {
-    std::thread::spawn(move || {
-        let Ok(sock) = UdpSocket::bind(("0.0.0.0", BEACON_PORT)) else { return };
-        let start = std::time::Instant::now();
-        let mut buf = [0u8; 512];
-        while let Ok((n, from)) = sock.recv_from(&mut buf) {
-            let msg = String::from_utf8_lossy(&buf[..n]).to_string();
-            let mut it = msg.splitn(3, ' ');
-            let list = match it.next() {
-                Some("PALCO1") => &leaders,
-                Some(crate::lan::BEACON) => &syncs,
-                _ => continue,
-            };
-            let Some(port) = it.next().and_then(|p| p.parse::<u16>().ok()) else { continue };
-            let name = it.next().unwrap_or(tr("Líder")).to_string();
-            let addr = format!("{}:{port}", from.ip());
-            let t = start.elapsed().as_secs_f64();
-            if let Ok(mut l) = list.lock() {
-                // they announce themselves every 2 s
-                l.retain(|x| t - x.2 < 15.0);
-                let full = l.len() >= MAX_LEADERS;
-                match l.iter_mut().find(|x| x.1 == addr) {
-                    Some(x) => {
-                        x.0 = name;
-                        x.2 = t;
-                    }
-                    None if full => {}
-                    None => l.push((name, addr, t)),
-                }
-            }
-        }
-    });
 }
 
 // ------------------------------------------------------------ MIDI messages
@@ -336,14 +301,6 @@ impl PalcoApp {
         }
     }
 
-    /// Start hearing the other devices' announcements (once).
-    pub(super) fn listen_for_devices(&mut self) {
-        if !self.conn.beacon_listen && !self.shot_mode {
-            self.conn.beacon_listen = true;
-            listen_beacons(self.conn.leaders.clone(), self.conn.computers.clone());
-        }
-    }
-
     fn follow(&mut self, st: BandState, now: f64) {
         self.conn.status = crate::tf!("A seguir {}", if st.from.is_empty() { tr("o líder") } else { &st.from });
         if let Some((at, m)) = &st.msg {
@@ -396,7 +353,7 @@ impl PalcoApp {
         self.page = st.page;
         self.sheet.half = st.half;
         if (self.scroll_offset - st.scroll).abs() > 5.0 {
-            self.set_scroll = Some(st.scroll);
+            self.scroll_to = Some(st.scroll);
         }
     }
 
@@ -415,11 +372,11 @@ impl PalcoApp {
                     self.band_lead(now);
                 }
                 group_label(ui, tr("Seguir um líder"));
-                self.listen_for_devices();
-                let leaders = self.conn.leaders.lock().map(|l| l.clone()).unwrap_or_default();
+                self.listen_for_devices(ui.ctx());
+                let leaders = self.conn.leaders_near();
                 let mut pick = None;
-                for (name, addr, _) in &leaders {
-                    if menu_row(ui, &format!("{name}  ({addr})"), tr("Seguir")).clicked() {
+                for (name, addr, usb) in &leaders {
+                    if menu_row(ui, &device_label(name, addr, *usb), tr("Seguir")).clicked() {
                         pick = Some(addr.clone());
                     }
                 }

@@ -20,7 +20,7 @@ impl PalcoApp {
         let mut close = false;
         let head_h = 60.0;
         let foot_h = if wide { 56.0 } else { 0.0 };
-        egui::Area::new(Id::new("songs_menu")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+        let menu = egui::Area::new(Id::new("songs_menu")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
             ui.set_clip_rect(rect);
             ui.set_opacity(t);
             let cr = if wide { 18 } else { 0 };
@@ -232,6 +232,7 @@ impl PalcoApp {
                 self.library_list(ui, now, wide, &mut close, fav_only);
             }
         });
+        anim::pop(ctx, menu.response.layer_id, egui::Vec2::ZERO);
         if close {
             self.songs_open = false;
         }
@@ -616,17 +617,8 @@ impl PalcoApp {
         }
         if save {
             let text = self.lib.set_overview(si);
-            let msg = match &self.export_dir {
-                Some(dir) => {
-                    let path = dir.join(format!("{}.txt", library::safe_file_name(&self.lib.sets[si].name)));
-                    match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, text)) {
-                        Ok(_) => crate::tf!("Guardado em {}", path.display()),
-                        Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                    }
-                }
-                None => tr("Sem pasta para guardar").to_string(),
-            };
-            self.toast(msg, now);
+            let name = format!("{}.txt", library::safe_file_name(&self.lib.sets[si].name));
+            self.save_text_as(&name, &text, "text/plain", now);
         }
         if pack {
             self.save_bundle(si, now);

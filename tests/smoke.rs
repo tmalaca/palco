@@ -8,7 +8,8 @@ use palco::{app::PalcoApp, library::Library, Launch};
 use std::path::{Path, PathBuf};
 
 /// No screen here may use the microphone, MIDI or the network.
-const SCREENS: [&str; 38] = [
+const SCREENS: [&str; 43] = [
+    "import", "lyricsadd", "webrefused", "tab", "tabpages",
     "importsets", "editorinline",
     "keypick","editordrag","setpick","about","home","check","live","rehearse","sync","language",
     "", "songs", "sets", "folder", "groups", "artist", "settings", "style", "chords", "profiles", "cloud", "trash", "history", "replace", "stage",
@@ -29,7 +30,7 @@ fn every_screen_draws(name: &str, size: [f32; 2], half: usize) {
 
 fn draw(name: &str, size: [f32; 2], screens: &[&str]) {
     for open in screens.iter().copied() {
-        let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: Some(open.to_string()) };
+        let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: Some(open.to_string()), files: Vec::new() };
         let b = Harness::builder().with_size(vec2(size[0], size[1]));
         let mut h = renderer(b).build_eframe(|cc| PalcoApp::new(cc, launch));
         h.run_steps(10);
@@ -68,7 +69,7 @@ fn screens_on_a_phone_2() {
 
 /// Start the app for real on `dir` (its data and its exports), never on the person's folders.
 fn start(dir: &Path, shot: &str) {
-    let launch = Launch { data_dir: Some(dir.join("dados")), export_dir: Some(dir.join("copias")), login_file: None, screenshot: None, open: None };
+    let launch = Launch { data_dir: Some(dir.join("dados")), export_dir: Some(dir.join("copias")), login_file: None, screenshot: None, open: None, files: Vec::new() };
     let mut h = renderer(Harness::builder().with_size(vec2(430.0, 900.0))).build_eframe(|cc| PalcoApp::new(cc, launch));
     h.run_steps(10);
     save_shot(&h.render().expect("drawn off-screen"), shot);

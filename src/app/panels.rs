@@ -60,6 +60,7 @@ impl PalcoApp {
             Panel::Profiles => tr("Perfis"),
             Panel::PdfSet => tr("Criar alinhamento"),
             Panel::ImportSets => tr("Alinhamentos do ficheiro"),
+            Panel::LyricsOnly => tr("Só a letra"),
         };
         let done = modal_frame(ctx, title, |ui| match panel {
             Panel::Share => self.share_panel(ui, now),
@@ -82,6 +83,7 @@ impl PalcoApp {
             Panel::Messages => self.messages_panel(ui, now),
             Panel::Editor => self.editor_panel(ui, now),
             Panel::Import => self.import_panel(ui, now),
+            Panel::LyricsOnly => self.lyrics_only_panel(ui, now),
             Panel::PdfSet => self.pdf_set_panel(ui, now),
             Panel::ImportSets => self.import_sets_panel(ui, now),
             Panel::ConfirmDelete(id) => self.confirm_delete(ui, id, now),
@@ -151,27 +153,15 @@ impl PalcoApp {
             self.toast(c, now);
         }
         group_label(ui, tr("Exportar ficheiro"));
-        let mut saved: Option<String> = None;
         for (label, ext, body) in [
             (tr("Guardar .onsong"), "onsong", song.text.clone()),
             (tr("Guardar .chordpro"), "chordpro", song::to_chordpro(&song.text)),
             (tr("Guardar .txt (só letra)"), "txt", song::to_plain_lyrics(&song.text)),
         ] {
             if menu_row(ui, label, "").clicked() {
-                saved = Some(match &self.export_dir {
-                    Some(dir) => {
-                        let path = dir.join(format!("{}.{ext}", library::safe_file_name(&title)));
-                        match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, body)) {
-                            Ok(_) => crate::tf!("Guardado em {}", path.display()),
-                            Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                        }
-                    }
-                    None => tr("Sem pasta para guardar").to_string(),
-                });
+                let mime = if ext == "txt" { "text/plain" } else { "application/octet-stream" };
+                self.save_text_as(&format!("{}.{ext}", library::safe_file_name(&title)), &body, mime, now);
             }
-        }
-        if let Some(s) = saved {
-            self.toast(s, now);
         }
         self.share_extras(ui, now);
         group_label(ui, tr("Alinhamento"));
@@ -299,6 +289,8 @@ impl PalcoApp {
                 }
                 if ui.button(tr("Voltar ao início")).clicked() {
                     self.set_scroll = Some(0.0);
+                    self.page = 0;
+                    self.sheet.half = false;
                     self.auto.running = false;
                 }
             });
@@ -328,6 +320,11 @@ impl PalcoApp {
                 ))
                 .size(12.0)
                 .color(DARK_LABEL),
+            );
+            ui.label(
+                RichText::new(tr("Nos modos Páginas e Palco, as páginas viram sozinhas nesse mesmo tempo."))
+                    .size(12.0)
+                    .color(DARK_LABEL),
             );
         });
         if toggle_row(ui, tr("Sem duração: usar a duração da faixa de acompanhamento"), &mut self.lib.settings.autoscroll_track) {
@@ -380,6 +377,9 @@ impl PalcoApp {
         ] {
             menu_row(ui, k, a);
         }
+        if cfg!(not(any(target_os = "android", target_os = "ios"))) {
+            menu_row(ui, "F11", tr("Ecrã inteiro"));
+        }
         group_label(ui, tr("Deslocamento por toque"));
         let mut p = self.lib.settings.scroll_percentage;
         ui.add(egui::Slider::new(&mut p, 0.25..=1.0).text(tr("do ecrã")).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
@@ -409,6 +409,9 @@ impl PalcoApp {
         if menu_row(ui, tr("Nova música"), "›").clicked() {
             self.begin_edit(None);
         }
+        if menu_row(ui, tr("Nova música só com a letra (sem acordes)"), "›").clicked() {
+            self.panel = Some(Panel::LyricsOnly);
+        }
         if menu_row(ui, tr("Editar música atual"), "›").clicked() && self.current.is_some() {
             self.begin_edit(self.current);
         }
@@ -416,7 +419,7 @@ impl PalcoApp {
             self.panel = Some(Panel::WebImport);
         }
         if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
-            self.start_pick(super::media::PickFor::NewSongs);
+            self.start_pick(super::files::PickFor::NewSongs);
         }
         #[cfg(feature = "studio")]
         self.studio_row(ui);
@@ -446,7 +449,8 @@ impl PalcoApp {
         if toggle_row(ui, tr("Barra de baixo (secções e posição)"), &mut self.lib.settings.show_live_bar) {
             self.dirty = true;
         }
-        if toggle_row(ui, tr("Barra de acentos ao escrever (ç, ã, é…)"), &mut self.lib.settings.accent_bar) {
+        // Android's own keyboard has the accents, and the bar never shows there.
+        if !crate::ime::available() && toggle_row(ui, tr("Barra de acentos ao escrever (ç, ã, é…)"), &mut self.lib.settings.accent_bar) {
             self.dirty = true;
         }
         if toggle_row(ui, tr("Mostrar a música seguinte na barra de baixo"), &mut self.lib.settings.show_next_song) {
@@ -556,6 +560,7 @@ impl PalcoApp {
                 group_label(ui, tr("Mostrar"));
                 segmented(ui, &[tr("Letra e acordes"), tr("Só a letra"), tr("Só os acordes")], &mut st.show_mode, w);
                 toggle_row(ui, tr("Cor de fundo no refrão, ponte e pré-refrão"), &mut st.section_colors);
+                toggle_row(ui, tr("Mostrar tablaturas"), &mut st.show_tabs);
                 group_label(ui, tr("Posição dos acordes"));
                 let mut p = if st.chord_position == ChordPosition::Above { 0 } else { 1 };
                 segmented(ui, &[tr("Por cima"), tr("Na linha")], &mut p, w);
@@ -654,7 +659,7 @@ impl PalcoApp {
     }
 
     /// The key now (big), − / + a half step, and the twelve keys to pick
-    /// from (the song's own key first); used in Style ▸ Key and when the key
+    /// from (the song's own key first); used in Style › Key and when the key
     /// in the song's header is touched.
     pub(super) fn key_choice(&mut self, ui: &mut Ui) {
         let Some(song) = self.current_song() else { return };
@@ -1001,12 +1006,16 @@ impl PalcoApp {
             self.begin_edit(None);
             return;
         }
+        if menu_row(ui, tr("Só a letra (sem acordes)"), "›").clicked() {
+            self.panel = Some(Panel::LyricsOnly);
+            return;
+        }
         if menu_row(ui, tr("Importar da internet"), "›").clicked() {
             self.panel = Some(Panel::WebImport);
             return;
         }
         if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
-            self.start_pick(super::media::PickFor::NewSongs);
+            self.start_pick(super::files::PickFor::NewSongs);
             return;
         }
         #[cfg(feature = "studio")]
@@ -1029,7 +1038,7 @@ impl PalcoApp {
                 if t.is_empty() {
                     continue;
                 }
-                let t = if self.import_convert { song::convert_chords_over_lyrics(t) } else { t.to_string() };
+                let t = if self.import_convert { crate::overlyrics::convert_chords_over_lyrics(t) } else { t.to_string() };
                 last = Some(self.lib.add_song(t + "\n"));
                 n += 1;
             }

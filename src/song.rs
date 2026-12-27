@@ -2,6 +2,7 @@
 //! transposition, capo and chord display styles.
 
 use crate::i18n::tr;
+use crate::tab::{is_tab_line, only_chords, Tab};
 use serde::{Deserialize, Serialize};
 
 pub const SHARPS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -118,10 +119,26 @@ pub struct Line {
     pub fmt: LineFmt,
 }
 
+impl Line {
+    /// Chords with only playing marks between them ("Am F x2", "| C | G |"):
+    /// the marks belong beside the chords, they are not words to sing.
+    pub fn only_marks(&self) -> bool {
+        let mut words = self.segs.iter().flat_map(|(_, t)| t.split_whitespace()).peekable();
+        self.segs.iter().any(|(c, _)| c.is_some()) && words.peek().is_some() && words.all(is_play_mark)
+    }
+}
+
+/// A repeat count, bar line or beat mark written among chords.
+fn is_play_mark(w: &str) -> bool {
+    crate::formats::only_counts(w) || w.chars().all(|c| matches!(c, '|' | ':' | '/' | '-' | '%'))
+}
+
 #[derive(Clone, Debug)]
 pub enum Block {
     Section(String),
     Line(Line),
+    /// Tablature: the lines of a staff, kept as they are.
+    Tab(Tab),
     Comment(String),
     Blank,
 }
@@ -256,9 +273,27 @@ pub fn parse(text: &str) -> Parsed {
     let mut header_lines = 0usize; // title + artist slots
     let mut in_header = true;
 
-    for raw in text.lines() {
+    let mut lines = text.lines().peekable();
+    // chords read from the line right above a staff
+    let mut above: Vec<(usize, String)> = Vec::new();
+    while let Some(raw) = lines.next() {
         let line = raw.trim_end();
         let trimmed = line.trim();
+
+        if is_tab_line(line) {
+            in_header = false;
+            match blocks.last_mut() {
+                Some(Block::Tab(t)) if above.is_empty() && !t.ends_before(line) => t.lines.push(line.to_string()),
+                _ => blocks.push(Block::Tab(Tab { chords: std::mem::take(&mut above), lines: vec![line.to_string()] })),
+            }
+            continue;
+        }
+        if lines.peek().is_some_and(|n| is_tab_line(n)) {
+            if let Some(c) = only_chords(line) {
+                above = c;
+                continue;
+            }
+        }
 
         // ChordPro directive
         if trimmed.starts_with('{') && trimmed.ends_with('}') {
@@ -285,6 +320,7 @@ pub fn parse(text: &str) -> Parsed {
                     blocks.push(Block::Section(if v.trim().is_empty() { "Bridge".into() } else { v.trim().into() }))
                 }
                 "eoc" | "end_of_chorus" | "eov" | "end_of_verse" | "eob" | "end_of_bridge" => {}
+                "sot" | "start_of_tab" | "eot" | "end_of_tab" => {}
                 _ => {
                     apply_meta(&mut meta, &k, v);
                 }
@@ -294,7 +330,8 @@ pub fn parse(text: &str) -> Parsed {
         }
 
         if trimmed.is_empty() {
-            if header_lines > 0 {
+            // after {title: …} too: the first lines are not the artist
+            if header_lines > 0 || !meta.title.is_empty() {
                 in_header = false;
             }
             if !matches!(blocks.last(), Some(Block::Blank) | None) {
@@ -492,16 +529,41 @@ pub fn parse_chord(raw: &str) -> Option<Chord> {
     if !s.starts_with(|c: char| c.is_ascii_uppercase()) {
         return None;
     }
+    // Cifra Club writes "Bº" (the ordinal sign) and "E7(13–)" as well
+    let suffix = suffix.replace('º', "°").replace(['–', '−'], "-");
     // A chord suffix only uses chord-quality letters, digits and signs.
     if let Some(f) = suffix.chars().next() {
-        if f.is_alphabetic() && !"mMadsu".contains(f) {
+        if f.is_ascii_alphabetic() && !"mMadsu".contains(f) {
             return None;
         }
     }
-    if !suffix.chars().all(|c| "mMajdinsugaoh+-#b°ø()0123456789^Δ".contains(c)) {
+    if !suffix.chars().all(|c| "mMajdinsugaoh+-#b°ø()0123456789^Δ/".contains(c)) || !is_quality(&suffix) {
+        return None;
+    }
+    // "G6/9", "A7/4", "C7(9/#11)": a slash inside the suffix leads to another number
+    if suffix.split('/').skip(1).any(|p| !p.starts_with(|c: char| c.is_ascii_digit() || "#b+-(".contains(c)) || !p.contains(|c: char| c.is_ascii_digit())) {
         return None;
     }
     Some(Chord { root, acc, suffix, bass })
+}
+
+/// Are the letters of a chord suffix whole chord words ("m", "maj", "sus"…)?
+/// "Assim", "Duas" or "Cama" alone on a line are lyrics, not chords.
+fn is_quality(suffix: &str) -> bool {
+    const WORDS: [&str; 16] = ["maj", "Maj", "min", "Min", "dim", "aug", "aum", "sus", "add", "no", "mi", "Mi", "m", "M", "b", "h"];
+    // short forms that only make sense before a number ("ma7", "s4", "j7")
+    const BEFORE_NUMBER: [&str; 5] = ["ma", "Ma", "a", "s", "j"];
+    let mut s = suffix;
+    while let Some(c) = s.chars().next() {
+        if !c.is_ascii_alphabetic() {
+            s = &s[c.len_utf8()..];
+            continue;
+        }
+        let number = |w: &&&str| s.strip_prefix(**w).is_some_and(|r| r.starts_with(|d: char| d.is_ascii_digit() || d == '('));
+        let Some(w) = BEFORE_NUMBER.iter().find(number).or_else(|| WORDS.iter().find(|w| s.starts_with(**w))) else { return false };
+        s = &s[w.len()..];
+    }
+    true
 }
 
 pub fn is_minor_suffix(suffix: &str) -> bool {
@@ -720,69 +782,6 @@ pub fn is_chord_line(line: &str) -> bool {
         })
 }
 
-/// Convert "chords on the line above the lyrics" into inline [chords].
-pub fn convert_chords_over_lyrics(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        let l = lines[i];
-        if let Some(chords) = crate::formats::counted_chords(l).filter(|_| !l.contains('[')) {
-            out.push(chords);
-            i += 1;
-        } else if is_chord_line(l) && !l.contains('[') {
-            let next = lines.get(i + 1).copied().unwrap_or("");
-            let lyric_next = !next.trim().is_empty() && !is_chord_line(next) && !is_section_label(next) && !next.contains('[') && crate::formats::counted_chords(next).is_none();
-            // chord positions in chars
-            let mut chords: Vec<(usize, String)> = Vec::new();
-            let chars: Vec<char> = l.chars().collect();
-            let mut j = 0;
-            while j < chars.len() {
-                if chars[j].is_whitespace() {
-                    j += 1;
-                    continue;
-                }
-                let start = j;
-                let mut w = String::new();
-                while j < chars.len() && !chars[j].is_whitespace() {
-                    w.push(chars[j]);
-                    j += 1;
-                }
-                chords.push((start, w));
-            }
-            if lyric_next {
-                let mut lyric: Vec<char> = next.chars().collect();
-                let max_pos = chords.last().map(|c| c.0).unwrap_or(0);
-                while lyric.len() < max_pos {
-                    lyric.push(' ');
-                }
-                let mut res = String::new();
-                let mut ci = 0;
-                for (p, ch) in lyric.iter().enumerate() {
-                    while ci < chords.len() && chords[ci].0 == p {
-                        res.push_str(&format!("[{}]", chords[ci].1));
-                        ci += 1;
-                    }
-                    res.push(*ch);
-                }
-                while ci < chords.len() {
-                    res.push_str(&format!("[{}]", chords[ci].1));
-                    ci += 1;
-                }
-                out.push(res.trim_end().to_string());
-                i += 2;
-            } else {
-                out.push(chords.iter().map(|(_, c)| format!("[{c}] ")).collect::<String>().trim_end().to_string());
-                i += 1;
-            }
-        } else {
-            out.push(l.to_string());
-            i += 1;
-        }
-    }
-    out.join("\n")
-}
-
 /// Export as ChordPro.
 pub fn to_chordpro(text: &str) -> String {
     let p = parse(text);
@@ -808,6 +807,7 @@ pub fn to_chordpro(text: &str) -> String {
             Block::Section(s) => out += &format!("{{comment: {s}}}\n"),
             Block::Comment(s) => out += &format!("{{comment: {s}}}\n"),
             Block::Blank => out.push('\n'),
+            Block::Tab(t) => out += &t.to_chordpro(),
             Block::Line(l) => {
                 for (c, t) in &l.segs {
                     if let Some(c) = c {
@@ -831,6 +831,7 @@ pub fn to_plain_lyrics(text: &str) -> String {
             Block::Section(s) => out += &format!("{s}:\n"),
             Block::Comment(s) => out += &format!("({s})\n"),
             Block::Blank => out.push('\n'),
+            Block::Tab(_) => {}
             Block::Line(l) => {
                 let t: String = l.segs.iter().map(|(_, t)| t.as_str()).collect();
                 if !t.trim().is_empty() {
@@ -843,107 +844,19 @@ pub fn to_plain_lyrics(text: &str) -> String {
     out
 }
 
-/// Short names a section answers to in a `Flow:` line: its own name, "V1", "C", "B",
-/// "PC", "I", "E", "T" (English OnSong style) and the Portuguese chips ("R", "P", "In", "F").
-pub fn flow_aliases(name: &str) -> Vec<String> {
-    let lower = name.trim().to_lowercase();
-    let num: String = lower.chars().filter(|c| c.is_ascii_digit()).collect();
-    let mut v = vec![lower.clone(), lower.replace(' ', "")];
-    let mut add = |bases: &[&str]| {
-        for b in bases {
-            v.push(format!("{b}{num}"));
-        }
-    };
-    if lower.starts_with("verse") || lower.starts_with("verso") || lower.starts_with("couplet") || lower.starts_with("estrofa") {
-        add(&["v"]);
-    } else if lower.starts_with("pre") || lower.starts_with("pré") {
-        add(&["pc", "pr", "pre"]);
-    } else if lower.starts_with("chorus") || lower.starts_with("refr") || lower.starts_with("coro") || lower.starts_with("estribillo") {
-        add(&["c", "r", "ch"]);
-    } else if lower.starts_with("bridge") || lower.starts_with("pont") || lower.starts_with("puente") {
-        add(&["b", "p", "br"]);
-    } else if lower.starts_with("intro") {
-        add(&["i", "in"]);
-    } else if lower.starts_with("outro") || lower.starts_with("fin") || lower.starts_with("ending") {
-        add(&["e", "o", "f"]);
-    } else if lower.starts_with("tag") {
-        add(&["t"]);
-    } else if lower.starts_with("interl") {
-        add(&["il"]);
-    }
-    v
-}
-
-/// The section order written in the song's `Flow:` line, if any.
-pub fn flow_of(p: &Parsed) -> Option<String> {
-    p.meta.extra.iter().find(|(k, _)| k.eq_ignore_ascii_case("flow")).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty())
-}
-
-/// Rebuild the song in the order given by its `Flow:` line (sections can repeat;
-/// sections not named are left out; lines before the first section stay first).
-/// Returns None when there is no flow, nothing in it matches or it is absurdly long (the
-/// song may come from another device or a web page).
-pub fn apply_flow(p: &Parsed) -> Option<Parsed> {
-    let flow = flow_of(p)?;
-    let mut pre: Vec<Block> = Vec::new();
-    let mut secs: Vec<(String, Vec<Block>)> = Vec::new();
-    for b in &p.blocks {
-        match b {
-            Block::Section(n) => secs.push((n.clone(), vec![b.clone()])),
-            _ => match secs.last_mut() {
-                Some(s) => s.1.push(b.clone()),
-                None => pre.push(b.clone()),
-            },
-        }
-    }
-    const MAX_SIZE: usize = 2 << 20; // bytes, more or less
-    let size = |b: &Block| match b {
-        Block::Line(l) => 64 + l.segs.iter().map(|(c, t)| 48 + c.as_ref().map_or(0, |c| c.len()) + t.len()).sum::<usize>(),
-        Block::Section(t) | Block::Comment(t) => 64 + t.len(),
-        Block::Blank => 64,
-    };
-    let sizes: Vec<usize> = secs.iter().map(|(_, body)| body.iter().map(size).sum()).collect();
-    let mut total = 0;
-    let names: Vec<_> = secs.iter().map(|(n, _)| flow_aliases(n)).collect();
-    let mut blocks = pre;
-    let mut matched = 0;
-    for tok in flow.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).take(500) {
-        let t = tok.to_lowercase();
-        if let Some(i) = names.iter().position(|n| n.contains(&t)) {
-            let body = &secs[i].1;
-            total += sizes[i];
-            if total > MAX_SIZE {
-                return None;
-            }
-            matched += 1;
-            if !matches!(blocks.last(), Some(Block::Blank) | None) {
-                blocks.push(Block::Blank);
-            }
-            let mut body = body.clone();
-            while matches!(body.last(), Some(Block::Blank)) {
-                body.pop();
-            }
-            blocks.extend(body);
-        }
-    }
-    if matched == 0 {
-        return None;
-    }
-    Some(Parsed { meta: p.meta.clone(), blocks })
-}
-
 /// Every distinct chord in the song, in order of first appearance.
 pub fn chords_in(p: &Parsed) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for b in &p.blocks {
-        if let Block::Line(l) = b {
-            for (c, _) in &l.segs {
-                if let Some(c) = c {
-                    let c = c.trim().to_string();
-                    if parse_chord(&c).is_some() && !out.contains(&c) {
-                        out.push(c);
-                    }
-                }
+        let found: Vec<&String> = match b {
+            Block::Line(l) => l.segs.iter().filter_map(|(c, _)| c.as_ref()).collect(),
+            Block::Tab(t) => t.chords.iter().map(|(_, c)| c).collect(),
+            _ => continue,
+        };
+        for c in found {
+            let c = c.trim().to_string();
+            if parse_chord(&c).is_some() && !out.contains(&c) {
+                out.push(c);
             }
         }
     }
@@ -955,11 +868,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_absurd_flow_is_ignored() {
-        let text = |times: usize, chorus: String| format!("A\nB\nFlow: {}\n\nChorus:\n{chorus}\n", "C ".repeat(times));
-        assert!(apply_flow(&parse(&text(100, "[C]la [G]la\n".repeat(20)))).is_some());
-        for chorus in ["la\n".repeat(5000), "la ".repeat(300_000), "[C]".repeat(300_000)] {
-            assert!(apply_flow(&parse(&text(500, chorus))).is_none());
+    fn words_are_not_chords() {
+        for w in ["Assim", "Duas", "Cama", "Ama", "Dama", "Fama", "Audion", "Cansada", "Adiado", "Gama", "Bossa", "G/", "C//"] {
+            assert!(parse_chord(w).is_none(), "{w}");
+        }
+        for c in [
+            "C", "Em", "F#m7", "Bbmaj7", "CM7", "Cma7", "Cmin7", "Cmi", "C7M", "C7M(9)", "A7(4)", "A7(13-)", "Bm7(b5)", "Bm7(5-)", "Dsus4", "Dsus", "D7sus4", "Gadd9", "G(add9)", "Cdim7",
+            "C°", "Cø", "Caug", "C5+", "Cm(maj7)", "Cmmaj7", "C5(no3)", "D/F#", "Em7/B", "G6/9", "CΔ", "Eb7(#9)", "C7(9/13)", "Am7M", "A7/4", "D/9", "Em7/9", "A7(b9/13)", "C7(9/#11)", "G6/9/D", "Bº", "A#º7", "E7(13–)",
+        ] {
+            assert!(parse_chord(c).is_some(), "{c}");
         }
     }
 
@@ -996,24 +913,10 @@ mod tests {
     }
 
     #[test]
-    fn convert() {
-        let t = convert_chords_over_lyrics("G       C\nAmazing grace");
-        assert_eq!(t, "[G]Amazing [C]grace");
-    }
-
-    #[test]
     fn flat_keys() {
         assert_eq!(transpose_key("C", 5, Enharmonic::Auto), "F");
         assert_eq!(transpose_key("C", 10, Enharmonic::Auto), "Bb");
         assert_eq!(transpose_key("G", 2, Enharmonic::Auto), "A");
-    }
-
-    #[test]
-    fn flow_order() {
-        let p = parse("T\nA\nFlow: V1 C V2 C\n\nVerse 1:\n[G]one\n\nChorus:\n[C]la\n\nVerse 2:\n[D]two\n\nBridge:\n[E]skip");
-        let f = apply_flow(&p).unwrap();
-        assert_eq!(f.sections(), vec!["Verse 1", "Chorus", "Verse 2", "Chorus"]);
-        assert_eq!(chords_in(&p), vec!["G", "C", "D", "E"]);
     }
 
     #[test]

@@ -18,7 +18,7 @@ pub(crate) const PEN_COLORS: [(&str, [u8; 4]); 5] = [
 pub(crate) const PEN_WIDTHS: [f32; 3] = [2.0, 4.0, 9.0];
 const INSTRUMENTS: [&str; 5] = ["Guitarra", "Ukulele", "Piano", "Cavaquinho", "Bandolim"];
 // "" and "xml": OpenSong songs (no extension); "palco": set packages
-const IMPORT_EXT: [&str; 17] = ["onsong", "chordpro", "cho", "chopro", "pro", "crd", "txt", "xml", "palco", "sbp", "sbpbackup", "zip", "osb", "backup", "pdf", "palcobackup", ""];
+pub(super) const IMPORT_EXT: [&str; 17] = ["onsong", "chordpro", "cho", "chopro", "pro", "crd", "txt", "xml", "palco", "sbp", "sbpbackup", "zip", "osb", "backup", "pdf", "palcobackup", ""];
 
 pub(crate) fn pen_color(c: [u8; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
@@ -209,7 +209,7 @@ impl PalcoApp {
     }
 
     /// Keep the tone generator in step with its panel.
-    pub(super) fn tone_tick(&mut self) {
+    pub(super) fn tone_tick(&mut self, ctx: &egui::Context, now: f64) {
         let open = self.panel == Some(Panel::Tones);
         if !open {
             self.tone_on = false;
@@ -222,6 +222,16 @@ impl PalcoApp {
         }
         if let Some(t) = &self.tone {
             t.set(self.tone_on, crate::audio::note_hz(self.tone_midi, self.lib.settings.reference_hz), self.tone_gain);
+        }
+        // silent: give the audio device back once the note has faded
+        if self.tone_on {
+            self.tone_last = now;
+        } else if self.tone.is_some() {
+            if now - self.tone_last > super::SOUND_TAIL {
+                self.tone = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(super::SOUND_TAIL));
+            }
         }
     }
 
@@ -354,7 +364,7 @@ impl PalcoApp {
         let parsed = song::parse(&song.text);
         if self.flow_song != Some(song.id) {
             self.flow_song = Some(song.id);
-            self.flow_text = song::flow_of(&parsed).unwrap_or_default();
+            self.flow_text = crate::flow::flow_of(&parsed).unwrap_or_default();
         }
         if toggle_row(ui, tr("Seguir a ordem definida"), &mut self.lib.settings.follow_flow) {
             self.dirty = true;
@@ -540,14 +550,15 @@ impl PalcoApp {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
                 let start = self.export_dir.clone().unwrap_or_default();
-                if let Some(p) = rfd::FileDialog::new().set_directory(start).add_filter("Palco", &[super::backup::BACKUP_EXT]).pick_file() {
+                // "zip": older versions on Android saved the backup as ".palcobackup.zip"
+                if let Some(p) = rfd::FileDialog::new().set_directory(start).add_filter("Palco", &[super::backup::BACKUP_EXT, "zip"]).pick_file() {
                     if !self.offer_restore(&p) {
                         self.toast(tr("Não foi possível ler a cópia"), now);
                     }
                 }
             }
             #[cfg(any(target_os = "android", target_os = "ios"))]
-            self.start_pick(super::media::PickFor::NewSongs);
+            self.start_pick(super::files::PickFor::NewSongs);
         }
         let Some(path) = self.backup_file() else {
             ui.label(tr("Sem pasta de cópias neste aparelho."));
@@ -557,6 +568,7 @@ impl PalcoApp {
         match &backup {
             None => {
                 ui.label(RichText::new(tr("Ainda não há nenhuma cópia de segurança.")).color(EMPTY_TEXT));
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 ui.label(RichText::new(crate::tf!("Procurei em {}", path.display())).size(12.0).color(DARK_LABEL));
             }
             Some(b) => {
@@ -581,6 +593,18 @@ impl PalcoApp {
             }
         }
         group_label(ui, tr("Importar ficheiros"));
+        // on a phone or tablet nobody can put files in the app's own folder: open the picker
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
+            self.start_pick(super::files::PickFor::NewSongs);
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.import_folder(ui, now);
+    }
+
+    /// The computer's import folder: everything in it comes in with one button.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn import_folder(&mut self, ui: &mut Ui, now: f64) {
         let folder = self.export_dir.as_ref().map(|d| d.join("Importar"));
         if let Some(f) = &folder {
             ui.label(
@@ -631,7 +655,7 @@ impl PalcoApp {
 // ------------------------------------------------------------ import from the internet
 
 impl PalcoApp {
-    pub(super) fn web_tick(&mut self, ctx: &egui::Context) {
+    pub(super) fn web_tick(&mut self, ctx: &egui::Context, now: f64) {
         use crate::webimport::JobResult;
         let Some(job) = &self.web_job else { return };
         match job.poll() {
@@ -640,22 +664,89 @@ impl PalcoApp {
                 self.web_job = None;
                 match r {
                     Ok(h) => {
-                        self.web_status = if h.is_empty() { tr("Nenhum resultado.").into() } else { crate::tf!("{} resultado(s). Toque num para ver.", h.len()) };
+                        self.web_status = if h.is_empty() { tr("Nenhum resultado.").into() } else { crate::tf!("{} resultado(s). Toque num para o guardar.", h.len()) };
                         self.web_hits = h;
                     }
-                    Err(e) => self.web_status = crate::tf!("Não foi possível pesquisar: {e}"),
+                    Err(e) => {
+                        self.web_status = crate::tf!("Não foi possível pesquisar: {e}");
+                        self.web_failed = true;
+                    }
                 }
             }
             Some(JobResult::Song(r)) => {
                 self.web_job = None;
                 match r {
+                    // a tapped result goes straight to the library
+                    Ok(t) if self.web_one_tap => self.web_save(&t, now),
                     Ok(t) => {
                         self.web_preview = t;
                         self.web_status = tr("Confira o resultado e carregue em Adicionar.").into();
                     }
-                    Err(e) => self.web_status = crate::tf!("Não foi possível importar: {e}"),
+                    Err(e) => {
+                        self.web_status = crate::tf!("Não foi possível importar: {e}");
+                        self.web_failed = true;
+                    }
                 }
             }
+        }
+    }
+
+    /// Put an imported song in the library and open it. The same chart brought
+    /// again opens the one already there.
+    fn web_save(&mut self, text: &str, now: f64) {
+        let text = text.trim().to_string() + "\n";
+        let have = self.lib.songs.iter().find(|s| s.text.trim() == text.trim()).map(|s| s.id);
+        let (id, said) = match have {
+            Some(id) => (id, tr("Esta música já estava na biblioteca")),
+            None => {
+                self.dirty = true;
+                (self.lib.add_song(text), tr("Música importada"))
+            }
+        };
+        self.web_preview.clear();
+        self.web_status.clear();
+        self.active_set = None;
+        self.open_song(id, now);
+        self.panel = None;
+        self.songs_open = false;
+        self.toast(said, now);
+    }
+
+    /// Start importing a page; the address stays known in case it fails.
+    /// `one_tap`: save it at once instead of showing it first.
+    fn web_fetch(&mut self, url: String, title: String, artist: String, one_tap: bool) {
+        self.web_one_tap = one_tap;
+        self.web_status = tr("A descarregar…").into();
+        self.web_failed = false;
+        self.web_paste.clear();
+        self.web_job = Some(crate::webimport::Job::song(url.clone()));
+        self.web_page = Some((url, title, artist));
+    }
+
+    /// Some sites refuse programs. The person can still open the page, copy the
+    /// chart and paste it here.
+    fn web_by_hand(&mut self, ui: &mut Ui) {
+        let Some((url, title, artist)) = self.web_page.clone() else { return };
+        ui.add_space(4.0);
+        ui.label(RichText::new(tr("Pode abrir a página no navegador, copiar a cifra e colá-la aqui:")).size(14.0));
+        if primary_button(ui, tr("Abrir a página"), APP_COLOR) {
+            let full = if url.contains("://") { url } else { format!("https://{}", url.trim()) };
+            if !crate::ime::open_url(&full) && !self.shot_mode {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(&full));
+            }
+        }
+        ui.add(
+            egui::TextEdit::multiline(&mut self.web_paste)
+                .hint_text(tr("Cole aqui a cifra copiada"))
+                .font(FontId::monospace(13.0))
+                .desired_rows(5)
+                .desired_width(f32::INFINITY),
+        );
+        if !self.web_paste.trim().is_empty() && primary_button(ui, tr("Ver a música"), APP_COLOR) {
+            self.web_preview = crate::webimport::pasted_to_song(&self.web_paste, &title, &artist);
+            self.web_paste.clear();
+            self.web_failed = false;
+            self.web_status.clear();
         }
     }
 
@@ -666,13 +757,9 @@ impl PalcoApp {
             group_label(ui, tr("Pré-visualização (pode corrigir antes de adicionar)"));
             ui.horizontal(|ui| {
                 if primary_button(ui, tr("Adicionar à biblioteca"), APP_COLOR) {
-                    let id = self.lib.add_song(self.web_preview.trim().to_string() + "\n");
-                    self.dirty = true;
-                    self.web_preview.clear();
-                    self.active_set = None;
-                    self.open_song(id, now);
-                    self.panel = None;
-                    self.toast(tr("Música importada"), now);
+                    let text = std::mem::take(&mut self.web_preview);
+                    self.web_save(&text, now);
+                    return;
                 }
                 if ui.button(tr("Voltar aos resultados")).clicked() {
                     self.web_preview.clear();
@@ -684,21 +771,41 @@ impl PalcoApp {
         group_label(ui, tr("Procurar cifras"));
         let mut go = false;
         ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.web_query).margin(FIELD_MARGIN).hint_text(tr("Título da música (e artista)")).desired_width(ui.available_width() - 100.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut self.web_query).hint_text(tr("Título da música (e artista)")).margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 124.0));
+            // On a computer the panel opens ready to type.
+            let untouched = self.web_query.is_empty() && self.web_url.is_empty() && self.web_hits.is_empty() && !busy;
+            if untouched && !cfg!(any(target_os = "android", target_os = "ios")) && ui.memory(|m| m.focused().is_none()) {
+                r.request_focus();
+            }
             go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            go |= ui.add_enabled(!busy, egui::Button::new(tr("Procurar")).min_size(vec2(90.0, 30.0))).clicked();
+            // The last search stays written; the cross clears it for the next one.
+            if !self.web_query.is_empty() {
+                let c = Rect::from_center_size(pos2(r.rect.right() - 16.0, r.rect.center().y), vec2(32.0, r.rect.height()));
+                let x = ui.interact(c, r.id.with("clear"), Sense::click());
+                ui.painter().rect_filled(c.shrink(1.0), CornerRadius::same(4), ui.visuals().extreme_bg_color);
+                let ink = Stroke::new(1.6_f32, if x.hovered() { Color32::WHITE } else { DARK_LABEL });
+                let m = c.center();
+                ui.painter().line_segment([m + vec2(-5.0, -5.0), m + vec2(5.0, 5.0)], ink);
+                ui.painter().line_segment([m + vec2(-5.0, 5.0), m + vec2(5.0, -5.0)], ink);
+                if x.clicked() {
+                    self.web_query.clear();
+                    r.request_focus();
+                }
+            }
+            go |= ui.add_enabled(!busy, egui::Button::new(tr("Procurar")).min_size(vec2(100.0, 36.0))).clicked();
         });
         if go && !self.web_query.trim().is_empty() && !busy {
             self.web_hits.clear();
+            self.web_page = None;
+            self.web_failed = false;
             self.web_status = tr("A procurar…").into();
             self.web_job = Some(Job::search(self.web_query.clone()));
         }
         group_label(ui, tr("Ou cole o endereço de uma página"));
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.web_url).margin(FIELD_MARGIN).hint_text("https://…").desired_width(ui.available_width() - 100.0));
-            if ui.add_enabled(!busy && !self.web_url.trim().is_empty(), egui::Button::new(tr("Importar")).min_size(vec2(90.0, 30.0))).clicked() {
-                self.web_status = tr("A descarregar…").into();
-                self.web_job = Some(Job::song(self.web_url.clone()));
+            ui.add(egui::TextEdit::singleline(&mut self.web_url).hint_text("https://…").margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 124.0));
+            if ui.add_enabled(!busy && !self.web_url.trim().is_empty(), egui::Button::new(tr("Importar")).min_size(vec2(100.0, 36.0))).clicked() {
+                self.web_fetch(self.web_url.trim().to_string(), String::new(), String::new(), false);
             }
         });
         if !self.web_status.is_empty() {
@@ -707,8 +814,11 @@ impl PalcoApp {
                 if busy {
                     ui.spinner();
                 }
-                ui.label(RichText::new(&self.web_status).color(if self.web_status.starts_with("Não") { SECONDARY } else { DARK_LABEL }));
+                ui.add(egui::Label::new(RichText::new(&self.web_status).color(if self.web_failed { SECONDARY } else { DARK_LABEL })).wrap());
             });
+        }
+        if self.web_failed && !busy {
+            self.web_by_hand(ui);
         }
         let mut pick = None;
         for (i, h) in self.web_hits.iter().enumerate().take(40) {
@@ -718,7 +828,7 @@ impl PalcoApp {
                 "Tabs" => tr("Tablatura"),
                 k => k,
             };
-            let stars = h.rating.map(|r| crate::tf!(" · {:.1}★ ({} votos)", r, h.votes)).unwrap_or_default();
+            let stars = h.rating.filter(|_| h.votes > 0).map(|r| crate::tf!(" · {:.1}★ ({} votos)", r, h.votes)).unwrap_or_default();
             // Each result says where it comes from (the site's address).
             let source = crate::webimport::source_of(&h.url);
             let w = ui.available_width();
@@ -739,9 +849,8 @@ impl PalcoApp {
             }
         }
         if let Some(i) = pick {
-            let url = self.web_hits[i].url.clone();
-            self.web_status = tr("A descarregar…").into();
-            self.web_job = Some(Job::song(url));
+            let h = self.web_hits[i].clone();
+            self.web_fetch(h.url, h.title, h.artist, true);
         }
         ui.add_space(8.0);
         ui.label(

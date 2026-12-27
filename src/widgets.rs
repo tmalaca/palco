@@ -1,5 +1,6 @@
 //! Small drawing helpers and dark-menu widgets shared by the screens.
 
+use crate::anim;
 use crate::theme::*;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Order, Pos2, Rect,
@@ -44,6 +45,15 @@ pub enum Op {
 impl Op {
     pub fn text(pos: Pos2, t: &str, font: FontId, color: Color32) -> Op {
         Op::Text { pos, text: t.to_string(), font, color, bold: false, italic: false }
+    }
+
+    /// Top and bottom (generous for text), to skip what is off the screen.
+    pub fn span(&self) -> (f32, f32) {
+        match self {
+            Op::Text { pos, font, .. } => (pos.y, pos.y + font.size * 2.0),
+            Op::Galley { pos, galley, .. } => (pos.y, pos.y + galley.size().y),
+            Op::Rect { rect, .. } => (rect.top(), rect.bottom()),
+        }
     }
 
     pub fn paint(self, painter: &egui::Painter, off: egui::Vec2) {
@@ -487,10 +497,12 @@ pub fn reorder_list(ui: &mut Ui, id: Id, rows: &[Row]) -> (Vec<egui::Response>, 
             ui.painter().circle_filled(pos2(x0 + 4.0, y), 5.0, APP_COLOR);
             // scroll when the finger nears the top or bottom edge
             let clip = ui.clip_rect();
-            if p.y < clip.top() + 40.0 {
-                ui.scroll_with_delta(vec2(0.0, 10.0));
-            } else if p.y > clip.bottom() - 40.0 {
-                ui.scroll_with_delta(vec2(0.0, -10.0));
+            // (faster the closer it is, the same on any screen's frame rate)
+            let step = 900.0 * ui.input(|i| i.stable_dt).min(0.05);
+            let up = ((clip.top() + 40.0 - p.y) / 40.0).clamp(0.0, 1.0);
+            let dn = ((p.y - clip.bottom() + 40.0) / 40.0).clamp(0.0, 1.0);
+            if up > 0.0 || dn > 0.0 {
+                ui.scroll_with_delta(vec2(0.0, step * (up - dn)));
             }
             if !down {
                 let dest = if to > f { to - 1 } else { to };
@@ -633,15 +645,16 @@ pub fn modal_frame(ctx: &egui::Context, title: &str, content: impl FnOnce(&mut U
     let mut done = false;
     if wide {
         let shade = crate::motion::enter(ctx, Id::new("modal_shade"), 0, 0, crate::motion::PANEL).0;
-        egui::Area::new(Id::new("modal_backdrop")).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+        let back = egui::Area::new(Id::new("modal_backdrop")).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha((shade * 165.0) as u8));
             if resp.clicked() {
                 done = true;
             }
         });
+        anim::pop(ctx, back.response.layer_id, egui::Vec2::ZERO);
     }
-    egui::Area::new(Id::new("modal")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+    let sheet = egui::Area::new(Id::new("modal")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(rect);
         ui.set_opacity(t);
         let cr = if wide { 18 } else { 0 };
@@ -664,6 +677,8 @@ pub fn modal_frame(ctx: &egui::Context, title: &str, content: impl FnOnce(&mut U
         });
         ui.allocate_rect(rect, Sense::hover());
     });
+    // (it comes in above; this is only for the way out)
+    anim::pop(ctx, sheet.response.layer_id, egui::Vec2::ZERO);
     done
 }
 

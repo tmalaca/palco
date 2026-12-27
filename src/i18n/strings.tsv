@@ -289,7 +289,8 @@ Importar ficheiros da pasta	Import files from the folder	Importer les fichiers d
 Nenhum ficheiro encontrado na pasta	No files found in the folder	Aucun fichier trouvé dans le dossier	No se encontró ningún archivo en la carpeta
 {n} música(s) importada(s)	{n} song(s) imported	{n} chanson(s) importée(s)	{n} canción(es) importada(s)
 Nenhum resultado.	No results.	Aucun résultat.	Ningún resultado.
-{} resultado(s). Toque num para ver.	{} result(s). Tap one to view it.	{} résultat(s). Touchez-en un pour le voir.	{} resultado(s). Toque uno para verlo.
+{} resultado(s). Toque num para o guardar.	{} result(s). Tap one to save it.	{} résultat(s). Touchez-en un pour l'enregistrer.	{} resultado(s). Toque uno para guardarlo.
+Esta música já estava na biblioteca	This song was already in the library	Cette chanson était déjà dans la bibliothèque	Esta canción ya estaba en la biblioteca
 Não foi possível pesquisar: {e}	Could not search: {e}	Recherche impossible : {e}	No se pudo buscar: {e}
 Confira o resultado e carregue em Adicionar.	Check the result and press Add.	Vérifiez le résultat et appuyez sur Ajouter.	Revise el resultado y pulse Añadir.
 Não foi possível importar: {e}	Could not import: {e}	Importation impossible : {e}	No se pudo importar: {e}
@@ -473,6 +474,7 @@ Voltar ao início	Back to the start	Revenir au début	Volver al inicio
 Guardar duração na música	Save duration to the song	Enregistrer la durée dans la chanson	Guardar duración en la canción
 Rolar sempre ao abrir	Always scroll on open	Toujours défiler à l'ouverture	Desplazar siempre al abrir
 A página desce de forma contínua ao longo da duração da música (padrão {} quando a música não tem duração nem faixa).	The page scrolls down steadily over the song's duration (default {} when the song has no duration or track).	La page défile en continu sur la durée de la chanson ({} par défaut si la chanson n'a ni durée ni piste).	La página baja de forma continua durante la duración de la canción ({} por defecto si la canción no tiene duración ni pista).
+Nos modos Páginas e Palco, as páginas viram sozinhas nesse mesmo tempo.	In Pages and Stage modes, the pages turn by themselves over that same time.	Dans les modes Pages et Scène, les pages se tournent toutes seules sur cette même durée.	En los modos Páginas y Escenario, las páginas pasan solas en ese mismo tiempo.
 Sem duração: usar a duração da faixa de acompanhamento	No duration: use the backing track's length	Sans durée : utiliser la durée de la piste d'accompagnement	Sin duración: usar la duración de la pista de acompañamiento
 Pedais Bluetooth e teclados funcionam como teclas. Ligue o pedal ao telemóvel e use:	Bluetooth pedals and keyboards work as keys. Connect the pedal to the phone and use:	Les pédales Bluetooth et claviers fonctionnent comme des touches. Connectez la pédale au téléphone et utilisez :	Los pedales Bluetooth y teclados funcionan como teclas. Conecte el pedal al teléfono y use:
 Page Down · Espaço · ↓	Page Down · Space · ↓	Page Down · Espace · ↓	Page Down · Espacio · ↓
@@ -524,6 +526,8 @@ Letra e acordes	Lyrics and chords	Paroles et accords	Letra y acordes
 Só a letra	Lyrics only	Paroles seules	Solo la letra
 Só os acordes	Chords only	Accords seuls	Solo los acordes
 Cor de fundo no refrão, ponte e pré-refrão	Background colour on chorus, bridge and pre-chorus	Couleur de fond sur refrain, pont et pré-refrain	Color de fondo en estribillo, puente y pre-estribillo
+Mostrar tablaturas	Show tablature	Afficher les tablatures	Mostrar tablaturas
+Tablatura no tom original	Tablature in the original key	Tablature dans la tonalité d'origine	Tablatura en el tono original
 Posição dos acordes	Chord position	Position des accords	Posición de los acordes
 Por cima	Above	Au-dessus	Encima
 Na linha	Inline	Dans la ligne	En la línea
@@ -850,6 +854,8 @@ Espanhol	Spanish	Espagnol	Español
 Estúdio IA	AI Studio	Studio IA	Estudio IA
 Estúdio IA: criar a partir de uma gravação (MP3, WAV)	AI Studio: create from a recording (MP3, WAV)	Studio IA : créer à partir d'un enregistrement (MP3, WAV)	Estudio IA: crear a partir de una grabación (MP3, WAV)
 Falta cerca de {t}	About {t} left	Environ {t} restant	Faltan unos {t}
+A usar a placa gráfica: {name}	Using the graphics card: {name}	Carte graphique utilisée : {name}	Usando la tarjeta gráfica: {name}
+A usar o processador (sem placa gráfica demora mais)	Using the processor (slower without a graphics card)	Processeur utilisé (plus lent sans carte graphique)	Usando el procesador (sin tarjeta gráfica tarda más)
 Francês	French	Français	Francés
 Guardar também a gravação sem a voz (para acompanhamento)	Also keep the recording without the voice (as a backing track)	Garder aussi l'enregistrement sans la voix (comme accompagnement)	Guardar también la grabación sin la voz (como acompañamiento)
 Inglês	English	Anglais	Inglés
@@ -887,6 +893,7 @@ a ligação caiu	the connection dropped	la connexion a été coupée	la conexió
 as duas apps têm versões diferentes; atualize as duas	the two apps are different versions; update both	les deux apps ont des versions différentes ; mettez-les à jour	las dos apps tienen versiones distintas; actualice las dos
 A sincronizar com {addr}…	Syncing with {addr}…	Synchronisation avec {addr}…	Sincronizando con {addr}…
 Código do computador	Computer's code	Code de l'ordinateur	Código del ordenador
+O ficheiro desta partitura não está neste aparelho	This sheet music's file is not on this device	Le fichier de cette partition n'est pas sur cet appareil	El archivo de esta partitura no está en este dispositivo
 código errado	wrong code	code incorrect	código incorrecto
 Computador	Computer	Ordinateur	Ordenador
 Controlar	Control	Contrôler	Controlar
@@ -897,8 +904,9 @@ Este aparelho manda — {n} a seguir	This device leads — {n} following	Cet app
 Este aparelho recebe os outros	This device receives the others	Cet appareil reçoit les autres	Este dispositivo recibe a los demás
 não foi possível ligar a {target}	could not connect to {target}	impossible de se connecter à {target}	no se pudo conectar a {target}
 Não sincronizou: {e}	Not synced: {e}	Pas synchronisé : {e}	No se sincronizó: {e}
-No tablet: Utilitários ▸ Computador e tablet, escolha este aparelho e escreva o código.	On the tablet: Utilities ▸ Computer and tablet, choose this device and type the code.	Sur la tablette : Utilitaires ▸ Ordinateur et tablette, choisissez cet appareil et saisissez le code.	En la tableta: Utilidades ▸ Ordenador y tableta, elija este dispositivo y escriba el código.
-O computador e o tablet ficam com as mesmas músicas, alinhamentos e anexos, pela rede WiFi (sem nuvem). O que muda de um lado passa para o outro; o que se apaga vai para a reciclagem.	The computer and the tablet keep the same songs, sets and attachments over the WiFi (no cloud). What changes on one side goes to the other; what is deleted goes to the recycle bin.	L'ordinateur et la tablette gardent les mêmes chansons, listes et pièces jointes via le WiFi (sans cloud). Ce qui change d'un côté passe de l'autre ; ce qui est supprimé va à la corbeille.	El ordenador y la tableta tienen las mismas canciones, listas y adjuntos por WiFi (sin nube). Lo que cambia en un lado pasa al otro; lo que se borra va a la papelera.
+No tablet: Utilitários › Computador e tablet, escolha este aparelho e escreva o código.	On the tablet: Utilities › Computer and tablet, choose this device and type the code.	Sur la tablette : Utilitaires › Ordinateur et tablette, choisissez cet appareil et saisissez le code.	En la tableta: Utilidades › Ordenador y tableta, elija este dispositivo y escriba el código.
+O computador e o tablet ficam com as mesmas músicas, alinhamentos e anexos, pela rede WiFi ou pelo cabo USB (sem nuvem). O que muda de um lado passa para o outro; o que se apaga vai para a reciclagem. As gravações de áudio ficam só no computador.	The computer and the tablet keep the same songs, sets and attachments over the WiFi or the USB cable (no cloud). What changes on one side goes to the other; what is deleted goes to the recycle bin. Audio recordings stay on the computer only.	L'ordinateur et la tablette gardent les mêmes chansons, listes et pièces jointes via le WiFi ou le câble USB (sans cloud). Ce qui change d'un côté passe de l'autre ; ce qui est supprimé va à la corbeille. Les enregistrements audio restent uniquement sur l'ordinateur.	El ordenador y la tableta tienen las mismas canciones, listas y adjuntos por WiFi o por cable USB (sin nube). Lo que cambia en un lado pasa al otro; lo que se borra va a la papelera. Las grabaciones de audio se quedan solo en el ordenador.
+(fica só no computador)	(stays on the computer)	(reste sur l'ordinateur)	(se queda en el ordenador)
 o tablet	the tablet	la tablette	la tableta
 ou o endereço (ex.: 192.168.1.20)	or the address (e.g. 192.168.1.20)	ou l'adresse (ex. : 192.168.1.20)	o la dirección (p. ej.: 192.168.1.20)
 Parar de controlar	Stop controlling	Arrêter de contrôler	Dejar de controlar
@@ -920,7 +928,7 @@ a escrita da letra falhou ({e})	writing down the words failed ({e})	l'écriture 
 Letra (opcional)	Lyrics (optional)	Paroles (facultatif)	Letra (opcional)
 Se tiver a letra certa, cole-a aqui: uma linha por verso e uma linha em branco entre as partes. A app encaixa-a na gravação e põe os acordes por cima.	If you have the right lyrics, paste them here: one line per sung line and a blank line between parts. The app fits them to the recording and puts the chords above.	Si vous avez les bonnes paroles, collez-les ici : une ligne par vers et une ligne vide entre les parties. L'app les cale sur l'enregistrement et place les accords au-dessus.	Si tiene la letra correcta, péguela aquí: una línea por verso y una línea en blanco entre las partes. La app la ajusta a la grabación y pone los acordes encima.
 Letra (a sua)	Lyrics (yours)	Paroles (les vôtres)	Letra (la suya)
-Tem a letra certa? Cole-a aqui	Have the right lyrics? Paste them here	Vous avez les bonnes paroles ? Collez-les ici	¿Tiene la letra correcta? Péguela aquí
+Tem a letra certa? Cole-a aqui ou procure-a online	Have the right lyrics? Paste them here or search online	Vous avez les bonnes paroles ? Collez-les ici ou cherchez-les en ligne	¿Tiene la letra correcta? Péguela aquí o búsquela en línea
 Uma linha por verso e uma linha em branco entre as partes (pode escrever o nome da parte por cima, ex.: «Refrão:»). Cada palavra é encaixada no sítio onde foi cantada.	One line per sung line and a blank line between parts (you can write the part's name above it, e.g. "Chorus:"). Each word is placed where it was sung.	Une ligne par vers et une ligne vide entre les parties (vous pouvez écrire le nom de la partie au-dessus, ex. « Refrain : »). Chaque mot est placé là où il a été chanté.	Una línea por verso y una línea en blanco entre las partes (puede escribir el nombre de la parte encima, p. ej. «Estribillo:»). Cada palabra se coloca donde se cantó.
 Usar esta letra	Use these lyrics	Utiliser ces paroles	Usar esta letra
 Voltar à letra que ouvi	Back to the lyrics I heard	Revenir aux paroles entendues	Volver a la letra que oí
@@ -937,7 +945,7 @@ O ficheiro original ficou guardado em {}.	The original file was kept as {}.	Le f
 Não foi possível ler a biblioteca ({err}). Foi recuperada a cópia mais recente ({}), com {} músicas. {kept_txt}	The library could not be read ({err}). The newest copy ({}) was recovered, with {} songs. {kept_txt}	La bibliothèque n'a pas pu être lue ({err}). La copie la plus récente ({}) a été récupérée, avec {} morceaux. {kept_txt}	No se pudo leer la biblioteca ({err}). Se recuperó la copia más reciente ({}), con {} canciones. {kept_txt}
 Não foi possível ler a biblioteca ({err}) e não há cópia de segurança. Nada foi apagado: a app mostra as músicas de exemplo e não escreve por cima até mudar alguma coisa. {kept_txt}	The library could not be read ({err}) and there is no backup. Nothing was deleted: the app shows the example songs and writes nothing over it until you change something. {kept_txt}	La bibliothèque n'a pas pu être lue ({err}) et il n'y a pas de sauvegarde. Rien n'a été effacé : l'app montre les morceaux d'exemple et n'écrit rien par-dessus tant que vous ne changez rien. {kept_txt}	No se pudo leer la biblioteca ({err}) y no hay copia de seguridad. No se borró nada: la app muestra las canciones de ejemplo y no escribe encima hasta que cambie algo. {kept_txt}
 Guardar cópia no Google Drive, Dropbox…	Save a backup to Google Drive, Dropbox…	Enregistrer une sauvegarde sur Google Drive, Dropbox…	Guardar copia en Google Drive, Dropbox…
-Uma cópia completa (músicas, alinhamentos, partituras e faixas) num só ficheiro, guardada onde escolher: Google Drive, Dropbox, OneDrive ou outra app instalada. Para a trazer de volta: Restaurar ▸ de um ficheiro.	A full backup (songs, sets, sheets and tracks) in one file, saved where you choose: Google Drive, Dropbox, OneDrive or another installed app. To bring it back: Restore ▸ from a file.	Une sauvegarde complète (morceaux, setlists, partitions et pistes) dans un seul fichier, enregistrée où vous voulez : Google Drive, Dropbox, OneDrive ou une autre app installée. Pour la récupérer : Restaurer ▸ depuis un fichier.	Una copia completa (canciones, repertorios, partituras y pistas) en un solo archivo, guardada donde elija: Google Drive, Dropbox, OneDrive u otra app instalada. Para recuperarla: Restaurar ▸ desde un archivo.
+Uma cópia completa (músicas, alinhamentos, partituras e faixas) num só ficheiro, guardada onde escolher: Google Drive, Dropbox, OneDrive ou outra app instalada. Para a trazer de volta: Restaurar › de um ficheiro.	A full backup (songs, sets, sheets and tracks) in one file, saved where you choose: Google Drive, Dropbox, OneDrive or another installed app. To bring it back: Restore › from a file.	Une sauvegarde complète (morceaux, setlists, partitions et pistes) dans un seul fichier, enregistrée où vous voulez : Google Drive, Dropbox, OneDrive ou une autre app installée. Pour la récupérer : Restaurer › depuis un fichier.	Una copia completa (canciones, repertorios, partituras y pistas) en un solo archivo, guardada donde elija: Google Drive, Dropbox, OneDrive u otra app instalada. Para recuperarla: Restaurar › desde un archivo.
 Restaurar de um ficheiro (Google Drive, Dropbox…)	Restore from a file (Google Drive, Dropbox…)	Restaurer depuis un fichier (Google Drive, Dropbox…)	Restaurar desde un archivo (Google Drive, Dropbox…)
 Guardar cópia de segurança	Save backup	Enregistrer la sauvegarde	Guardar copia de seguridad
 Não foi possível ler a cópia	The backup could not be read	La sauvegarde n'a pas pu être lue	No se pudo leer la copia
@@ -954,9 +962,11 @@ Mudar o código	Change the code	Changer le code	Cambiar el código
 Quem tiver o código pode ler, mudar e apagar músicas. Continua ligado quando voltar a abrir a app: desligue noutras redes.	Whoever has the code can read, change and delete songs. It stays on when you open the app again: turn it off on other networks.	Qui a le code peut lire, modifier et supprimer des chansons. Cela reste activé à la prochaine ouverture : désactivez-le sur d'autres réseaux.	Quien tenga el código puede leer, cambiar y borrar canciones. Sigue activado al volver a abrir la app: desactívelo en otras redes.
 {} músicas{time} · arraste as riscas à direita para mudar a ordem	{} songs{time} · drag the lines on the right to reorder	{} chansons{time} · faites glisser les traits à droite pour réordonner	{} canciones{time} · arrastre las rayas de la derecha para reordenar
 Confira onde ficou cada acorde: arraste-o com o rato para a sílaba onde muda. Pode ouvir a gravação enquanto acerta.	Check where each chord landed: drag it with the mouse to the syllable where it changes. You can listen to the recording while you fix them.	Vérifiez où chaque accord est tombé : faites-le glisser à la souris sur la syllabe où il change. Vous pouvez écouter l'enregistrement pendant ce temps.	Compruebe dónde quedó cada acorde: arrástrelo con el ratón a la sílaba donde cambia. Puede escuchar la grabación mientras lo corrige.
+Confira os acordes: arraste-os para a sílaba onde mudam, clique por cima de uma sílaba para adicionar um e no × para remover. Pode ouvir a gravação enquanto acerta.	Check the chords: drag them to the syllable where they change, click above a syllable to add one and on the × to remove one. You can listen to the recording while you fix them.	Vérifiez les accords : faites-les glisser sur la syllabe où ils changent, cliquez au-dessus d'une syllabe pour en ajouter un et sur le × pour en supprimer un. Vous pouvez écouter l'enregistrement pendant ce temps.	Compruebe los acordes: arrástrelos a la sílaba donde cambian, haga clic encima de una sílaba para añadir uno y en la × para quitarlo. Puede escuchar la grabación mientras los corrige.
 Está certo, criar a música	It's right, create the song	C'est bon, créer la chanson	Está bien, crear la canción
 Voltar	Back	Retour	Volver
-Arraste um acorde para o mudar de sítio. Toque numa letra para pôr um acorde, ou num acorde para o apagar ou trocar.	Drag a chord to move it. Touch a letter to put a chord there, or a chord to delete or change it.	Faites glisser un accord pour le déplacer. Touchez une lettre pour y mettre un accord, ou un accord pour le supprimer ou le changer.	Arrastre un acorde para moverlo. Toque una letra para poner un acorde, o un acorde para borrarlo o cambiarlo.
+Adicionar: toque por cima da sílaba onde quer o acorde.	Add: tap above the syllable where you want the chord.	Ajouter : touchez au-dessus de la syllabe où vous voulez l'accord.	Añadir: toque encima de la sílaba donde quiere el acorde.
+Remover: toque no acorde e depois no ×.	Remove: tap the chord, then the ×.	Supprimer : touchez l'accord, puis le ×.	Quitar: toque el acorde y luego la ×.
 Acorde {c}:	Chord {c}:	Accord {c} :	Acorde {c}:
 ou trocar por:	or change to:	ou changer pour :	o cambiar por:
 Pôr um acorde aqui:	Put a chord here:	Mettre un accord ici :	Poner un acorde aquí:
@@ -964,7 +974,9 @@ outro, ex.: Bm7	another, e.g. Bm7	autre, ex. : Bm7	otro, ej.: Bm7
 Escrever o texto	Edit the text	Modifier le texte	Editar el texto
 Mover acordes com o dedo	Move chords with your finger	Déplacer les accords du doigt	Mover acordes con el dedo
 Arraste cada acorde para a sílaba certa	Drag each chord to the right syllable	Faites glisser chaque accord sur la bonne syllabe	Arrastre cada acorde a la sílaba correcta
-Arraste um acorde com o rato para o mudar de sítio. Clique numa letra para pôr um acorde, ou num acorde para o apagar ou trocar.	Drag a chord with the mouse to move it. Click a letter to put a chord there, or a chord to delete or change it.	Faites glisser un accord à la souris pour le déplacer. Cliquez sur une lettre pour y mettre un accord, ou sur un accord pour le supprimer ou le changer.	Arrastre un acorde con el ratón para moverlo. Haga clic en una letra para poner un acorde, o en un acorde para borrarlo o cambiarlo.
+Adicionar: clique por cima da sílaba onde quer o acorde.	Add: click above the syllable where you want the chord.	Ajouter : cliquez au-dessus de la syllabe où vous voulez l'accord.	Añadir: haga clic encima de la sílaba donde quiere el acorde.
+Remover: passe o rato no acorde e clique no ×.	Remove: point at the chord and click the ×.	Supprimer : passez la souris sur l'accord et cliquez sur le ×.	Quitar: pase el ratón por el acorde y haga clic en la ×.
+Mudar de sítio: arraste o acorde.	Move: drag the chord.	Déplacer : faites glisser l'accord.	Mover: arrastre el acorde.
 Mover acordes com o rato	Move chords with the mouse	Déplacer les accords à la souris	Mover acordes con el ratón
 Pasta:	Folder:	Dossier :	Carpeta:
 Já está em "{name}"	Already in "{name}"	Déjà dans « {name} »	Ya está en "{name}"
@@ -1001,3 +1013,39 @@ Importar todos	Import all	Tout importer	Importar todos
 Só os {k} escolhidos	Only the {k} ticked	Seulement les {k} cochées	Solo los {k} marcados
 {k} alinhamento(s) importado(s)	{k} set(s) imported	{k} setlist(s) importée(s)	{k} repertorio(s) importado(s)
 Nenhum alinhamento	No sets	Aucune setlist	Ningún repertorio
+Outra parte	Other part	Autre partie	Otra parte
+Outra parte…	Other part…	Autre partie…	Otra parte…
+Marcar com este nome	Mark with this name	Marquer avec ce nom	Marcar con este nombre
++ Nova parte	+ New part	+ Nouvelle partie	+ Nueva parte
+Escolhe dois compassos a partir de onde a música vai; diga que parte é (ou dê-lhe um nome) e depois arraste as bordas	Picks two bars from where the song is; say which part it is (or give it a name), then drag its edges	Choisit deux mesures à partir de l'endroit où en est la chanson ; dites quelle partie c'est (ou donnez-lui un nom), puis faites glisser ses bords	Elige dos compases desde donde va la canción; diga qué parte es (o dele un nombre) y luego arrastre los bordes
+Escolhido um trecho de dois compassos: diga em baixo que parte é. Também pode arrastar sobre a onda para escolher outro trecho.	Two bars chosen: say below which part it is. You can also drag over the wave to choose another stretch.	Deux mesures choisies : dites en dessous quelle partie c'est. Vous pouvez aussi glisser sur l'onde pour choisir un autre passage.	Elegidos dos compases: diga abajo qué parte es. También puede arrastrar sobre la onda para elegir otro tramo.
+Pode abrir a página no navegador, copiar a cifra e colá-la aqui:	You can open the page in the browser, copy the chart and paste it here:	Vous pouvez ouvrir la page dans le navigateur, copier la grille et la coller ici :	Puede abrir la página en el navegador, copiar los acordes y pegarlos aquí:
+Palco — a ler a cifra (esta janela fecha sozinha)	Palco — reading the chart (this window closes by itself)	Palco — lecture de la grille (cette fenêtre se ferme toute seule)	Palco — leyendo los acordes (esta ventana se cierra sola)
+Abrir a página	Open the page	Ouvrir la page	Abrir la página
+Cole aqui a cifra copiada	Paste the copied chart here	Collez ici la grille copiée	Pegue aquí los acordes copiados
+Ver a música	See the song	Voir le morceau	Ver la canción
+Todos os ficheiros	All files	Tous les fichiers	Todos los archivos
+PDF e imagens	PDF and images	PDF et images	PDF e imágenes
+Músicas, PDF e imagens	Songs, PDF and images	Morceaux, PDF et images	Canciones, PDF e imágenes
+Ecrã inteiro	Full screen	Plein écran	Pantalla completa
+O PDF abriu noutro programa: imprima a partir daí	The PDF opened in another program: print it from there	Le PDF s'est ouvert dans un autre programme : imprimez-le de là	El PDF se abrió en otro programa: imprímalo desde ahí
+Por cabo USB: ligue o tablet ao computador e, no mesmo ecrã do tablet, toque em «Ligar o cabo USB».	Over a USB cable: connect the tablet to the computer and, on the same tablet screen, tap «Turn on the USB cable».	Par câble USB : reliez la tablette à l'ordinateur et, sur le même écran de la tablette, touchez «Activer le câble USB».	Por cable USB: conecte la tableta al ordenador y, en la misma pantalla de la tableta, toque «Activar el cable USB».
+Cabo USB ligado: escolha o computador marcado «cabo USB».	USB cable on: choose the computer marked «USB cable».	Câble USB actif : choisissez l'ordinateur marqué «câble USB».	Cable USB activo: elija el ordenador marcado «cable USB».
+Sem WiFi? Ligue o cabo USB ao computador, toque no botão e active «Ligação USB» (ou «Tethering USB»). Depois volte aqui.	No WiFi? Plug the USB cable into the computer, tap the button and turn on «USB tethering». Then come back here.	Pas de WiFi ? Branchez le câble USB à l'ordinateur, touchez le bouton et activez «Partage de connexion USB». Puis revenez ici.	¿Sin WiFi? Conecte el cable USB al ordenador, toque el botón y active «Compartir por USB». Después vuelva aquí.
+Ligar o cabo USB	Turn on the USB cable	Activer le câble USB	Activar el cable USB
+cabo USB	USB cable	câble USB	cable USB
+Só a letra (sem acordes)	Lyrics only (no chords)	Paroles seules (sans accords)	Solo la letra (sin acordes)
+Nova música só com a letra (sem acordes)	New song with lyrics only (no chords)	Nouvelle chanson avec les paroles seules (sans accords)	Nueva canción solo con la letra (sin acordes)
+Artista (opcional)	Artist (optional)	Artiste (facultatif)	Artista (opcional)
+Procurar letra online	Search lyrics online	Chercher les paroles en ligne	Buscar la letra en línea
+A procurar a letra na internet…	Searching for the lyrics online…	Recherche des paroles sur Internet…	Buscando la letra en internet…
+Não encontrei a letra desta música na internet. Corrija o título e o artista e procure outra vez, ou cole a letra.	I couldn't find this song's lyrics online. Correct the title and artist and search again, or paste the lyrics.	Je n'ai pas trouvé les paroles de cette chanson sur Internet. Corrigez le titre et l'artiste et cherchez à nouveau, ou collez les paroles.	No encontré la letra de esta canción en internet. Corrija el título y el artista y busque otra vez, o pegue la letra.
+Escolha a música certa para usar a letra dela:	Choose the right song to use its lyrics:	Choisissez la bonne chanson pour utiliser ses paroles :	Elija la canción correcta para usar su letra:
+Outras letras encontradas:	Other lyrics found:	Autres paroles trouvées :	Otras letras encontradas:
+Não foi possível procurar a letra: {e}	Could not search for the lyrics: {e}	Impossible de chercher les paroles : {e}	No se pudo buscar la letra: {e}
+escreva primeiro o título da música	write the song title first	écrivez d'abord le titre de la chanson	escriba primero el título de la canción
+Escreva ou cole só as palavras, sem acordes: uma linha por verso e uma linha em branco entre as partes. Pode pôr o nome da parte por cima, ex.: «Refrão:».	Write or paste just the words, without chords: one line per verse line and a blank line between parts. You can put the part's name above it, e.g. "Chorus:".	Écrivez ou collez seulement les paroles, sans accords : une ligne par vers et une ligne vide entre les parties. Vous pouvez mettre le nom de la partie au-dessus, ex. : « Refrain : ».	Escriba o pegue solo las palabras, sin acordes: una línea por verso y una línea en blanco entre las partes. Puede poner el nombre de la parte encima, ej.: «Estribillo:».
+Escreva o título da música	Write the song title	Écrivez le titre de la chanson	Escriba el título de la canción
+Escreva ou cole a letra	Write or paste the lyrics	Écrivez ou collez les paroles	Escriba o pegue la letra
+Encontrei a letra na internet. Confira-a; se não estiver certa, apague-a e a app escreve a letra de ouvido.	I found the lyrics online. Check them; if they're wrong, delete them and the app writes the lyrics by ear.	J'ai trouvé les paroles sur Internet. Vérifiez-les ; si elles sont fausses, effacez-les et l'app écrira les paroles à l'oreille.	Encontré la letra en internet. Revísela; si no es correcta, bórrela y la app escribe la letra de oído.
+Letra (encontrada na internet)	Lyrics (found online)	Paroles (trouvées sur Internet)	Letra (encontrada en internet)

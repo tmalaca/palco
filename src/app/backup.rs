@@ -29,7 +29,10 @@ pub fn backup_zip(lib: &Library) -> Result<(Vec<u8>, usize), String> {
                     continue;
                 }
                 let Ok(b) = std::fs::read(&f.path) else {
-                    missing.insert(name);
+                    // on a tablet a recording is only a mention of the computer's
+                    if crate::sync::KEEPS_AUDIO || !crate::sync::is_audio(&name) {
+                        missing.insert(name);
+                    }
                     continue;
                 };
                 missing.remove(&name);
@@ -82,7 +85,7 @@ impl PalcoApp {
         if menu_row(ui, tr("Guardar cópia no Google Drive, Dropbox…"), "").clicked() {
             self.save_backup_to(now);
         }
-        ui.label(RichText::new(tr("Uma cópia completa (músicas, alinhamentos, partituras e faixas) num só ficheiro, guardada onde escolher: Google Drive, Dropbox, OneDrive ou outra app instalada. Para a trazer de volta: Restaurar ▸ de um ficheiro.")).size(12.0).color(DARK_LABEL));
+        ui.label(RichText::new(tr("Uma cópia completa (músicas, alinhamentos, partituras e faixas) num só ficheiro, guardada onde escolher: Google Drive, Dropbox, OneDrive ou outra app instalada. Para a trazer de volta: Restaurar › de um ficheiro.")).size(12.0).color(DARK_LABEL));
     }
 
     /// "Save a backup to…": the file goes where the person chooses.
@@ -137,7 +140,7 @@ impl PalcoApp {
         }
         let Some(lib) = read_backup(&bytes) else { return false };
         let when = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| library::format_date_time(d.as_secs())).unwrap_or_default();
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let name = Self::picked_name(path.file_name().and_then(|n| n.to_str()).unwrap_or("")).to_string();
         self.pending_restore = Some(PendingRestore { name, when, songs: lib.songs.len(), sets: lib.sets.len(), bytes });
         self.panel = Some(Panel::Restore);
         true
@@ -166,6 +169,7 @@ impl PalcoApp {
         }
         let dir = self.files_dir();
         self.lib.restore_from(backup, &dir);
+        self.sheet.forget();
         self.dirty = true;
         self.active_set = None;
         self.paused_set = None;
@@ -191,6 +195,13 @@ pub(crate) struct PendingRestore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picker_number_is_not_shown() {
+        assert_eq!(PalcoApp::picked_name("1798304788687-teste-windows.palcobackup"), "teste-windows.palcobackup");
+        assert_eq!(PalcoApp::picked_name("palco-in-1798304788687-a.pdf"), "a.pdf");
+        assert_eq!(PalcoApp::picked_name("2026-concerto.pdf"), "2026-concerto.pdf");
+    }
 
     #[test]
     fn a_backup_holds_the_songs_sets_and_files() {
@@ -224,6 +235,14 @@ mod tests {
         assert!(dir.join("restored/velha.pdf").exists());
         // a ZIP that is not a Palco backup
         assert!(read_backup(b"PK\x03\x04 nothing").is_none());
+        // a backup made on Windows and restored elsewhere
+        let mut win = Library::default();
+        let id = win.add_song("Duas\n".into());
+        win.song_mut(id).unwrap().files.push(crate::song::Attachment { name: "f".into(), path: r"C:\Palco\anexos\folha.pdf".into(), kind: crate::sheet::FileKind::Pdf });
+        let to = dir.join("tablet");
+        let mut back = Library::default();
+        back.restore_from(read_backup(&backup_zip(&win).unwrap().0).unwrap(), &to);
+        assert_eq!(Path::new(&back.songs[0].files[0].path), to.join("folha.pdf"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

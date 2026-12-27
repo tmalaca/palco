@@ -191,6 +191,7 @@ impl PalcoApp {
                 }
             });
         });
+        anim::pop(ctx, area.response.layer_id, vec2(0.0, -8.0));
         if let Some(icon) = choice {
             let id = self.current;
             let sheet = |app: &mut Self, on: bool| {
@@ -250,6 +251,7 @@ impl PalcoApp {
                 ui.label(RichText::new(tr("Fica guardado só para esta música. Também pode juntar ou afastar dois dedos sobre ela.")).size(12.0).color(DARK_LABEL));
             });
         });
+        anim::pop(ctx, area.response.layer_id, vec2(0.0, -8.0));
         if scale != before {
             self.set_song_zoom(scale);
         }
@@ -421,7 +423,7 @@ impl PalcoApp {
                                 if let Some(p) = self.page_starts.iter().rposition(|s| *s <= *y) {
                                     self.page = p;
                                 }
-                                self.set_scroll = Some((*y - 8.0).max(0.0));
+                                self.glide_to(*y - 8.0);
                                 self.auto.running = false;
                             }
                         }
@@ -490,8 +492,8 @@ impl PalcoApp {
             Transport::Next => {
                 p.line_segment([pos2(c.x, c.y - 9.0), pos2(c.x, c.y + 8.0)], st);
                 p.add(Shape::line(vec![pos2(c.x - 6.0, c.y + 2.0), pos2(c.x, c.y + 8.0), pos2(c.x + 6.0, c.y + 2.0)], st));
-                if self.auto.running && self.content_h > self.view_h {
-                    let done = (self.scroll_offset / (self.content_h - self.view_h)).clamp(0.0, 1.0);
+                if self.auto.running {
+                    let done = self.auto.progress.clamp(0.0, 1.0);
                     let bar = Rect::from_min_size(pos2(c.x - 15.0, r.bottom() - 10.0), vec2(30.0, 3.0));
                     p.rect_filled(bar, CornerRadius::same(1), PRESSED);
                     p.rect_filled(Rect::from_min_size(bar.min, vec2(30.0 * done, 3.0)), CornerRadius::same(1), APP_COLOR);

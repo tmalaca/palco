@@ -5,7 +5,7 @@ use egui_kittest::Harness;
 
 /// The app with the example songs. Nothing is read or saved.
 pub(super) fn app() -> Harness<'static, PalcoApp> {
-    let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None };
+    let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new() };
     let mut h = Harness::builder().with_size(vec2(430.0, 900.0)).build_eframe(|cc| PalcoApp::new(cc, launch));
     h.run_steps(3);
     h
@@ -109,7 +109,9 @@ fn starting_a_loop_restarts_the_bar() {
 fn backing_track_stays_above_exit_controls() {
     let mut h = app();
     let a = h.state_mut();
-    let file = serde_json::from_value(serde_json::json!({"path":"track.mp3","name":"track.mp3","kind":"Audio"})).unwrap();
+    let track = std::env::temp_dir().join(format!("palco-track-{}.mp3", crate::sync::new_uid()));
+    std::fs::write(&track, "not really").unwrap();
+    let file = serde_json::from_value(serde_json::json!({"path":track,"name":"track.mp3","kind":"Audio"})).unwrap();
     a.lib.song_mut(a.current.unwrap()).unwrap().files.push(file);
     for mode in [desk::Mode::Practice, desk::Mode::Live] {
         h.state_mut().desk.mode = mode;
@@ -118,6 +120,7 @@ fn backing_track_stays_above_exit_controls() {
         let track = h.ctx.memory(|m| m.area_rect(Id::new("track_bar"))).unwrap();
         assert!(track.bottom() < h.ctx.screen_rect().bottom() - 65.);
     }
+    std::fs::remove_file(track).unwrap();
 }
 
 #[test]
@@ -414,4 +417,104 @@ fn one_set_in_a_file_is_kept_without_asking() {
     assert_eq!(a.panel, None);
     a.after_import(&songs, from + 1, None, vec![], vec![], 0.);
     assert_eq!(a.panel, Some(Panel::PdfSet), "songs with no set are offered one");
+}
+
+/// A chart of several pages, shown in pages.
+fn paged(h: &mut Harness<'static, PalcoApp>) {
+    let a = h.state_mut();
+    let id = a.lib.add_song(format!("Longa\nX\n\n{}", "Verso:\n[C]uma linha\noutra linha\nmais uma\n\n".repeat(12)));
+    a.lib.settings.page_mode = true;
+    a.active_set = None;
+    a.desk.mode = desk::Mode::Read;
+    a.open_song(id, 0.);
+    h.run_steps(40);
+    assert!(h.state().page_count > 2);
+}
+
+#[test]
+fn a_page_slides_out_and_the_next_one_in() {
+    let mut h = app();
+    paged(&mut h);
+    let now = h.ctx.input(|i| i.time);
+    h.state_mut().turn_page(1, now);
+    h.run_steps(1); // a quarter of a second each
+    assert!(h.state().page_slide.is_some_and(|s| s.1 > 0. && s.2 == Some(0)), "forward, from the first page");
+    h.run_steps(30);
+    assert!(h.state().page_slide.is_none() && h.state().page == 1);
+    // with less movement asked for, it is simply there
+    crate::motion::set_reduced(true);
+    let ctx = egui::Context::default();
+    h.state_mut().page_shown = Some((h.state().current.unwrap(), 0, 0));
+    let mut seen = None;
+    let _ = ctx.run(Default::default(), |ctx| seen = h.state_mut().page_turn_anim(ctx, 400., 100.));
+    crate::motion::set_reduced(false);
+    assert!(seen.is_none());
+}
+
+#[test]
+fn a_page_follows_the_finger_and_goes_back_when_let_go() {
+    let mut h = app();
+    paged(&mut h);
+    let touch = |h: &mut Harness<'static, PalcoApp>, x: f32, pressed: Option<bool>| {
+        let pos = pos2(x, 500.);
+        h.input_mut().events.push(Event::PointerMoved(pos));
+        if let Some(pressed) = pressed {
+            h.input_mut().events.push(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        h.run_steps(2);
+    };
+    touch(&mut h, 300., Some(true));
+    touch(&mut h, 220., None);
+    assert_eq!(h.state().drag_x, -80.);
+    touch(&mut h, 220., Some(false));
+    h.run_steps(60);
+    assert_eq!((h.state().drag_x, h.state().page), (0., 0), "too short to turn");
+}
+
+#[test]
+fn autoscroll_turns_the_pages_and_stops_at_the_last() {
+    let mut h = app();
+    paged(&mut h);
+    let now = h.ctx.input(|i| i.time);
+    h.state_mut().auto.duration = 2;
+    h.state_mut().start_autoscroll(now, 0.);
+    let (song, last) = (h.state().current, h.state().page_count - 1);
+    for _ in 0..200 {
+        h.run_steps(1);
+    }
+    assert_eq!((h.state().current, h.state().page, h.state().auto.running), (song, last, false));
+}
+
+#[test]
+fn the_back_button_closes_one_thing_at_a_time() {
+    let mut h = app();
+    let ctx = h.ctx.clone();
+    let a = h.state_mut();
+    a.desk.mode = desk::Mode::Read;
+    a.songs_open = true;
+    a.panel = Some(Panel::About);
+    assert!(a.back(&ctx, 0.) && a.panel.is_none() && a.songs_open);
+    assert!(a.back(&ctx, 0.) && !a.songs_open && a.desk.mode == desk::Mode::Read);
+    assert!(a.back(&ctx, 0.) && a.desk.mode == desk::Mode::Home);
+    assert!(!a.back(&ctx, 0.), "nothing left: the phone's own home screen");
+    a.desk.mode = desk::Mode::Live;
+    assert!(a.back(&ctx, 0.) && a.desk.exit && a.desk.mode == desk::Mode::Live, "on stage it asks first");
+}
+
+#[test]
+fn a_chart_opened_from_outside_comes_in_once() {
+    let mut h = app();
+    let file = std::env::temp_dir().join(format!("palco-open-{}.cho", crate::sync::new_uid()));
+    std::fs::write(&file, "{title: De fora}\n{artist: Alguém}\n\n[C]la la\n").unwrap();
+    let before = h.state().lib.songs.len();
+    for _ in 0..2 {
+        h.state_mut().go_home();
+        h.state_mut().to_open.push(file.clone());
+        h.run_steps(3);
+        assert_eq!(h.state().lib.songs.len(), before + 1);
+        assert_eq!(library::song_title(&h.state().current_song().unwrap()), "De fora");
+        assert!(h.state().desk.mode == desk::Mode::Read);
+    }
+    assert!(file.exists(), "the person's file stays");
+    std::fs::remove_file(file).unwrap();
 }

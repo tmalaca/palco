@@ -164,6 +164,23 @@ pub struct Hello {
     pub base: Base,
     pub lib: Library,
     pub have: Vec<String>,
+    /// it also keeps recordings (a tablet does not; one from before this does not say)
+    pub audio: bool,
+}
+
+/// Which files to send to the other device and which to ask it for, out of those the joined
+/// library names. Recordings only travel to a device that keeps them.
+pub fn plan_files(names: &HashSet<String>, mine: &HashMap<String, PathBuf>, theirs: &HashSet<String>, they_keep_audio: bool, i_keep_audio: bool) -> (Vec<String>, Vec<String>) {
+    let (mut sending, mut need) = (Vec::new(), Vec::new());
+    for n in names {
+        let audio = sync::is_audio(n);
+        match (mine.contains_key(n), theirs.contains(n)) {
+            (true, false) if they_keep_audio || !audio => sending.push(n.clone()),
+            (false, true) if i_keep_audio || !audio => need.push(n.clone()),
+            _ => {}
+        }
+    }
+    (sending, need)
 }
 
 /// Computer → tablet; then the files in `sending`, and the tablet sends those in `need`.
@@ -216,8 +233,9 @@ fn send_files(w: &mut impl Write, names: &[String], files: &HashMap<String, Path
     w.flush()
 }
 
-/// Files go to `dir` under a plain name, whole or not at all, and never over one that is there.
-fn read_files(r: &mut impl Read, dir: &Path, names: &[String]) -> std::io::Result<()> {
+/// Files go to `dir` under a plain name, whole or not at all, and never over one that is
+/// there. `audio`: whether recordings are kept too.
+fn read_files(r: &mut impl Read, dir: &Path, names: &[String], audio: bool) -> std::io::Result<()> {
     if names.len() > MAX_FILES {
         return Err(std::io::Error::other("too many files"));
     }
@@ -230,8 +248,10 @@ fn read_files(r: &mut impl Read, dir: &Path, names: &[String]) -> std::io::Resul
             return Err(std::io::Error::other("file too big"));
         }
         let to = dir.join(n);
-        if len == 0 || file_name(n) != *n || n.starts_with('.') || to.exists() {
-            std::io::copy(&mut r.take(len), &mut std::io::sink())?;
+        if len == 0 || file_name(n) != *n || n.starts_with('.') || to.exists() || (!audio && sync::is_audio(n)) {
+            if std::io::copy(&mut r.take(len), &mut std::io::sink())? < len {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
             continue;
         }
         let tmp = dir.join(format!(".{}.part", sync::new_uid()));
@@ -262,7 +282,7 @@ pub fn serve<S: Read + Write>(s: &mut S, device: &str, dir: &Path, check: impl F
         let (reply, files) = answer(hello).ok_or_else(|| std::io::Error::other("closed"))?;
         send(s, &reply)?;
         send_files(s, &reply.sending, &files)?;
-        read_files(s, dir, &reply.need)?;
+        read_files(s, dir, &reply.need, sync::KEEPS_AUDIO)?;
     }
     Ok(door)
 }
@@ -281,7 +301,7 @@ pub fn visit<S: Read + Write>(s: &mut S, code: &str, mut hello: Hello, bases: &B
     hello.base = bases.get(&device).cloned().unwrap_or_default();
     send(s, &hello).map_err(io)?;
     let reply: Reply = read(s, MAX_LIBRARY).map_err(io)?;
-    read_files(s, dir, &reply.sending).map_err(io)?;
+    read_files(s, dir, &reply.sending, sync::KEEPS_AUDIO).map_err(io)?;
     // only what the songs have, whatever is asked for
     let ours = file_names(&hello.lib);
     let asked: HashMap<String, PathBuf> = files.iter().filter(|(n, _)| ours.contains(*n)).map(|(n, p)| (n.clone(), p.clone())).collect();
@@ -590,20 +610,41 @@ mod tests {
     }
 
     #[test]
+    fn recordings_go_to_the_computer_and_not_to_the_tablet() {
+        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<HashSet<_>>();
+        let names = set(&["pc.pdf", "pc.mp3", "tab.pdf", "tab.mp3"]);
+        let mine = [("pc.pdf", "/pc/pc.pdf"), ("pc.mp3", "/pc/pc.mp3")].map(|(n, p)| (n.to_string(), PathBuf::from(p))).into();
+        let theirs = set(&["tab.pdf", "tab.mp3"]);
+        let plan = |they, me| {
+            let (sending, need) = plan_files(&names, &mine, &theirs, they, me);
+            (sending.into_iter().collect::<HashSet<_>>(), need.into_iter().collect::<HashSet<_>>())
+        };
+        assert_eq!(plan(false, true), (set(&["pc.pdf"]), theirs.clone()));
+        assert_eq!(plan(true, false), (set(&["pc.pdf", "pc.mp3"]), set(&["tab.pdf"])));
+        // a tablet from before recordings stayed behind does not say
+        assert!(!serde_json::from_str::<Hello>("{}").unwrap().audio);
+    }
+
+    #[test]
     fn files_stay_in_their_folder_and_replace_nothing() {
         let dir = std::env::temp_dir().join(format!("palco-lan-{}", sync::new_uid()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.pdf"), "ours").unwrap();
         let file = |b: &[u8]| [&(b.len() as u64).to_le_bytes()[..], b].concat();
         let mut all = std::io::Cursor::new([file(b"evil"), file(b"theirs"), file(b"new")].concat());
-        read_files(&mut all, &dir, &["../out.pdf".into(), "a.pdf".into(), "b.pdf".into()]).unwrap();
+        read_files(&mut all, &dir, &["../out.pdf".into(), "a.pdf".into(), "b.pdf".into()], true).unwrap();
         assert!(!dir.parent().unwrap().join("out.pdf").exists());
         assert_eq!(std::fs::read(dir.join("a.pdf")).unwrap(), b"ours");
         assert_eq!(std::fs::read(dir.join("b.pdf")).unwrap(), b"new");
         // cut in the middle: nothing is left behind
         let mut cut = std::io::Cursor::new([&9u64.to_le_bytes()[..], b"abc"].concat());
-        assert!(read_files(&mut cut, &dir, &["c.pdf".into()]).is_err());
+        assert!(read_files(&mut cut, &dir, &["c.pdf".into()], true).is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        // a tablet reads past a recording it was sent anyway
+        let mut both = std::io::Cursor::new([file(b"sound"), file(b"sheet")].concat());
+        read_files(&mut both, &dir, &["d.mp3".into(), "d.pdf".into()], false).unwrap();
+        assert!(!dir.join("d.mp3").exists());
+        assert_eq!(std::fs::read(dir.join("d.pdf")).unwrap(), b"sheet");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

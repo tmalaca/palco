@@ -1,6 +1,7 @@
 //! Sheet music (PDF/images) shown as pages, attached files, backing tracks
 //! and pads, PDF export, printing and sharing.
 
+use super::files::PickFor;
 use super::panels::primary_button;
 use super::*;
 use crate::player::Player;
@@ -9,17 +10,6 @@ use eframe::egui::{ColorImage, TextureHandle, TextureOptions};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
-
-/// What a file picked in the system's file screen is for.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum PickFor {
-    /// sheet music (PDF/image) for this song
-    Attach(u64),
-    /// a backing track for this song
-    Audio(u64),
-    /// each file becomes a new song (PDF/image as sheet, text as chart)
-    NewSongs,
-}
 
 type Key = (String, usize, u32, bool, bool);
 
@@ -72,6 +62,16 @@ impl Default for SheetState {
     }
 }
 
+impl SheetState {
+    /// The files behind the pages may have changed (sync, restore, cloud):
+    /// read them again.
+    pub fn forget(&mut self) {
+        self.tex.clear();
+        self.errors.clear();
+        self.counts.clear();
+    }
+}
+
 const SHEET_BG: Color32 = WINDOW_BG;
 
 impl PalcoApp {
@@ -110,7 +110,11 @@ impl PalcoApp {
         if let Some(t) = self.sheet.tex.get(key) {
             return Some(t.clone());
         }
-        if !self.sheet.pending.contains(key) && !self.sheet.errors.contains_key(key) {
+        if self.sheet.errors.contains_key(key) {
+            // nothing on the way: do not keep the screen drawing
+            return None;
+        }
+        if !self.sheet.pending.contains(key) {
             self.sheet.pending.insert(key.clone());
             let _ = self.sheet.jobs.send(key.clone());
         }
@@ -167,6 +171,23 @@ impl PalcoApp {
         let ppp = ui.ctx().pixels_per_point();
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
+        // whole-page turns slide; half-page turns stay put
+        let turn = self.page_turn_anim(&ctx, full.width(), now).filter(|_| !self.s().half_page);
+        let dx = match turn {
+            Some((t, dir, _)) => full.width() * dir * (1.0 - t),
+            None => self.page_drag(&ctx),
+        };
+        if let Some((t, dir, Some(from))) = turn.filter(|(_, _, f)| !two && f.is_some_and(|f| f < n)) {
+            let wpx = (((area.width() * ppp) / 128.0).ceil() * 128.0) as u32;
+            let key: Key = (pages[from].0.clone(), pages[from].1, wpx, crop, invert);
+            if let Some(tex) = self.page_texture(&ctx, &key) {
+                let sz = tex.size_vec2();
+                let s = (area.width() / sz.x).min(area.height() / sz.y);
+                let r = Rect::from_center_size(area.center() - vec2(full.width() * dir * t, 0.0), sz * s);
+                painter.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+        }
+        let slots: Vec<(Rect, usize)> = slots.into_iter().map(|(r, p)| (r.translate(vec2(dx, 0.0)), p)).collect();
         let mut fitted: Vec<(Rect, usize)> = Vec::new();
         for (slot, pg) in &slots {
             // render width bucketed to 128 px so small layout changes reuse pages
@@ -204,6 +225,7 @@ impl PalcoApp {
                 }
                 None => {
                     let msg = match self.sheet.errors.get(&key) {
+                        Some(_) if !Path::new(&pages[*pg].0).is_file() => tr("O ficheiro desta partitura não está neste aparelho").to_string(),
                         Some(e) => crate::tf!("Página {} ilegível: {e}", pg + 1),
                         None => tr("A preparar a página…").to_string(),
                     };
@@ -352,7 +374,9 @@ impl PalcoApp {
             self.dirty = true;
         }
         self.swipe(ui.ctx(), full, now);
-        self.auto.running = false;
+        let step = if self.sheet.two_up { 2.0 } else { 1.0 };
+        let halves = if self.s().half_page && !self.sheet.two_up { 2.0 } else { 1.0 };
+        self.auto_pages(ui.ctx(), step / halves / n as f32, now);
     }
 
     /// Turn sheet pages: whole pages, two at a time side by side, or half a
@@ -381,43 +405,6 @@ impl PalcoApp {
             self.step_song(-1, now);
             if self.current == before {
                 self.page = 0;
-            }
-        }
-    }
-
-    // ------------------------------------------------------------ picking files
-
-    pub(super) fn start_pick(&mut self, purpose: PickFor) {
-        let mimes = match purpose {
-            PickFor::Attach(_) => sheet::MIME_SHEETS,
-            PickFor::Audio(_) => sheet::MIME_AUDIO,
-            PickFor::NewSongs => sheet::MIME_SONGS,
-        };
-        self.next_token += 1;
-        let token = self.next_token;
-        if crate::ime::pick(token, mimes, !matches!(purpose, PickFor::Audio(_))) {
-            self.picks.insert(token, purpose);
-        } else {
-            // computer: choose from the import folder or type a path
-            self.desktop_pick = Some(purpose);
-            self.panel = Some(Panel::FilePick);
-        }
-    }
-
-    /// Answers from the system's file screens.
-    pub(super) fn poll_files(&mut self, now: f64) {
-        for ev in crate::ime::take_file_events() {
-            match ev {
-                crate::ime::FileEvent::Picked(token, paths) => {
-                    if let Some(p) = self.picks.remove(&token) {
-                        if !paths.is_empty() {
-                            self.handle_picked(p, &paths, true, now);
-                        }
-                    }
-                }
-                crate::ime::FileEvent::Saved(_, ok) => {
-                    self.toast(if ok { tr("Ficheiro guardado") } else { tr("Não foi guardado") }, now);
-                }
             }
         }
     }
@@ -514,156 +501,6 @@ impl PalcoApp {
         self.lib.add_imported(imp)
     }
 
-    /// The set name offered for an import: the file's name ("Concerto_de_Natal.pdf" →
-    /// "Concerto de Natal"), or a general name when several files came in.
-    pub(super) fn set_name_for(src: Option<&Path>) -> String {
-        let Some(src) = src else { return tr("Alinhamento importado").to_string() };
-        let stem = src.file_stem().and_then(|n| n.to_str()).unwrap_or("");
-        let stem = stem.strip_prefix("palco-in-").unwrap_or(stem);
-        let stem = match stem.split_once('-') {
-            Some((d, rest)) if d.len() >= 12 && d.chars().all(|c| c.is_ascii_digit()) => rest,
-            _ => stem,
-        };
-        let name = stem.replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
-        if name.is_empty() {
-            tr("Alinhamento importado").to_string()
-        } else {
-            name
-        }
-    }
-
-    /// Use picked files. `moved`: the files are our own copies (Android) and may be moved.
-    pub(super) fn handle_picked(&mut self, purpose: PickFor, paths: &[PathBuf], moved: bool, now: f64) {
-        let dir = self.files_dir();
-        let mut msgs = Vec::new();
-        let mut info = Vec::new();
-        let mut new_songs: Vec<u64> = Vec::new();
-        let sets_from = self.lib.sets.len();
-        for p in paths {
-            // on a computer keep the person's file where it is: copy it first
-            let src = if moved {
-                p.clone()
-            } else {
-                let tmp = std::env::temp_dir().join(format!("palco-in-{}", p.file_name().and_then(|n| n.to_str()).unwrap_or("f")));
-                if std::fs::copy(p, &tmp).is_err() {
-                    msgs.push(crate::tf!("Não consegui ler {}", p.display()));
-                    continue;
-                }
-                tmp
-            };
-            match purpose {
-                PickFor::Attach(id) | PickFor::Audio(id) => match self.lib.attach(id, &src, &dir) {
-                    Ok(FileKind::Audio) => {
-                        msgs.push(tr("Faixa de acompanhamento anexada").into());
-                        self.load_track_for(id);
-                    }
-                    Ok(_) => {
-                        if let Some(s) = self.lib.song_mut(id) {
-                            s.sheet = true;
-                        }
-                        msgs.push(tr("Partitura anexada").into());
-                    }
-                    Err(e) => msgs.push(e),
-                },
-                PickFor::NewSongs => {
-                    // a Palco backup (from Google Drive, Dropbox…): offered for restoring
-                    if paths.len() == 1 && self.offer_restore(&src) {
-                        return if moved { drop(std::fs::remove_file(&src)) };
-                    }
-                    let (ids, _) = self.import_file(&src, true, &mut msgs, &mut info);
-                    new_songs.extend(ids);
-                }
-            }
-        }
-        self.dirty = true;
-        let one = (paths.len() == 1).then(|| paths[0].as_path());
-        self.after_import(&new_songs, sets_from, one, msgs, info, now);
-        if self.panel == Some(Panel::FilePick) {
-            self.panel = None;
-        }
-    }
-
-    /// "Create a set with these songs, in this order?" and its name.
-    pub(super) fn pdf_set_panel(&mut self, ui: &mut Ui, now: f64) {
-        let Some((ids, mut name)) = self.pdf_set.clone() else {
-            self.panel = None;
-            return;
-        };
-        ui.label(RichText::new(crate::tf!("Foram importadas {n} músicas. Criar um alinhamento com elas, por esta ordem?", n = ids.len())).size(17.0));
-        ui.add_space(6.0);
-        for (k, id) in ids.iter().enumerate().take(12) {
-            let t = self.lib.song(*id).map(crate::library::song_title).unwrap_or_default();
-            ui.label(RichText::new(format!("{}. {t}", k + 1)).color(DARK_LABEL));
-        }
-        if ids.len() > 12 {
-            ui.label(RichText::new("…").color(DARK_LABEL));
-        }
-        ui.add_space(8.0);
-        ui.label(tr("Nome do alinhamento:"));
-        let edit = ui.add(egui::TextEdit::singleline(&mut name).margin(FIELD_MARGIN).hint_text(tr("Alinhamento importado")).desired_width(f32::INFINITY));
-        if edit.changed() {
-            self.pdf_set = Some((ids.clone(), name.clone()));
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if primary_button(ui, tr("Criar alinhamento"), APP_COLOR) {
-                let i = self.lib.push_set(&name, false, ids.clone());
-                let made = self.lib.sets[i].name.clone();
-                self.dirty = true;
-                self.pdf_set = None;
-                self.panel = None;
-                self.songs_open = true;
-                self.songs_tab = 1;
-                self.set_view = Some(i);
-                self.toast(crate::tf!("Alinhamento \"{made}\" criado"), now);
-            }
-            if ui.button(tr("Não, obrigado")).clicked() {
-                self.pdf_set = None;
-                self.panel = None;
-            }
-        });
-    }
-
-    /// Computer: choose a file from the import folder or type its path.
-    pub(super) fn file_pick_panel(&mut self, ui: &mut Ui, now: f64) {
-        let Some(purpose) = self.desktop_pick else {
-            ui.label(tr("Nada para escolher."));
-            return;
-        };
-        let want: &[FileKind] = match purpose {
-            PickFor::Attach(_) => &[FileKind::Pdf, FileKind::Image],
-            PickFor::Audio(_) => &[FileKind::Audio],
-            PickFor::NewSongs => &[FileKind::Pdf, FileKind::Image, FileKind::Other],
-        };
-        ui.label(tr("Escreva o caminho do ficheiro:"));
-        ui.add(egui::TextEdit::singleline(&mut self.pick_path).margin(FIELD_MARGIN).hint_text("/caminho/para/ficheiro.pdf").desired_width(f32::INFINITY));
-        if primary_button(ui, tr("Usar este ficheiro"), APP_COLOR) && !self.pick_path.trim().is_empty() {
-            let p = PathBuf::from(self.pick_path.trim());
-            self.pick_path.clear();
-            self.handle_picked(purpose, &[p], false, now);
-            return;
-        }
-        if let Some(dir) = self.export_dir.as_ref().map(|d| d.join("Importar")) {
-            group_label(ui, &crate::tf!("Na pasta {}", dir.display()));
-            let _ = std::fs::create_dir_all(&dir);
-            let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default();
-            files.retain(|p| p.is_file() && want.contains(&sheet::kind_of(p)));
-            files.sort();
-            let mut pick = None;
-            for f in &files {
-                if menu_row(ui, f.file_name().and_then(|n| n.to_str()).unwrap_or("?"), "›").clicked() {
-                    pick = Some(f.clone());
-                }
-            }
-            if files.is_empty() {
-                ui.label(RichText::new(tr("Não há ficheiros deste tipo nessa pasta.")).color(DARK_LABEL));
-            }
-            if let Some(f) = pick {
-                self.handle_picked(purpose, &[f], false, now);
-            }
-        }
-    }
-
     // ------------------------------------------------------------ attachments panel
 
     pub(super) fn attachments_panel(&mut self, ui: &mut Ui, now: f64) {
@@ -687,7 +524,10 @@ impl PalcoApp {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(kind).color(APP_COLOR).strong());
                 ui.label(&f.name);
-                if ui.small_button(tr("Tirar")).clicked() {
+                // recordings don't travel: here it is only a mention of the computer's
+                if f.kind == FileKind::Audio && !crate::sync::KEEPS_AUDIO && !Path::new(&f.path).is_file() {
+                    ui.label(RichText::new(tr("(fica só no computador)")).color(DARK_LABEL));
+                } else if ui.small_button(tr("Tirar")).clicked() {
                     remove = Some(i);
                 }
             });
@@ -798,11 +638,12 @@ impl PalcoApp {
         }
     }
 
+    /// The song's recording, if it is on this device (tablets don't get the computer's).
     fn track_of(song: &Song) -> Option<String> {
-        song.files.iter().find(|f| f.kind == FileKind::Audio).map(|f| f.path.clone())
+        song.files.iter().find(|f| f.kind == FileKind::Audio && Path::new(&f.path).is_file()).map(|f| f.path.clone())
     }
 
-    fn load_track_for(&mut self, id: u64) {
+    pub(super) fn load_track_for(&mut self, id: u64) {
         let Some(path) = self.lib.song(id).and_then(Self::track_of) else { return };
         if let Some(p) = self.player.as_mut() {
             if p.loaded.as_deref() != Some(Path::new(&path)) {
@@ -1040,10 +881,13 @@ impl PalcoApp {
             // name and time, with a bar to jump
             let tx = rect.left() + 88.0;
             let tw = rect.right() - 16.0 - tx;
-            let clip = p.with_clip_rect(Rect::from_min_max(pos2(tx, rect.top()), pos2(rect.right() - 12.0, rect.bottom())));
-            clip.text(pos2(tx, rect.top() + 6.0), Align2::LEFT_TOP, &name, FontId::proportional(12.5), Color32::WHITE);
             let t = format!("{} / {}", song::format_duration(pos as u32), if total > 0.0 { song::format_duration(total as u32) } else { "–".into() });
-            clip.text(pos2(rect.right() - 16.0, rect.top() + 6.0), Align2::RIGHT_TOP, t, FontId::proportional(12.0), Color32::from_gray(190));
+            let time = p.text(pos2(rect.right() - 16.0, rect.top() + 6.0), Align2::RIGHT_TOP, t, FontId::proportional(12.0), Color32::from_gray(190));
+            // a long name ends in "…" before the time instead of running over it
+            let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(12.5), Color32::WHITE);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((time.left() - 10.0 - tx).max(0.0));
+            let line = p.layout_job(job);
+            p.galley(pos2(tx, rect.top() + 6.0), line, Color32::WHITE);
             let bar = Rect::from_min_size(pos2(tx, rect.bottom() - 13.0), vec2(tw, 4.0));
             p.rect_filled(bar, CornerRadius::same(2), Color32::from_gray(80));
             if total > 0.0 {
@@ -1249,22 +1093,8 @@ impl PalcoApp {
     /// "Guardar PDF" (SongbookPro "Print or save this song as a pdf").
     pub(super) fn save_pdf(&mut self, set: Option<usize>, now: f64) {
         let Some((title, path)) = self.make_pdf(set) else { return };
-        self.next_token += 1;
         let name = format!("{}.pdf", library::safe_file_name(&title));
-        if crate::ime::save(self.next_token, &path.to_string_lossy(), &name, "application/pdf") {
-            return;
-        }
-        let msg = match &self.export_dir {
-            Some(dir) => {
-                let dest = dir.join(&name);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&path, &dest)) {
-                    Ok(_) => crate::tf!("PDF guardado em {}", dest.display()),
-                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                }
-            }
-            None => crate::tf!("PDF em {}", path.display()),
-        };
-        self.toast(msg, now);
+        self.save_as(path, &name, "application/pdf", now);
     }
 
     /// Set package: the set and its songs in one .palco file (OpenSong "Set bundle").
@@ -1276,21 +1106,7 @@ impl PalcoApp {
             self.toast(crate::tf!("Não foi possível criar o pacote: {e}"), now);
             return;
         }
-        self.next_token += 1;
-        if crate::ime::save(self.next_token, &tmp.to_string_lossy(), &name, "application/octet-stream") {
-            return;
-        }
-        let msg = match &self.export_dir {
-            Some(dir) => {
-                let dest = dir.join(&name);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&tmp, &dest)) {
-                    Ok(_) => crate::tf!("Pacote guardado em {} — abra-o noutro aparelho em Importar", dest.display()),
-                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                }
-            }
-            None => crate::tf!("Pacote em {}", tmp.display()),
-        };
-        self.toast(msg, now);
+        self.save_as(tmp, &name, "application/octet-stream", now);
     }
 
     /// The song as one PNG picture (to send in a message).
@@ -1302,28 +1118,28 @@ impl PalcoApp {
             self.toast(crate::tf!("Não foi possível criar a imagem: {e}"), now);
             return;
         }
-        self.next_token += 1;
-        if crate::ime::save(self.next_token, &png.to_string_lossy(), &name, "image/png") {
-            return;
-        }
-        let msg = match &self.export_dir {
-            Some(dir) => {
-                let dest = dir.join(&name);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&png, &dest)) {
-                    Ok(_) => crate::tf!("Imagem guardada em {}", dest.display()),
-                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                }
-            }
-            None => crate::tf!("Imagem em {}", png.display()),
-        };
-        self.toast(msg, now);
+        self.save_as(png, &name, "image/png", now);
     }
 
-    /// "Imprimir": the system print screen (Android); on a computer the PDF is saved to print.
+    /// "Imprimir": the system print screen (Android); on a computer the PDF opens in the
+    /// usual PDF program, ready to print. When that fails it is saved instead.
     pub(super) fn print_pdf(&mut self, set: Option<usize>, now: f64) {
         let Some((title, path)) = self.make_pdf(set) else { return };
-        if !crate::ime::print(&path.to_string_lossy(), &title) {
+        if self.shot_mode {
+            return self.save_pdf(set, now);
+        }
+        // on a computer the PDF program may keep the file busy: a new copy each time
+        let shown = if cfg!(target_os = "android") {
+            path
+        } else {
+            self.next_token += 1;
+            let copy = path.with_file_name(format!("{} ({}).pdf", library::safe_file_name(&title), self.next_token));
+            if std::fs::copy(&path, &copy).is_ok() { copy } else { path }
+        };
+        if !crate::ime::print(&shown.to_string_lossy(), &title) {
             self.save_pdf(set, now);
+        } else if cfg!(not(target_os = "android")) {
+            self.toast(tr("O PDF abriu noutro programa: imprima a partir daí"), now);
         }
     }
 

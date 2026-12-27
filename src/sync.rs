@@ -86,6 +86,15 @@ pub fn file_name(path: &str) -> String {
     }
 }
 
+/// Recordings stay on the computer: a tablet or phone gets the songs, the sets, the sheets
+/// and the images, but not the audio (it fills it up).
+pub const KEEPS_AUDIO: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+
+/// Is this file a recording?
+pub fn is_audio(name: &str) -> bool {
+    crate::sheet::kind_of(Path::new(name)) == crate::sheet::FileKind::Audio
+}
+
 pub(crate) fn is_uid(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }

@@ -3,6 +3,7 @@
 //! (see README.md for phone builds).
 
 mod above;
+pub mod anim;
 pub mod app;
 pub mod audio;
 pub mod chords;
@@ -13,9 +14,13 @@ pub mod light;
 pub mod login;
 mod motion;
 pub mod names;
+pub mod lyrics;
+pub mod lyricsites;
+pub mod overlyrics;
 pub mod pages;
 pub mod drums;
 mod examples;
+pub mod flow;
 pub mod formats;
 pub mod i18n;
 pub mod importer;
@@ -27,11 +32,16 @@ pub mod studio;
 pub mod studio_engine;
 pub mod player;
 pub mod sheet;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod single;
 pub mod song;
+pub mod tab;
 pub mod storage;
 pub mod sync;
 pub mod theme;
 pub mod webimport;
+#[cfg(windows)]
+pub mod webwindow;
 pub mod widgets;
 
 use std::path::PathBuf;
@@ -45,6 +55,8 @@ pub struct Launch {
     pub screenshot: Option<PathBuf>,
     /// Open a screen at start (songs, sets, style, playback, ...) — for checks.
     pub open: Option<String>,
+    /// Files to open at start (double-clicked, or "open with").
+    pub files: Vec<PathBuf>,
 }
 
 #[cfg(target_os = "android")]
@@ -124,7 +136,7 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
         android_app: Some(android),
         ..Default::default()
     };
-    if let Err(e) = run(options, Launch { data_dir, export_dir: None, login_file, screenshot: None, open: None }) {
+    if let Err(e) = run(options, Launch { data_dir, export_dir: None, login_file, screenshot: None, open: None, files: Vec::new() }) {
         android_log(&format!("Palco could not start: {e}"));
     }
 }

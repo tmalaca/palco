@@ -37,6 +37,7 @@ impl PalcoApp {
                 self.key_choice(ui);
             });
         });
+        anim::pop(ctx, area.response.layer_id, vec2(0.0, -8.0));
         // the key itself opens and closes the box: its touch is not "elsewhere"
         let on_key = ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| ctx.read_response(Id::new("song-key")).is_some_and(|r| r.rect.contains(p)));
         if area.response.clicked_elsewhere() && !on_key {
