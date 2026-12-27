@@ -1296,7 +1296,10 @@ mod tests {
         let mut h = crate::app::tests::app();
         h.state_mut().studio_example(false);
         let other = std::env::temp_dir().join("outra.mp3");
-        for file in ["cifra.cho".into(), other.clone()] {
+        let chart = std::env::temp_dir().join(format!("palco-open-{}.cho", crate::sync::new_uid()));
+        std::fs::write(&chart, "{title: Com a gravação}\n\n[C]la\n").unwrap();
+        let songs = h.state().lib.songs.len();
+        for file in [chart.clone(), other.clone()] {
             h.state_mut().to_open.push(file);
             h.run_steps(3);
         }
@@ -1304,6 +1307,8 @@ mod tests {
         h.state_mut().studio.open = false;
         h.run_steps(3);
         assert!(h.state().to_open.is_empty() && h.state().studio.path == Some(other));
+        assert_eq!(h.state().lib.songs.len(), songs + 1, "the chart that waited too");
+        std::fs::remove_file(chart).unwrap();
     }
 
     #[test]

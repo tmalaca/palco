@@ -16,7 +16,10 @@ fn marks_apart(start: usize, w: &str) -> Vec<(usize, String)> {
         at += 1;
     }
     let mut end = mid.len();
-    while end > 1 && (mid[..end].ends_with('|') || (mid[..end].ends_with(')') && mid[..end].matches(')').count() > mid[..end].matches('(').count())) {
+    let opened = mid.matches('(').count();
+    let mut closed = mid.matches(')').count();
+    while end > 1 && (mid[..end].ends_with('|') || (mid[..end].ends_with(')') && closed > opened)) {
+        closed -= usize::from(mid[..end].ends_with(')'));
         end -= 1;
     }
     if parse_chord(&mid[..end]).is_none() {
@@ -29,7 +32,7 @@ fn marks_apart(start: usize, w: &str) -> Vec<(usize, String)> {
 }
 
 /// No line of chords is this long; reading one costs more than its length.
-const LONGEST: usize = 4000;
+const LONGEST: usize = 1000;
 
 /// "Bm Em  (passagem)" or "C  G  2x": the chord line with its remarks blanked
 /// (every chord keeps its column) and the remarks with theirs. None when the
@@ -53,7 +56,8 @@ fn chords_and_notes(line: &str) -> Option<(String, Vec<(usize, String)>)> {
         let mut end = word_end;
         let mut note = only_counts(&chars[i..word_end].iter().collect::<String>());
         if chars[i] == '(' {
-            if let Some(close) = (i..chars.len()).find(|&j| chars[j] == ')') {
+            // (a remark is short)
+            if let Some(close) = (i..chars.len().min(i + 200)).find(|&j| chars[j] == ')') {
                 let inner: String = chars[i + 1..close].iter().collect();
                 if !inner.trim().is_empty() && !is_chord_line(&inner) {
                     (note, end) = (true, close + 1);
@@ -172,6 +176,9 @@ mod tests {
         let start = std::time::Instant::now();
         for line in ["( ".repeat(200_000) + "G", "(z)".repeat(300_000), "C".to_string() + &")".repeat(1_000_000)] {
             convert_chords_over_lyrics(&line);
+        }
+        for line in ["( ".repeat(490) + ") z\n", "C".to_string() + &")".repeat(990) + "\n"] {
+            convert_chords_over_lyrics(&line.repeat(1000));
         }
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }

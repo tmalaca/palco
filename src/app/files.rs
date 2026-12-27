@@ -264,6 +264,11 @@ impl PalcoApp {
         #[cfg(feature = "studio")]
         if let Some(p) = files.iter().find(|p| crate::sheet::kind_of(p) == FileKind::Audio).cloned() {
             self.keep_draft(now);
+            // the charts that came with it are not left behind
+            let charts: Vec<PathBuf> = files.iter().filter(|f| crate::sheet::kind_of(f) != FileKind::Audio).cloned().collect();
+            if !charts.is_empty() {
+                self.handle_picked(PickFor::NewSongs, &charts, false, now);
+            }
             self.open_studio(Some(p));
             return;
         }

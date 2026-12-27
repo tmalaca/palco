@@ -235,7 +235,8 @@ fn element<'a>(html: &'a str, mark: &str) -> Option<(&'a str, std::ops::Range<us
     }
     let mut from = 0;
     loop {
-        // tag by tag, each read once, however the page is made
+        // tag by tag, each read once, however the page is made (a tag with "<"
+        // inside a value is passed over)
         let start = from + html[from..].find('<')?;
         let end = start + 1 + html[start + 1..].find(['<', '>'])?;
         if html[end..].starts_with('<') {
