@@ -113,6 +113,21 @@ pub fn write_wav(path: &Path, l: &[f32], r: &[f32], rate: u32) -> Result<(), Str
     std::fs::write(path, h).map_err(|e| e.to_string())
 }
 
+// ------------------------------------------------------------ the ONNX Runtime
+
+/// ONNX Runtime allows one environment per process, ever: it is made once
+/// and kept, and every model (voice, chords; every analysis) uses it.
+fn ort_env() -> Result<ort::environment::Environment, String> {
+    static ENV: std::sync::Mutex<Option<ort::environment::Environment>> = std::sync::Mutex::new(None);
+    let mut slot = ENV.lock().map_err(|e| e.to_string())?;
+    if let Some(env) = slot.as_ref() {
+        return Ok(env.clone());
+    }
+    let env = ort::init().with_name("palco").build().map_err(|e| e.to_string())?;
+    *slot = Some(env.clone());
+    Ok(env)
+}
+
 // ------------------------------------------------------------ voice separation
 
 /// MDX-Net vocal model: the STFT goes in, the voice's STFT comes out.
@@ -131,7 +146,7 @@ const DIM_T: usize = 256;
 
 impl Mdx {
     pub fn load(path: &Path, threads: usize) -> Result<Self, String> {
-        let env = ort::init().with_name("palco").build().map_err(|e| e.to_string())?;
+        let env = ort_env()?;
         let builder = ort::session::Session::builder(&env)
             .map_err(|e| e.to_string())?
             .with_intra_threads(threads)
@@ -621,7 +636,7 @@ pub fn chord_frames(path: &Path, mix: &[f32], rate: u32, threads: usize) -> Resu
     if n == 0 {
         return Ok(studio::FrameChords { dt: studio::CQT_DT, probs: Vec::new() });
     }
-    let env = ort::init().with_name("palco-chords").build().map_err(|e| e.to_string())?;
+    let env = ort_env()?;
     let mut builder = ort::session::Session::builder(&env).map_err(|e| e.to_string())?.with_intra_threads(threads).map_err(|e| e.to_string())?;
     let mut session = builder.commit_from_file(path).map_err(|e| e.to_string())?;
     let mut probs = Vec::with_capacity(n);
@@ -976,6 +991,17 @@ mod voiced_tests {
         assert!((unmap(&map, 0.5) - 20.0).abs() < 0.06);
         let second = map[1].0;
         assert!((unmap(&map, second + 1.0) - 60.5).abs() < 0.06);
+    }
+}
+
+#[cfg(test)]
+mod ort_tests {
+    /// The voice model and the chord model (and a second analysis) all get the
+    /// runtime: ONNX Runtime refuses a second environment in one process.
+    #[test]
+    fn every_model_gets_the_one_runtime() {
+        assert!(super::ort_env().is_ok());
+        assert!(super::ort_env().is_ok());
     }
 }
 

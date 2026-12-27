@@ -21,6 +21,27 @@ Download from the Releases page: the Android app (APK); for Linux the `.deb` (Ub
 
 ## What's new
 
+### 0.5.9
+
+- **Choose which sets to import**: when a backup (SongbookPro, OnSong, OpenSong) has several sets, a window lists them all ticked, with their first songs; import them all, only the ones you tick, or none. Each set keeps its songs in the order they had, and every song stays in the library.
+
+### 0.5.8
+
+- **Edit with the chords above the words**: the song editor shows the chords on their own line over each syllable, without brackets, like a usual chart. Only the lines you change are read again, and letters typed on a chord line keep the next chords over their letters. The "Chords in [ ]" button goes back to the old way.
+
+### 0.5.7
+
+- **Touch the key to change it**: in the song view the key at the top ("Key of G") is underlined; touch it and a small box opens with −/+ and the 12 keys, and the chords change at once.
+
+### 0.5.6
+
+- **AI Studio chords really come from ChordMini now**: in 0.5.4 and 0.5.5 the chord model could not start after the voice model (only one AI engine may be opened per run), so the old guessing was used without warning. Now all models share one engine, and a second analysis in the same session works too.
+- **Drag the parts**: in the AI Studio timeline drag a part's edge or the whole part; the parts next to it shrink or grow with it. A part can be deleted (the one beside it takes its place). Marking a stretch changes only that stretch; other places where it seems to come back are offered, not changed.
+- **Zoom**: mouse wheel over the wave, or the magnifying glasses, zoom the timeline; a thin bar shows where you are in the song.
+- **Chord check with the recording**: the same timeline (click to play from there), the word being sung lit in yellow like a karaoke, a chord click plays from just before it, the options for a chord open right next to it, and the space bar plays and pauses.
+- **Undo and redo**: arrow buttons and Ctrl+Z / Ctrl+Y in the song editor (phone and computer), the AI Studio parts and the chord check.
+- **Tidier charts**: a chord line that repeats is written once with the count ("[Am] [F] [Dm] [G] x4"); two choruses side by side are one chorus; chords played between sung lines are no longer lost.
+
 ### 0.5.5
 
 - **Version in About**: the About screen shows the version of Palco you have.

@@ -537,6 +537,7 @@ impl PalcoApp {
         let mut info = Vec::new();
         let mut new_songs: Vec<u64> = Vec::new();
         let mut new_sets = 0;
+        let sets_from = self.lib.sets.len();
         for p in paths {
             // on a computer keep the person's file where it is: copy it first
             let src = if moved {
@@ -579,7 +580,7 @@ impl PalcoApp {
         }
         self.dirty = true;
         let one = (paths.len() == 1).then(|| paths[0].as_path());
-        self.after_import(&new_songs, new_sets, one, msgs, info, now);
+        self.after_import(&new_songs, new_sets, sets_from, one, msgs, info, now);
         if self.panel == Some(Panel::FilePick) {
             self.panel = None;
         }
@@ -588,8 +589,14 @@ impl PalcoApp {
     /// Open the first imported song, say what came in, and when several songs came in
     /// (from any format, or several files at once) ask whether to make a set of them in
     /// that order, named after the file (`one`: the only file imported).
-    pub(super) fn after_import(&mut self, songs: &[u64], sets: usize, one: Option<&Path>, errs: Vec<String>, info: Vec<String>, now: f64) {
-        self.pdf_set = (songs.len() > 1).then(|| (songs.to_vec(), Self::set_name_for(one)));
+    /// `sets_from`: where the sets brought in begin in the library's list.
+    pub(super) fn after_import(&mut self, songs: &[u64], sets: usize, sets_from: usize, one: Option<&Path>, errs: Vec<String>, info: Vec<String>, now: f64) {
+        // sets that came with the file (a SongbookPro, OnSong or OpenSong backup), each
+        // with its songs in their order: with several, ask which to keep
+        let came: Vec<usize> = (sets_from.min(self.lib.sets.len())..self.lib.sets.len()).filter(|&i| !self.lib.sets[i].folder).collect();
+        self.import_sets = if came.len() > 1 { came.iter().map(|&i| (i, true)).collect() } else { Vec::new() };
+        // a file that brought its own sets is not offered a set of all its songs
+        self.pdf_set = (songs.len() > 1 && came.is_empty()).then(|| (songs.to_vec(), Self::set_name_for(one)));
         if let Some(&id) = songs.first() {
             self.pause_set();
             self.open_song(id, now);
@@ -604,6 +611,10 @@ impl PalcoApp {
             self.panel = Some(Panel::PdfSet);
             self.songs_open = false;
         }
+        if !self.import_sets.is_empty() {
+            self.panel = Some(Panel::ImportSets);
+            self.songs_open = false;
+        }
         let mut summary = if songs.is_empty() { String::new() } else { crate::tf!("{} música(s) nova(s)", songs.len()) };
         if sets > 0 && !songs.is_empty() {
             summary += &crate::tf!(" · {n} alinhamento(s) ou pasta(s)", n = sets);
@@ -612,6 +623,74 @@ impl PalcoApp {
         let msg = errs.into_iter().next().or_else(|| info.into_iter().next()).or_else(|| (!summary.is_empty()).then_some(summary));
         if let Some(m) = msg {
             self.toast(m, now);
+        }
+    }
+
+    /// "This file has 5 sets: import them all?", each with a tick to keep it.
+    pub(super) fn import_sets_panel(&mut self, ui: &mut Ui, now: f64) {
+        self.import_sets.retain(|(i, _)| *i < self.lib.sets.len());
+        if self.import_sets.is_empty() {
+            self.panel = None;
+            return;
+        }
+        let n = self.import_sets.len();
+        ui.label(RichText::new(crate::tf!("Este ficheiro tem {n} alinhamentos. Quer importá-los todos?", n = n)).size(17.0));
+        ui.label(RichText::new(tr("Cada um fica com as músicas pela ordem que tinha. As músicas ficam todas na biblioteca, mesmo as dos alinhamentos que não quiser.")).size(13.0).color(DARK_LABEL));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.small_button(tr("Marcar todos")).clicked() {
+                self.import_sets.iter_mut().for_each(|x| x.1 = true);
+            }
+            if ui.small_button(tr("Desmarcar todos")).clicked() {
+                self.import_sets.iter_mut().for_each(|x| x.1 = false);
+            }
+        });
+        egui::ScrollArea::vertical().max_height(ui.available_height() - 90.0).show(ui, |ui| {
+            for (i, keep) in self.import_sets.iter_mut() {
+                let s = &self.lib.sets[*i];
+                let first: Vec<String> = s.songs.iter().take(3).filter_map(|id| self.lib.song(*id)).map(crate::library::song_title).collect();
+                let more = if s.songs.len() > 3 { ", …" } else { "" };
+                ui.checkbox(keep, RichText::new(crate::tf!("{name} · {n} música(s)", name = s.name, n = s.songs.len())).size(16.0));
+                if !first.is_empty() {
+                    ui.label(RichText::new(format!("      {}{more}", first.join(", "))).size(12.0).color(DARK_LABEL));
+                }
+            }
+        });
+        ui.add_space(8.0);
+        let kept = self.import_sets.iter().filter(|x| x.1).count();
+        let mut drop: Option<Vec<usize>> = None;
+        ui.horizontal_wrapped(|ui| {
+            if primary_button(ui, tr("Importar todos"), APP_COLOR) {
+                drop = Some(Vec::new());
+            }
+            if kept < n && kept > 0 && ui.button(crate::tf!("Só os {k} escolhidos", k = kept)).clicked() {
+                drop = Some(self.import_sets.iter().filter(|x| !x.1).map(|x| x.0).collect());
+            }
+            if ui.button(tr("Nenhum alinhamento")).clicked() {
+                drop = Some(self.import_sets.iter().map(|x| x.0).collect());
+            }
+        });
+        if let Some(mut gone) = drop {
+            gone.sort_unstable();
+            for &si in gone.iter().rev() {
+                self.lib.remove_set(si);
+                let shift = |x: usize| if x > si { Some(x - 1) } else if x == si { None } else { Some(x) };
+                self.active_set = self.active_set.and_then(shift);
+                self.paused_set = self.paused_set.and_then(|(x, p)| shift(x).map(|x| (x, p)));
+                self.set_view = self.set_view.and_then(shift);
+            }
+            if !gone.is_empty() {
+                self.set_undo = None;
+            }
+            let left = n - gone.len();
+            self.import_sets.clear();
+            self.dirty = true;
+            self.panel = None;
+            if left > 0 {
+                self.songs_open = true;
+                self.songs_tab = 1;
+            }
+            self.toast(crate::tf!("{k} alinhamento(s) importado(s)", k = left), now);
         }
     }
 

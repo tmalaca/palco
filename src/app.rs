@@ -5,6 +5,7 @@ mod backup;
 mod chordmove;
 mod connect;
 mod extras;
+mod history;
 mod media;
 mod panels;
 mod pcsync;
@@ -68,6 +69,8 @@ pub(crate) enum Panel {
     Profiles,
     /// after a file with several songs: make a set of them, in the file's order?
     PdfSet,
+    /// after a backup with several sets: keep them all, or only some?
+    ImportSets,
 }
 
 pub(crate) struct Metronome {
@@ -146,6 +149,14 @@ pub struct PalcoApp {
     editor_text: String,
     /// the editor shows the chords as boxes to drag instead of the text
     editor_drag: bool,
+    /// undo/redo in the song editor
+    editor_hist: history::History<String>,
+    /// the editor's text with the chords above the words, and the song text it was made from
+    editor_above: String,
+    editor_above_src: Option<String>,
+    editor_units: Vec<crate::song::AboveUnit>,
+    /// the box of keys opened from the key in the song's header (where)
+    key_pick: Option<egui::Pos2>,
     editor_song: Option<u64>,
     import_text: String,
     import_convert: bool,
@@ -241,6 +252,8 @@ pub struct PalcoApp {
     desktop_pick: Option<media::PickFor>,
     /// songs just read from files with several songs, and the name offered for their set
     pdf_set: Option<(Vec<u64>, String)>,
+    /// sets just brought in from a backup, and whether each is kept
+    import_sets: Vec<(usize, bool)>,
     pick_path: String,
     player: Option<crate::player::Player>,
     player_failed: bool,
@@ -281,6 +294,8 @@ struct SongLayout {
     /// (name, top, bottom) of every section
     sections: Vec<(String, f32, f32)>,
     diagrams: Vec<(Rect, String)>,
+    /// where "Key of …" is written in the header (touch it to change the key)
+    key_rect: Option<Rect>,
     /// top of every line (where a page may be cut)
     rows: Vec<f32>,
     /// where every blank line (a break between stanzas) starts
@@ -375,6 +390,11 @@ impl PalcoApp {
             new_set_name: String::new(),
             editor_text: String::new(),
             editor_drag: false,
+            editor_hist: Default::default(),
+            editor_above: String::new(),
+            editor_above_src: None,
+            editor_units: Vec::new(),
+            key_pick: None,
             editor_song: None,
             import_text: String::new(),
             import_convert: true,
@@ -418,6 +438,7 @@ impl PalcoApp {
             next_token: 0,
             desktop_pick: None,
             pdf_set: None,
+            import_sets: Vec::new(),
             pick_path: String::new(),
             player: None,
             player_failed: false,
@@ -1656,7 +1677,7 @@ impl PalcoApp {
                 let content_w = (avail - margin * 2.0).min(900.0);
                 let left = ui.max_rect().left() + (avail - content_w) / 2.0;
                 let top = ui.max_rect().top();
-                let SongLayout { ops, height, sections, diagrams, .. } = self.layout_song(ui, &song, &parsed, content_w, 1.0);
+                let SongLayout { ops, height, sections, diagrams, key_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, 1.0);
                 let sense = if self.drawing { Sense::click_and_drag() } else { Sense::click() };
                 let (rect, resp) = ui.allocate_exact_size(vec2(avail, height + 80.0), sense);
                 let painter = ui.painter_at(rect);
@@ -1677,6 +1698,10 @@ impl PalcoApp {
                 }
                 self.paint_strokes(&painter, &song, origin);
                 self.handle_pen(&resp, origin);
+                // the key in the header: touch it to change the key
+                if let Some(kr) = key_rect.filter(|_| !self.drawing) {
+                    self.key_hotspot(ui, kr.translate(origin.to_vec2()).expand(6.0));
+                }
                 if resp.clicked() && !self.drawing {
                     if let Some(p) = resp.interact_pointer_pos() {
                         let ly = p.y - origin.y;
@@ -1817,6 +1842,7 @@ impl PalcoApp {
         let low = self.s().low_light;
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let inst = self.s().diagram_instrument;
+        let mut key_spot: Option<Rect> = None;
         for (k, col) in cols.iter().skip(self.page * ncols).take(ncols).enumerate() {
             let cx = x0 + k as f32 * (col_w + gap);
             let rect = Rect::from_min_size(pos2(cx, area.top()), vec2(col_w, col.y1 - col.y0));
@@ -1836,6 +1862,9 @@ impl PalcoApp {
                 if r.top() >= col.y0 - 1.0 && r.top() < col.y1 {
                     extras::draw_diagram(&clip, r.translate(off), n, inst, fg, APP_COLOR);
                 }
+            }
+            if let Some(kr) = l.key_rect.filter(|r| r.top() >= col.y0 - 1.0 && r.top() < col.y1) {
+                key_spot = Some(kr.translate(off).expand(6.0));
             }
             self.paint_strokes(&clip, song, pos2(off.x, off.y));
             if k > 0 {
@@ -1870,6 +1899,9 @@ impl PalcoApp {
                 painter.line_segment([pos2(x, y), pos2(x - 12.0, y + 24.0)], st);
             }
         }
+        if let Some(kr) = key_spot {
+            self.key_hotspot(ui, kr);
+        }
         // taps: left third back, right third forward, middle full screen
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
@@ -1886,6 +1918,49 @@ impl PalcoApp {
         self.swipe(ui.ctx(), full, now);
         // autoscroll has nothing to scroll in page view
         self.auto.running = false;
+    }
+
+    /// The key written in the song's header can be touched: it opens a small
+    /// box with the twelve keys, and the chart changes key at once.
+    fn key_hotspot(&mut self, ui: &mut Ui, r: Rect) {
+        let resp = ui.interact(r, Id::new("song-key"), Sense::click()).on_hover_text(tr("Mudar o tom"));
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            self.key_pick = if self.key_pick.is_some() { None } else { Some(pos2(r.right(), r.bottom() + 4.0)) };
+        }
+    }
+
+    /// The box of keys under the key in the header, while it is open.
+    fn key_popup(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.key_pick else { return };
+        if self.current.is_none() {
+            self.key_pick = None;
+            return;
+        }
+        let w = 300.0_f32.min(ctx.screen_rect().width() - 16.0);
+        let area = egui::Area::new(Id::new("song-key-box")).order(egui::Order::Foreground).fixed_pos(pos2(at.x - w, at.y)).constrain(true).show(ctx, |ui| {
+            Frame::popup(ui.style()).fill(MENU_DARK_BG).inner_margin(egui::Margin::same(12)).corner_radius(CornerRadius::same(10)).show(ui, |ui| {
+                ui.set_width(w - 24.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(tr("Tom")).size(16.0).strong().color(Color32::WHITE));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button(tr("Fechar")).clicked() {
+                            self.key_pick = None;
+                        }
+                    });
+                });
+                self.key_choice(ui);
+            });
+        });
+        // touching anywhere else closes it
+        if area.response.clicked_elsewhere() {
+            let on_key = ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| ctx.read_response(Id::new("song-key")).is_some_and(|r| r.rect.contains(p)));
+            if !on_key {
+                self.key_pick = None;
+            }
+        }
     }
 
     /// Lay the chart out for `width` points: paint operations, total height
@@ -1950,10 +2025,17 @@ impl PalcoApp {
         let meta_f = FontId::new(21.0 * sc, fam.clone());
         let meta_h = ui.fonts(|fs| fs.row_height(&meta_f));
         let mut right_w: f32 = 0.0;
+        let mut key_rect = None;
         for (i, line) in right.iter().enumerate() {
             let w = measure(line, &meta_f);
             right_w = right_w.max(w);
-            ops.push(Op::text(pos2(width - w, y + 4.0 + i as f32 * meta_h), line, meta_f.clone(), text_col));
+            let at = pos2(width - w, y + 4.0 + i as f32 * meta_h);
+            // the key is the first line when the song has one
+            if i == 0 && m.key.is_some() {
+                key_rect = Some(Rect::from_min_size(at, vec2(w, meta_h)));
+                ops.push(Op::Rect { rect: Rect::from_min_size(pos2(at.x, at.y + meta_h - 2.0), vec2(w, 1.5)), color: APP_COLOR });
+            }
+            ops.push(Op::text(at, line, meta_f.clone(), text_col));
         }
         let right_bottom = y + 4.0 + right.len() as f32 * meta_h;
         let title_w = if right.is_empty() { width } else { (width - right_w - 24.0).max(width * 0.45) };
@@ -2158,7 +2240,7 @@ impl PalcoApp {
             last.2 = y;
         }
         close_tint(&mut ops, &mut tint, y);
-        SongLayout { ops, height: y + 20.0, sections, diagrams, rows: rows_y, breaks }
+        SongLayout { ops, height: y + 20.0, sections, diagrams, key_rect, rows: rows_y, breaks }
     }
 
     // ------------------------------------------------------------ songs menu
@@ -3421,6 +3503,78 @@ impl PalcoApp {
 }
 
 impl eframe::App for PalcoApp {
+    /// Screenshot checks only: PALCO_SHOT_DRAG="x1,y1,x2,y2" (points) drags the
+    /// mouse from one place to the other before the picture is taken.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.screenshot.is_none() {
+            return;
+        }
+        // PALCO_SHOT_WHEEL="x,y,dy": a turn of the mouse wheel there first
+        if let Some(v) = std::env::var("PALCO_SHOT_WHEEL").ok().map(|s| s.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 3) {
+            match self.frame_no {
+                40 => raw.events.push(Event::PointerMoved(pos2(v[0], v[1]))),
+                41 => raw.events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, v[2]), modifiers: Default::default() }),
+                _ => {}
+            }
+        }
+        // PALCO_SHOT_CLICKS="x,y;x,y…": clicks at frames 84, 94, 104…
+        if let Ok(list) = std::env::var("PALCO_SHOT_CLICKS") {
+            for (n, c) in list.split(';').enumerate() {
+                let v: Vec<f32> = c.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if v.len() != 2 {
+                    continue;
+                }
+                let (p, f0) = (pos2(v[0], v[1]), 84 + 10 * n as u64);
+                let button = |pressed| Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                if self.frame_no == f0 {
+                    raw.events.push(Event::PointerMoved(p));
+                    raw.events.push(button(true));
+                } else if self.frame_no == f0 + 1 {
+                    raw.events.push(button(false));
+                }
+            }
+        }
+        // PALCO_SHOT_CTRL="Z": Ctrl (⌘) and that key at frame 100; PALCO_SHOT_KEY: a key alone
+        for (var, modifiers) in [("PALCO_SHOT_CTRL", egui::Modifiers::COMMAND), ("PALCO_SHOT_KEY", egui::Modifiers::NONE)] {
+            if let Some(k) = std::env::var(var).ok().and_then(|k| egui::Key::from_name(&k)) {
+                if self.frame_no == 100 {
+                    for pressed in [true, false] {
+                        raw.events.push(Event::Key { key: k, physical_key: None, pressed, repeat: false, modifiers });
+                    }
+                }
+            }
+        }
+        // PALCO_SHOT_TEXT="Em|x": typed at frame 90, after the first click ("|" is Enter)
+        if let Ok(t) = std::env::var("PALCO_SHOT_TEXT") {
+            if self.frame_no == 90 {
+                for (i, part) in t.split('|').enumerate() {
+                    if i > 0 {
+                        for pressed in [true, false] {
+                            raw.events.push(Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+                        }
+                    }
+                    if !part.is_empty() {
+                        raw.events.push(Event::Text(part.to_string()));
+                    }
+                }
+            }
+        }
+        let Some(v) = std::env::var("PALCO_SHOT_DRAG").ok().map(|s| s.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<f32>>()) else { return };
+        if v.len() != 4 {
+            return;
+        }
+        let (a, b) = (pos2(v[0], v[1]), pos2(v[2], v[3]));
+        let f = self.frame_no;
+        let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        match f {
+            60 => raw.events.push(Event::PointerMoved(a)),
+            61 => raw.events.push(button(a, true)),
+            62..=80 => raw.events.push(Event::PointerMoved(a + (b - a) * ((f - 61) as f32 / 19.0))),
+            81 => raw.events.push(button(b, false)),
+            _ => {}
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
         crate::i18n::set_language(self.lib.settings.language);
@@ -3553,6 +3707,7 @@ impl eframe::App for PalcoApp {
                 }
             });
         }
+        self.key_popup(ctx);
         self.save_if_dirty();
         self.handle_screenshot(ctx);
     }
