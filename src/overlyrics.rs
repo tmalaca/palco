@@ -28,10 +28,16 @@ fn marks_apart(start: usize, w: &str) -> Vec<(usize, String)> {
     out
 }
 
+/// No line of chords is this long; reading one costs more than its length.
+const LONGEST: usize = 4000;
+
 /// "Bm Em  (passagem)" or "C  G  2x": the chord line with its remarks blanked
 /// (every chord keeps its column) and the remarks with theirs. None when the
 /// line is not chords, or has no chord besides the remarks.
 fn chords_and_notes(line: &str) -> Option<(String, Vec<(usize, String)>)> {
+    if line.len() > LONGEST {
+        return None;
+    }
     if is_chord_line(line) {
         return Some((line.to_string(), Vec::new()));
     }
@@ -47,8 +53,7 @@ fn chords_and_notes(line: &str) -> Option<(String, Vec<(usize, String)>)> {
         let mut end = word_end;
         let mut note = only_counts(&chars[i..word_end].iter().collect::<String>());
         if chars[i] == '(' {
-            // a remark is short: a line full of "(" is not read again for each
-            if let Some(close) = (i..chars.len().min(i + 200)).find(|&j| chars[j] == ')') {
+            if let Some(close) = (i..chars.len()).find(|&j| chars[j] == ')') {
                 let inner: String = chars[i + 1..close].iter().collect();
                 if !inner.trim().is_empty() && !is_chord_line(&inner) {
                     (note, end) = (true, close + 1);
@@ -78,7 +83,7 @@ pub fn convert_chords_over_lyrics(text: &str) -> String {
     let mut i = 0;
     while i < lines.len() {
         let l = lines[i];
-        if let Some(chords) = counted_chords(l).filter(|_| !l.contains('[')) {
+        if let Some(chords) = counted_chords(l).filter(|_| l.len() <= LONGEST && !l.contains('[')) {
             out.push(chords);
             i += 1;
         } else if let Some((bare, notes)) = chords_and_notes(l).filter(|_| !l.contains('[')) {
@@ -165,8 +170,9 @@ mod tests {
     #[test]
     fn a_line_of_open_brackets_is_read_quickly() {
         let start = std::time::Instant::now();
-        let line = "( ".repeat(200_000) + "G";
-        convert_chords_over_lyrics(&line);
+        for line in ["( ".repeat(200_000) + "G", "(z)".repeat(300_000), "C".to_string() + &")".repeat(1_000_000)] {
+            convert_chords_over_lyrics(&line);
+        }
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 

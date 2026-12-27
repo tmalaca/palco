@@ -428,12 +428,17 @@ fn above_tab(chords: &Line, staff: &Line) -> String {
     let blank = staff.chars.iter().take_while(|c| c.1.is_whitespace()).count();
     let xs: Vec<f32> = staff.chars[blank..].iter().map(|c| c.0).collect();
     let wide = ((xs[xs.len() - 1] - xs[0]) / (xs.len() - 1).max(1) as f32).max(0.1);
-    let (mut out, mut col) = (String::new(), 0);
+    let (mut out, mut col, mut p) = (String::new(), 0, 0);
     for (k, (x, c)) in chords.words().iter().enumerate() {
-        let at = match xs.iter().position(|s| *s > x - wide * 0.5) {
-            Some(p) => p,
+        // both go from left to right
+        while p < xs.len() && xs[p] <= x - wide * 0.5 {
+            p += 1;
+        }
+        let at = if p < xs.len() {
+            p
+        } else {
             // a file may put text any distance off the page
-            None => xs.len() - 1 + (((x - xs[xs.len() - 1]) / wide).round() as usize).min(200),
+            xs.len() - 1 + (((x - xs[xs.len() - 1]) / wide).round() as usize).min(200)
         };
         let at = at.max(if k == 0 { 0 } else { col + 1 });
         out += &" ".repeat(at - col);

@@ -235,15 +235,18 @@ fn element<'a>(html: &'a str, mark: &str) -> Option<(&'a str, std::ops::Range<us
     }
     let mut from = 0;
     loop {
-        let at = from + html[from..].find(mark)?;
-        let start = if mark.starts_with('<') { at } else { html[..at].rfind('<')? };
-        let head = &html[start..];
+        // tag by tag, each read once, however the page is made
+        let start = from + html[from..].find('<')?;
+        let end = start + 1 + html[start + 1..].find(['<', '>'])?;
+        if html[end..].starts_with('<') {
+            from = end;
+            continue;
+        }
+        let head = &html[start..=end];
         let tag: String = head[1..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-        // the same words in the text or in a script are not a tag
-        let no_tag = tag.is_empty() || tag == "script" || tag == "style";
-        let end = if no_tag { start } else { start + head.find('>')? };
-        if no_tag || end < at {
-            from = at + mark.len();
+        let marked = if mark.starts_with('<') { head.starts_with(mark) } else { head.contains(mark) };
+        if !marked || tag.is_empty() || tag == "script" || tag == "style" {
+            from = end + 1;
             continue;
         }
         let (open, close) = (format!("<{tag}"), format!("</{tag}"));
@@ -423,9 +426,10 @@ mod tests {
     fn hostile_pages_are_read_quickly() {
         let start = std::time::Instant::now();
         assert_eq!(without(&"<b></b>".repeat(800_000), "<b>"), "");
-        for page in ["< id=x ", "<script id=x "] {
-            without(&page.repeat(400_000), "id=x");
+        for page in ["< id=x ", "<script id=x ", "<a id=x ", "id=x "] {
+            without(&format!("<p>{}", page.repeat(400_000)), "id=x");
         }
+        without(&format!("<{}>{}", "p".repeat(2_000_000), "id=x ".repeat(400_000)), "id=x");
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
         assert!(SITES.iter().all(|s| (s.page)("a", "b").starts_with("https://")));
     }

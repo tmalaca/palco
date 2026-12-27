@@ -204,10 +204,9 @@ impl PalcoApp {
         }
         #[cfg(feature = "studio")]
         {
-            // the Studio is at work, or has a song not created yet that another
-            // recording would replace: they wait until it is closed
-            let audio = self.to_open.iter().any(|p| crate::sheet::kind_of(p) == FileKind::Audio);
-            if self.studio.open && (self.studio.job.is_some() || audio && self.studio.result.is_some()) {
+            // the Studio is at work, or has a song not created yet: they wait
+            // until the person closes it
+            if self.studio.open && (self.studio.job.is_some() || self.studio.result.is_some()) {
                 if asked {
                     self.toast(tr("O ficheiro abre quando fechar o Estúdio. Crie antes a música, se a quiser guardar."), now);
                 }
@@ -216,6 +215,9 @@ impl PalcoApp {
             self.studio.open = false;
         }
         self.keep_draft(now);
+        if self.panel == Some(Panel::Editor) {
+            self.panel = None;
+        }
         let files = std::mem::take(&mut self.to_open);
         // a chart that is already in the library is shown, not brought in twice
         if let [one] = files.as_slice() {
@@ -231,8 +233,13 @@ impl PalcoApp {
     }
 
     /// What is being written is saved before something else takes its place.
+    /// Nothing written, nothing saved: the song may have changed by sync meanwhile.
     fn keep_draft(&mut self, now: f64) {
-        if self.panel == Some(Panel::Editor) {
+        let written = match &self.editor_song {
+            Some((_, _, base)) => self.editor_text != *base,
+            None => self.editor_text != tr(library::NEW_SONG_TEMPLATE),
+        };
+        if self.panel == Some(Panel::Editor) && written {
             self.save_editor(now);
         }
     }

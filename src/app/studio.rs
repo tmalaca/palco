@@ -1296,8 +1296,10 @@ mod tests {
         let mut h = crate::app::tests::app();
         h.state_mut().studio_example(false);
         let other = std::env::temp_dir().join("outra.mp3");
-        h.state_mut().to_open.push(other.clone());
-        h.run_steps(3);
+        for file in ["cifra.cho".into(), other.clone()] {
+            h.state_mut().to_open.push(file);
+            h.run_steps(3);
+        }
         assert!(h.state().studio.result.is_some() && h.state().studio.title == "Exemplo");
         h.state_mut().studio.open = false;
         h.run_steps(3);

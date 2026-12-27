@@ -555,7 +555,20 @@ fn what_is_being_written_survives_files_and_late_imports() {
         h.state_mut().to_open.push(file.clone());
         h.run_steps(3);
         assert_eq!(h.state().lib.song(id).unwrap().text.trim(), draft.trim());
+        assert!(h.state().panel.is_none(), "the chart opened is on the screen");
     }
+    // nothing written: nothing saved, and what a sync brought meanwhile stays
+    let id = h.state().lib.songs[0].id;
+    let (songs, trash) = (h.state().lib.songs.len(), h.state().lib.trash.len());
+    h.state_mut().begin_edit(Some(id));
+    h.state_mut().lib.song_mut(id).unwrap().text = "Do outro aparelho\n".into();
+    h.state_mut().to_open.push(file.clone());
+    h.run_steps(3);
+    h.state_mut().begin_edit(None);
+    h.state_mut().to_open.push(file.clone());
+    h.run_steps(3);
+    assert_eq!(h.state().lib.song(id).unwrap().text, "Do outro aparelho\n");
+    assert_eq!((h.state().lib.songs.len(), h.state().lib.trash.len()), (songs, trash));
     std::fs::remove_file(file).unwrap();
 }
 
