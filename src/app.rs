@@ -6,6 +6,7 @@ mod chordmove;
 mod connect;
 mod extras;
 mod history;
+mod lyrics_only;
 mod media;
 mod panels;
 mod pcsync;
@@ -18,6 +19,7 @@ mod tools;
 use crate::i18n::tr;
 use crate::library::{self, ChordPosition, Library, SongSet, SortBy};
 use crate::song::{self, Block, ChordOpts, Enharmonic, Meta, Parsed, Song};
+use crate::anim;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::Launch;
@@ -41,6 +43,8 @@ pub(crate) enum Panel {
     Messages,
     Editor,
     Import,
+    /// a new song with only its words
+    LyricsOnly,
     ConfirmDelete(u64),
     About,
     Tuner,
@@ -125,6 +129,28 @@ pub(crate) struct Autoscroll {
     from: f32,
     duration: u32,
     delay: f32,
+    /// In page view and stage mode: the page it is on and since when.
+    /// `None` until the first page is seen.
+    page: Option<(usize, f64)>,
+    /// It has already moved the long page (changing the view then stops it)
+    long: bool,
+    /// How far it is, 0 to 1, for the small bar next to its button
+    progress: f32,
+}
+
+impl Autoscroll {
+    /// Page view: is it time for the next page? `key` is the page on screen
+    /// and `share` the part of the song's duration that belongs to it. Turning
+    /// a page by hand gives the new page its own full time.
+    fn page_due(&mut self, key: usize, share: f32, now: f64) -> bool {
+        let since = match self.page {
+            Some((k, since)) if k == key => since,
+            Some(_) => now,
+            None => self.start + self.delay as f64,
+        };
+        self.page = Some((key, since));
+        now - since >= (self.duration.max(1) as f32 * share) as f64
+    }
 }
 
 pub struct PalcoApp {
@@ -159,6 +185,7 @@ pub struct PalcoApp {
     key_pick: Option<egui::Pos2>,
     editor_song: Option<u64>,
     import_text: String,
+    words_new: lyrics_only::LyricsDraft,
     import_convert: bool,
     message_text: String,
     recent_messages: Vec<String>,
@@ -168,6 +195,17 @@ pub struct PalcoApp {
     auto: Autoscroll,
     scroll_offset: f32,
     set_scroll: Option<f32>,
+    /// where eased scrolling is heading
+    scroll_to: Option<f32>,
+    /// song, page and frame last drawn, to notice a page turn
+    page_shown: Option<(u64, usize, u64)>,
+    /// page turn under way: start, direction, page leaving (same song), part already done by the finger
+    page_slide: Option<(f64, f32, Option<usize>, f32)>,
+    page_dir: f32,
+    /// how far the finger is pulling the page sideways
+    drag_x: f32,
+    /// song details already read, by id, with a hash of the text they came from
+    metas: std::cell::RefCell<std::collections::HashMap<u64, (u64, Meta)>>,
     content_h: f32,
     view_h: f32,
     sections_y: Vec<(String, f32, f32)>,
@@ -180,6 +218,8 @@ pub struct PalcoApp {
     /// Metronome sound (opened the first time the metronome starts).
     sound: Option<crate::audio::MetronomeOut>,
     sound_failed: bool,
+    /// when the tone generator was last sounding
+    tone_last: f64,
     sound_on: bool,
     metro_gain: f32,
     metro_pan: f32,
@@ -209,8 +249,15 @@ pub struct PalcoApp {
     web_url: String,
     web_job: Option<crate::webimport::Job>,
     web_status: String,
+    /// the page being imported (address, title, artist); kept when the import
+    /// fails, to offer the way by hand
+    web_page: Option<(String, String, String)>,
+    web_failed: bool,
+    web_paste: String,
     web_hits: Vec<crate::webimport::SearchHit>,
     web_preview: String,
+    /// the song being fetched was tapped in the results: save it at once
+    web_one_tap: bool,
     /// Where the current touch started (for left/right swipes between songs).
     swipe_origin: Option<egui::Pos2>,
     swipe_last: Option<egui::Pos2>,
@@ -250,6 +297,18 @@ pub struct PalcoApp {
     studio: studio::StudioState,
     next_token: i64,
     desktop_pick: Option<media::PickFor>,
+    /// A computer's "open file" window that is open now, and where its answer arrives.
+    picking: Option<(media::PickFor, std::sync::mpsc::Receiver<Vec<PathBuf>>)>,
+    /// computer: the "save as" window that is open (None in the answer: closed without saving)
+    saving: Option<std::sync::mpsc::Receiver<Option<Result<PathBuf, String>>>>,
+    /// Files to open: double-clicked, or given to a second Palco (see single.rs).
+    to_open: Vec<PathBuf>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    handed: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    /// The screen is being kept on.
+    awake: bool,
+    /// F11 made the window fill the screen.
+    window_full: bool,
     /// songs just read from files with several songs, and the name offered for their set
     pdf_set: Option<(Vec<u64>, String)>,
     /// sets just brought in from a backup, and whether each is kept
@@ -302,6 +361,9 @@ struct SongLayout {
     breaks: Vec<f32>,
 }
 
+/// How long (s) a silent audio output stays open after its last sound.
+pub(crate) const SOUND_TAIL: f64 = 3.0;
+
 pub(crate) const CHORD_COLORS: [(&str, Color32); 6] = [
     ("Padrão", Color32::from_rgb(0x00, 0x8C, 0x7F)),
     ("Preto", Color32::from_rgb(0x10, 0x10, 0x10)),
@@ -350,7 +412,7 @@ impl PalcoApp {
         let export_dir = if shot {
             None
         } else {
-            dirs::document_dir().map(|d| d.join("Palco")).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
+            dirs::document_dir().filter(|_| std::env::var_os("PALCO_DATA").is_none()).map(|d| d.join("Palco")).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
         };
         let mut alert = None;
         let mut no_backup = false;
@@ -397,15 +459,22 @@ impl PalcoApp {
             key_pick: None,
             editor_song: None,
             import_text: String::new(),
+            words_new: Default::default(),
             import_convert: true,
             message_text: String::new(),
             recent_messages: Vec::new(),
             flash: None,
             toast: None,
             metro: Metronome { running: false, bpm, start: 0.0, taps: Vec::new(), beats_per_bar: 4, epoch: 0 },
-            auto: Autoscroll { running: false, start: 0.0, from: 0.0, duration: 300, delay: 0.0 },
+            auto: Autoscroll { running: false, start: 0.0, from: 0.0, duration: 300, delay: 0.0, page: None, long: false, progress: 0.0 },
             scroll_offset: 0.0,
             set_scroll: None,
+            scroll_to: None,
+            page_shown: None,
+            page_slide: None,
+            page_dir: 1.0,
+            drag_x: 0.0,
+            metas: Default::default(),
             content_h: 0.0,
             view_h: 0.0,
             sections_y: Vec::new(),
@@ -437,6 +506,16 @@ impl PalcoApp {
             studio: Default::default(),
             next_token: 0,
             desktop_pick: None,
+            picking: None,
+            saving: None,
+            to_open: launch.files,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            handed: launch.data_dir.as_ref().filter(|_| !shot).map(|d| {
+                let ctx = cc.egui_ctx.clone();
+                crate::single::watch(d, move || ctx.request_repaint())
+            }),
+            awake: false,
+            window_full: false,
             pdf_set: None,
             import_sets: Vec::new(),
             pick_path: String::new(),
@@ -466,6 +545,7 @@ impl PalcoApp {
             shot_requested: false,
             sound: None,
             sound_failed: false,
+            tone_last: 0.0,
             sound_on: true,
             metro_gain: 1.0,
             metro_pan: 0.0,
@@ -494,8 +574,12 @@ impl PalcoApp {
             web_url: String::new(),
             web_job: None,
             web_status: String::new(),
+            web_page: None,
+            web_failed: false,
+            web_paste: String::new(),
             web_hits: Vec::new(),
             web_preview: String::new(),
+            web_one_tap: false,
         };
         let first = app.lib.last_song.filter(|id| app.lib.song(*id).is_some()).or(app.lib.songs.first().map(|s| s.id));
         if let Some(id) = first {
@@ -660,6 +744,11 @@ impl PalcoApp {
             // made by the engine ("studiodump:<folder>|<recording>")
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Some("studio") => app.open_studio(None),
+            // the band link from the start: leading, or following the leader at an address
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Some("lead") => app.band_lead(0.0),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Some(o) if o.starts_with("follow:") => app.band_follow(o["follow:".len()..].to_string()),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Some(o) if o.starts_with("studiodump:") => {
                 let rest = &o["studiodump:".len()..];
@@ -697,6 +786,30 @@ impl PalcoApp {
             Some("flow") => app.panel = Some(Panel::Flow),
             Some("restore") => app.panel = Some(Panel::Restore),
             Some("web") => app.panel = Some(Panel::WebImport),
+            Some("import") => app.panel = Some(Panel::Import),
+            // "Só a letra": empty, or with the answer to a search ("lyricsadd:<title>|<artist>")
+            Some("lyricsadd") => app.panel = Some(Panel::LyricsOnly),
+            Some(o) if o.starts_with("lyricsadd:") => {
+                let (t, a) = o["lyricsadd:".len()..].split_once('|').unwrap_or((&o["lyricsadd:".len()..], ""));
+                app.words_new.title = t.into();
+                app.words_new.artist = a.into();
+                app.words_new.search.show(crate::lyrics::search(t, a));
+                app.panel = Some(Panel::LyricsOnly);
+            }
+            // Estúdio IA with a recording chosen and its lyrics looked for ("studiolyrics:<recording>|<title>|<artist>")
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Some(o) if o.starts_with("studiolyrics:") => {
+                let p: Vec<&str> = o["studiolyrics:".len()..].split('|').collect();
+                app.open_studio(Some(std::path::PathBuf::from(p[0])));
+                app.studio_lyrics_shown(p.get(1).unwrap_or(&""), p.get(2).unwrap_or(&""));
+            }
+            // the internet panel after a site refused the page
+            Some("webrefused") => {
+                app.panel = Some(Panel::WebImport);
+                app.web_page = Some(("https://www.cifraclub.com.br/banda-exemplo/noite-de-verao/".into(), "Noite De Verão".into(), "Banda Exemplo".into()));
+                app.web_failed = true;
+                app.web_status = crate::tf!("Não foi possível importar: {}", tr("o site recusou o pedido (bloqueia aplicações)"));
+            }
             Some("drawing") => app.drawing = true,
             Some("editor") | Some("editordrag") => {
                 let c = app.current;
@@ -793,6 +906,7 @@ impl PalcoApp {
         self.page = if back { usize::MAX - 1 } else { 0 };
         self.current = Some(id);
         self.set_scroll = Some(0.0);
+        self.scroll_to = None;
         self.scroll_offset = 0.0;
         self.selected_section = None;
         self.auto.running = false;
@@ -831,15 +945,116 @@ impl PalcoApp {
         if self.auto.duration == 0 {
             return;
         }
+        self.scroll_to = None;
         self.auto.running = true;
         self.auto.start = now;
         self.auto.delay = delay;
         self.auto.from = self.scroll_offset;
+        self.auto.page = None;
+        self.auto.long = false;
+        self.auto.progress = 0.0;
+    }
+
+    /// Autoscroll where there are pages instead of one long page: each page
+    /// stays for its share of the song's duration, then turns by itself. It
+    /// stops at the last page and never goes on to the next song.
+    fn auto_pages(&mut self, ctx: &egui::Context, share: f32, now: f64) {
+        if !self.auto.running {
+            return;
+        }
+        let step = if self.sheet.active && self.sheet.two_up { 2 } else { 1 };
+        if self.auto.long || self.page + step >= self.page_count {
+            self.auto.running = false;
+            return;
+        }
+        let key = self.page * 2 + (self.sheet.active && self.sheet.half) as usize;
+        if self.auto.page_due(key, share, now) {
+            self.turn_page(1, now);
+        }
+        self.auto.progress = self.page as f32 / (self.page_count - 1) as f32;
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+
+    /// Scroll to `y`, easing.
+    fn glide_to(&mut self, y: f32) {
+        self.scroll_to = Some(y.clamp(0.0, (self.content_h - self.view_h).max(0.0)));
+    }
+
+    /// Scroll by `dy`, counting from where a scroll under way is heading.
+    fn glide_by(&mut self, dy: f32) {
+        self.glide_to(self.scroll_to.unwrap_or(self.scroll_offset) + dy);
+    }
+
+    /// A page turn under way: how far along (0..1, eased), its direction and
+    /// the page leaving, when it is of the same song.
+    fn page_turn_anim(&mut self, ctx: &egui::Context, width: f32, now: f64) -> Option<(f32, f32, Option<usize>)> {
+        let pass = ctx.cumulative_pass_nr();
+        let id = self.current.unwrap_or(0);
+        if let Some((sid, page, p)) = self.page_shown {
+            if p + 1 >= pass && (sid, page) != (id, self.page) {
+                let same = sid == id;
+                let dir = if !same {
+                    self.page_dir
+                } else if self.page > page {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let done = if self.drag_x * dir < 0.0 { (self.drag_x.abs() / width.max(1.0)).min(0.9) } else { 0.0 };
+                self.drag_x = 0.0;
+                self.page_slide = Some((now, dir, same.then_some(page), done));
+            } else if p + 1 < pass {
+                self.page_slide = None;
+            }
+        }
+        self.page_shown = Some((id, self.page, pass));
+        let (start, dir, from, done) = self.page_slide?;
+        let t = (now - start) as f32 / anim::PAGE;
+        if t >= 1.0 {
+            self.page_slide = None;
+            return None;
+        }
+        ctx.request_repaint();
+        Some((done + (1.0 - done) * anim::ease_out(t), dir, from))
+    }
+
+    /// How far the page is pulled sideways by the finger; it eases back when let go.
+    fn page_drag(&mut self, ctx: &egui::Context) -> f32 {
+        let pull = match (self.swipe_origin, self.swipe_last) {
+            (Some(o), Some(p)) if (p.x - o.x).abs() > 12.0 && (p.y - o.y).abs() < (p.x - o.x).abs() * 0.4 => Some(p.x - o.x),
+            _ => None,
+        };
+        match pull {
+            Some(x) => self.drag_x = x,
+            None if self.drag_x != 0.0 => {
+                self.drag_x = anim::approach(self.drag_x, 0.0, ctx.input(|i| i.stable_dt), anim::SCROLL_RATE);
+                ctx.request_repaint();
+            }
+            None => {}
+        }
+        self.drag_x
+    }
+
+    /// A song's details, read again only when its text changed.
+    fn meta_of(&self, s: &Song) -> Meta {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        s.text.hash(&mut h);
+        let h = h.finish();
+        let mut metas = self.metas.borrow_mut();
+        match metas.get(&s.id) {
+            Some((k, m)) if *k == h => m.clone(),
+            _ => {
+                let m = song::parse(&s.text).meta;
+                metas.insert(s.id, (h, m.clone()));
+                m
+            }
+        }
     }
 
     /// Library in menu order.
     fn sorted_ids(&self) -> Vec<(u64, Meta, bool)> {
-        let mut v: Vec<(u64, Meta, bool)> = self.lib.songs.iter().map(|s| (s.id, song::parse(&s.text).meta, s.favorite)).collect();
+        let mut v: Vec<(u64, Meta, bool)> = self.lib.songs.iter().map(|s| (s.id, self.meta_of(s), s.favorite)).collect();
         match self.s().sort_by {
             SortBy::Title => v.sort_by_key(|a| self.lib.sort_title(&a.1.title)),
             SortBy::Artist => v.sort_by_key(|a| (a.1.artist.to_lowercase(), self.lib.sort_title(&a.1.title))),
@@ -849,6 +1064,7 @@ impl PalcoApp {
     }
 
     fn step_song(&mut self, dir: i32, now: f64) {
+        self.page_dir = if dir < 0 { -1.0 } else { 1.0 };
         if let Some(si) = self.active_set {
             if let Some(set) = self.lib.sets.get(si) {
                 if set.songs.is_empty() {
@@ -1061,9 +1277,12 @@ impl PalcoApp {
                 let r = Rect::from_min_size(pos2(x, full.top()), vec2(songs_w, MENUBAR_H));
                 let resp = ui.interact(r, Id::new("mb_songs"), Sense::click());
                 let col = if self.songs_open { APP_COLOR } else { MENUBAR_FG };
-                if resp.hovered() {
-                    ui.painter().rect_filled(r.shrink(4.0), CornerRadius::same(6), Color32::from_white_alpha(14));
-                }
+                {
+            let lit = anim::hover(ui, &resp);
+            if lit > 0.0 {
+                ui.painter().rect_filled(r.shrink(4.0), CornerRadius::same(6), anim::white(14.0 * lit));
+            }
+        }
                 ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, tr("Músicas"), FontId::proportional(19.0), col);
                 if resp.clicked() {
                     self.songs_open = !self.songs_open;
@@ -1078,9 +1297,12 @@ impl PalcoApp {
                         self.view_menu = Some(r);
                     }
                     let open = self.view_menu.is_some();
-                    if resp.hovered() || open {
-                        ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(if open { 26 } else { 14 }));
-                    }
+                    {
+            let lit = (14.0 * anim::hover(ui, &resp)).max(26.0 * anim::on(ui, resp.id.with("open"), open, anim::HOVER));
+            if lit > 0.0 {
+                ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), anim::white(lit));
+            }
+        }
                     draw_icon(ui.painter(), self.view_icon(), r.center(), if open { APP_COLOR } else { MENUBAR_FG });
                     if resp.clicked() {
                         self.view_menu = if open { None } else { Some(r) };
@@ -1097,9 +1319,12 @@ impl PalcoApp {
                         self.zoom_menu = Some(r);
                     }
                     let open = self.zoom_menu.is_some();
-                    if resp.hovered() || open {
-                        ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(if open { 26 } else { 14 }));
-                    }
+                    {
+            let lit = (14.0 * anim::hover(ui, &resp)).max(26.0 * anim::on(ui, resp.id.with("open"), open, anim::HOVER));
+            if lit > 0.0 {
+                ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), anim::white(lit));
+            }
+        }
                     draw_icon(ui.painter(), Icon::Zoom, r.center(), if open { APP_COLOR } else { MENUBAR_FG });
                     if resp.clicked() {
                         self.zoom_menu = if open { None } else { Some(r) };
@@ -1212,8 +1437,9 @@ impl PalcoApp {
                 for (icon, name, hint) in rows {
                     let (r, resp) = ui.allocate_exact_size(vec2(340.0, 52.0), Sense::click());
                     let sel = icon == current;
-                    if sel || resp.hovered() {
-                        ui.painter().rect_filled(r, CornerRadius::same(6), if sel { Color32::from_rgba_unmultiplied(0x2D, 0xC6, 0xB4, 40) } else { Color32::from_white_alpha(12) });
+                    let lit = anim::hover(ui, &resp);
+                    if sel || lit > 0.0 {
+                        ui.painter().rect_filled(r, CornerRadius::same(6), if sel { Color32::from_rgba_unmultiplied(0x2D, 0xC6, 0xB4, 40) } else { anim::white(12.0 * lit) });
                     }
                     let col = if sel { APP_COLOR } else { Color32::WHITE };
                     draw_icon(ui.painter(), icon, pos2(r.left() + 24.0, r.center().y), col);
@@ -1225,6 +1451,7 @@ impl PalcoApp {
                 }
             });
         });
+        anim::pop(ctx, area.response.layer_id, vec2(0.0, -8.0));
         if let Some(icon) = choice {
             let id = self.current;
             let sheet = |app: &mut Self, on: bool| {
@@ -1284,6 +1511,7 @@ impl PalcoApp {
                 ui.label(RichText::new(tr("Fica guardado só para esta música. Também pode juntar ou afastar dois dedos sobre ela.")).size(12.0).color(DARK_LABEL));
             });
         });
+        anim::pop(ctx, area.response.layer_id, vec2(0.0, -8.0));
         if scale != before {
             self.set_song_zoom(scale);
         }
@@ -1309,8 +1537,11 @@ impl PalcoApp {
             resp = resp.on_hover_text(tr("Editar música"));
         }
         let active = self.panel == Some(panel);
-        if resp.hovered() || active {
-            ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), Color32::from_white_alpha(if active { 26 } else { 14 }));
+        {
+            let lit = (14.0 * anim::hover(ui, &resp)).max(26.0 * anim::on(ui, resp.id.with("open"), active, anim::HOVER));
+            if lit > 0.0 {
+                ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), anim::white(lit));
+            }
         }
         draw_icon(ui.painter(), icon, r.center(), if active { APP_COLOR } else { MENUBAR_FG });
         if resp.clicked() {
@@ -1355,8 +1586,11 @@ impl PalcoApp {
                         let w = (ng.size().x + 8.0 + pg.size().x + 12.0).clamp(44.0, max_w);
                         let r = Rect::from_min_size(pos2(x, full.top()), vec2(w, LIVEBAR_H));
                         let resp = ui.interact(r, Id::new("lb_set"), Sense::click()).on_hover_text(crate::tf!("Alinhamento em uso: {name}"));
-                        if resp.hovered() {
-                            ui.painter().rect_filled(r.shrink2(vec2(0.0, 6.0)), CornerRadius::same(6), Color32::from_white_alpha(14));
+                        {
+                            let lit = anim::hover(ui, &resp);
+                            if lit > 0.0 {
+                                ui.painter().rect_filled(r.shrink2(vec2(0.0, 6.0)), CornerRadius::same(6), anim::white(14.0 * lit));
+                            }
                         }
                         let name_room = (w - pg.size().x - 14.0).max(0.0);
                         let clip = ui.painter().with_clip_rect(Rect::from_min_size(pos2(x + 4.0, full.top()), vec2(name_room, LIVEBAR_H)));
@@ -1420,8 +1654,8 @@ impl PalcoApp {
                 let c = ar.center();
                 ui.painter().line_segment([pos2(c.x, c.y - 11.0), pos2(c.x, c.y + 3.0)], Stroke::new(2.0_f32, ac));
                 ui.painter().add(Shape::convex_polygon(vec![pos2(c.x - 6.0, c.y + 1.0), pos2(c.x + 6.0, c.y + 1.0), pos2(c.x, c.y + 9.0)], ac, Stroke::NONE));
-                if self.auto.running && self.content_h > self.view_h {
-                    let p = (self.scroll_offset / (self.content_h - self.view_h)).clamp(0.0, 1.0);
+                if self.auto.running {
+                    let p = self.auto.progress.clamp(0.0, 1.0);
                     let bar = Rect::from_min_size(pos2(ar.left() + 8.0, ar.bottom() - 7.0), vec2(30.0, 3.0));
                     ui.painter().rect_filled(bar, CornerRadius::same(1), Color32::from_gray(70));
                     ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(30.0 * p, 3.0)), CornerRadius::same(1), APP_COLOR);
@@ -1496,7 +1730,7 @@ impl PalcoApp {
                                 if let Some(p) = self.page_starts.iter().rposition(|s| *s <= *y) {
                                     self.page = p;
                                 }
-                                self.set_scroll = Some((*y - 8.0).max(0.0));
+                                self.glide_to((*y - 8.0).max(0.0));
                                 self.auto.running = false;
                             }
                         }
@@ -1540,7 +1774,7 @@ impl PalcoApp {
                 if which == 2 && on {
                     fill = if beat == 0 { APP_COLOR } else { lerp_color(ROUND_BTN, APP_COLOR, 0.5) };
                 }
-                let alpha = if resp.hovered() { 245 } else { 215 };
+                let alpha = (215.0 + 30.0 * anim::hover(ui, &resp)) as u8;
                 let fill = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), alpha);
                 let p = ui.painter();
                 p.circle_filled(c, d / 2.0, fill);
@@ -1666,6 +1900,23 @@ impl PalcoApp {
                 return;
             }
             let mut sa = ScrollArea::vertical().id_salt("viewer").auto_shrink([false, false]).drag_to_scroll(!self.drawing);
+            if let Some(target) = self.scroll_to {
+                // a finger, the wheel or autoscroll takes over
+                let taken = self.auto.running || ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.is_decidedly_dragging());
+                if taken {
+                    self.scroll_to = None;
+                } else {
+                    if self.set_scroll.is_none() {
+                        let target = target.clamp(0.0, (self.content_h - self.view_h).max(0.0));
+                        let y = anim::approach(self.scroll_offset, target, ctx.input(|i| i.stable_dt), anim::SCROLL_RATE);
+                        self.set_scroll = Some(y);
+                        if y == target {
+                            self.scroll_to = None;
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            }
             if let Some(y) = self.set_scroll.take() {
                 let max = (self.content_h - self.view_h).max(0.0);
                 sa = sa.vertical_scroll_offset(y.clamp(0.0, max));
@@ -1688,8 +1939,12 @@ impl PalcoApp {
                         painter.rect_filled(bar, CornerRadius::same(2), section_color());
                     }
                 }
+                let seen = painter.clip_rect();
                 for op in ops {
-                    op.paint(&painter, origin.to_vec2());
+                    let (y0, y1) = op.span();
+                    if origin.y + y0 <= seen.bottom() && origin.y + y1 >= seen.top() {
+                        op.paint(&painter, origin.to_vec2());
+                    }
                 }
                 let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
                 let inst = self.s().diagram_instrument;
@@ -1712,9 +1967,9 @@ impl PalcoApp {
                             // OpenSong hybrid: a tapped section goes to the projector
                             self.present_follow_section(i, 0);
                         } else if rel < 0.25 {
-                            self.set_scroll = Some(self.scroll_offset - self.view_h * self.s().scroll_percentage);
+                            self.glide_by(-self.view_h * self.s().scroll_percentage);
                         } else if rel > 0.75 {
-                            self.set_scroll = Some(self.scroll_offset + self.view_h * self.s().scroll_percentage);
+                            self.glide_by(self.view_h * self.s().scroll_percentage);
                         } else {
                             self.full_screen = !self.full_screen;
                         }
@@ -1729,9 +1984,14 @@ impl PalcoApp {
             self.view_h = out.inner_rect.height();
 
             // autoscroll: linear over the song's duration
+            if self.auto.running && self.auto.page.is_some() {
+                self.auto.running = false; // it was turning pages: the view changed
+            }
             if self.auto.running {
+                self.auto.long = true;
                 let t = (now - self.auto.start) as f32 - self.auto.delay;
                 let max = (self.content_h - self.view_h).max(0.0);
+                self.auto.progress = if max > 0.0 { self.scroll_offset / max } else { 0.0 };
                 if t >= 0.0 && max > 0.0 {
                     let speed = max / self.auto.duration.max(1) as f32;
                     let y = self.auto.from + speed * t;
@@ -1843,33 +2103,55 @@ impl PalcoApp {
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let inst = self.s().diagram_instrument;
         let mut key_spot: Option<Rect> = None;
-        for (k, col) in cols.iter().skip(self.page * ncols).take(ncols).enumerate() {
-            let cx = x0 + k as f32 * (col_w + gap);
-            let rect = Rect::from_min_size(pos2(cx, area.top()), vec2(col_w, col.y1 - col.y0));
-            // a little room for the bold offset and chord boxes
-            let clip = painter.with_clip_rect(rect.expand2(vec2(6.0, 0.0)).intersect(full));
-            let off = vec2(cx, area.top() - col.y0);
-            for op in &l.ops {
-                let y = match op {
-                    Op::Text { pos, .. } | Op::Galley { pos, .. } => pos.y,
-                    Op::Rect { rect, .. } => rect.top(),
-                };
-                if y >= col.y0 - 1.0 && y < col.y1 {
-                    op.clone().paint(&clip, off);
+        // the page, and beside it the one leaving or the one the finger is pulling in
+        let w = full.width();
+        let mut draws: Vec<(usize, f32, f32)> = Vec::new();
+        match self.page_turn_anim(ui.ctx(), w, now) {
+            Some((t, dir, Some(from))) => {
+                draws.push((self.page, w * dir * (1.0 - t), 1.0));
+                draws.push((from, -w * dir * t, 1.0));
+            }
+            Some((t, dir, None)) => draws.push((self.page, w * 0.25 * dir * (1.0 - t), t)),
+            None => {
+                let dx = self.page_drag(ui.ctx());
+                draws.push((self.page, dx, 1.0));
+                if dx < 0.0 && self.page + 1 < pages {
+                    draws.push((self.page + 1, dx + w, 1.0));
+                } else if dx > 0.0 && self.page > 0 {
+                    draws.push((self.page - 1, dx - w, 1.0));
                 }
             }
-            for (r, n) in &l.diagrams {
-                if r.top() >= col.y0 - 1.0 && r.top() < col.y1 {
-                    extras::draw_diagram(&clip, r.translate(off), n, inst, fg, APP_COLOR);
+        }
+        for (pg, dx, alpha) in draws {
+            for (k, col) in cols.iter().skip(pg * ncols).take(ncols).enumerate() {
+                let cx = x0 + dx + k as f32 * (col_w + gap);
+                let rect = Rect::from_min_size(pos2(cx, area.top()), vec2(col_w, col.y1 - col.y0));
+                // a little room for the bold offset and chord boxes
+                let mut clip = painter.with_clip_rect(rect.expand2(vec2(6.0, 0.0)).intersect(full));
+                clip.multiply_opacity(alpha);
+                let off = vec2(cx, area.top() - col.y0);
+                for op in &l.ops {
+                    let y = match op {
+                        Op::Text { pos, .. } | Op::Galley { pos, .. } => pos.y,
+                        Op::Rect { rect, .. } => rect.top(),
+                    };
+                    if y >= col.y0 - 1.0 && y < col.y1 {
+                        op.clone().paint(&clip, off);
+                    }
                 }
-            }
-            if let Some(kr) = l.key_rect.filter(|r| r.top() >= col.y0 - 1.0 && r.top() < col.y1) {
-                key_spot = Some(kr.translate(off).expand(6.0));
-            }
-            self.paint_strokes(&clip, song, pos2(off.x, off.y));
-            if k > 0 {
-                let lx = cx - gap / 2.0;
-                painter.line_segment([pos2(lx, area.top() + 10.0), pos2(lx, area.bottom() - 10.0)], Stroke::new(1.0_f32, Color32::from_black_alpha(if low { 0 } else { 30 })));
+                for (r, n) in &l.diagrams {
+                    if r.top() >= col.y0 - 1.0 && r.top() < col.y1 {
+                        extras::draw_diagram(&clip, r.translate(off), n, inst, fg, APP_COLOR);
+                    }
+                }
+                if let Some(kr) = l.key_rect.filter(|r| dx == 0.0 && r.top() >= col.y0 - 1.0 && r.top() < col.y1) {
+                    key_spot = Some(kr.translate(off).expand(6.0));
+                }
+                self.paint_strokes(&clip, song, pos2(off.x, off.y));
+                if k > 0 {
+                    let lx = cx - gap / 2.0;
+                    painter.line_segment([pos2(lx, area.top() + 10.0), pos2(lx, area.bottom() - 10.0)], Stroke::new(1.0_f32, Color32::from_black_alpha(if low { 0 } else { 30 })));
+                }
             }
         }
         // page number and dots
@@ -1916,8 +2198,11 @@ impl PalcoApp {
             }
         }
         self.swipe(ui.ctx(), full, now);
-        // autoscroll has nothing to scroll in page view
-        self.auto.running = false;
+        let share = match (self.page_starts.get(self.page), self.page_starts.get(self.page + 1)) {
+            (Some(a), Some(b)) => (b - a) / l.height.max(1.0),
+            _ => 1.0 / pages as f32,
+        };
+        self.auto_pages(ui.ctx(), share, now);
     }
 
     /// The key written in the song's header can be touched: it opens a small
@@ -1954,6 +2239,7 @@ impl PalcoApp {
                 self.key_choice(ui);
             });
         });
+        anim::pop(ctx, area.response.layer_id, vec2(0.0, -8.0));
         // touching anywhere else closes it
         if area.response.clicked_elsewhere() {
             let on_key = ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| ctx.read_response(Id::new("song-key")).is_some_and(|r| r.rect.contains(p)));
@@ -2129,15 +2415,63 @@ impl PalcoApp {
                     ops.push(Op::Text { pos: pos2(0.0, y), text: c.clone(), font: lyric_f.clone(), color: sub_col, bold: false, italic: true });
                     y += lyric_h * s.line_spacing;
                 }
-                Block::Line(line) if chords_only => {
+                Block::Tab(_) if lyrics_only => {}
+                Block::Tab(tab) if s.show_tabs && !chords_only => {
+                    // each piece stays whole when the page turns
+                    let letter = |size: f32| measure("----------", &FontId::monospace(size)) / 10.0;
+                    let fits = (width / letter(16.0 * sc) * 16.0 * sc / tab.columns().max(1) as f32).min(16.0 * sc);
+                    let size = fits.max(11.5 * sc);
+                    let (f, col_w) = (FontId::monospace(size), letter(size));
+                    let row_h = ui.fonts(|fs| fs.row_height(&f));
+                    if shift != 0 {
+                        // (the frets are the ones of the chart as it was written)
+                        let f = FontId::new(13.0 * sc, fam.clone());
+                        let h = ui.fonts(|fs| fs.row_height(&f));
+                        ops.push(Op::Text { pos: pos2(0.0, y), text: tr("Tablatura no tom original").into(), font: f, color: sub_col, bold: false, italic: true });
+                        y += h + 2.0;
+                    }
+                    for piece in tab.pieces((width / col_w) as usize) {
+                        rows_y.push(y);
+                        let mut end = f32::MIN;
+                        for (at, c) in &piece.chords {
+                            let c = song::render_chord(c, &opts);
+                            let cw = measure(&c, &chord_f);
+                            let x = (*at as f32 * col_w).max(end);
+                            if chord_box {
+                                ops.push(Op::Rect { rect: Rect::from_min_size(pos2(x - 3.0, y), vec2(cw + 6.0, chord_h - 2.0)), color: CHORD_BOX });
+                            }
+                            ops.push(Op::Text { pos: pos2(x, if chord_box { y + 2.0 } else { y }), text: c, font: chord_f.clone(), color: chord_col, bold: true, italic: false });
+                            end = x + cw + gap + 6.0;
+                        }
+                        if !piece.chords.is_empty() {
+                            y += chord_h + 2.0;
+                        }
+                        for l in &piece.lines {
+                            ops.push(Op::Text { pos: pos2(0.0, y), text: l.clone(), font: f.clone(), color: text_col, bold: false, italic: false });
+                            y += row_h;
+                        }
+                        y += lyric_h * 0.35;
+                    }
+                }
+                Block::Line(_) | Block::Tab(_) if chords_only || matches!(block, Block::Tab(_)) => {
                     // chords only: the line's chords side by side, no words
-                    let chords: Vec<String> = line.segs.iter().filter_map(|(c, _)| c.as_ref().map(|c| song::render_chord(c, &opts))).collect();
+                    // (repeat counts and bar lines stay beside them)
+                    let chord = |c: &String| (song::render_chord(c, &opts), true);
+                    let chords: Vec<(String, bool)> = match block {
+                        Block::Line(l) => {
+                            let marks = l.only_marks();
+                            l.segs.iter().flat_map(|(c, t)| c.as_ref().map(chord).into_iter().chain(t.split_whitespace().filter(move |_| marks).map(|w| (w.to_string(), false)))).collect()
+                        }
+                        Block::Tab(t) => t.chords.iter().map(|(_, c)| chord(c)).collect(),
+                        _ => Vec::new(),
+                    };
                     if chords.is_empty() {
                         continue;
                     }
                     rows_y.push(y);
                     let mut x = 0.0;
-                    for c in chords {
+                    for (c, is_chord) in chords {
+                        let chord_box = chord_box && is_chord;
                         let cw = measure(&c, &chord_f);
                         if x > 0.0 && x + cw > width {
                             x = 0.0;
@@ -2146,12 +2480,16 @@ impl PalcoApp {
                         if chord_box {
                             ops.push(Op::Rect { rect: Rect::from_min_size(pos2(x - 3.0, y), vec2(cw + 6.0, chord_h - 2.0)), color: CHORD_BOX });
                         }
-                        ops.push(Op::Text { pos: pos2(x, if chord_box { y + 2.0 } else { y }), text: c, font: chord_f.clone(), color: chord_col, bold: true, italic: false });
+                        ops.push(Op::Text { pos: pos2(x, if chord_box { y + 2.0 } else { y }), text: c, font: chord_f.clone(), color: if is_chord { chord_col } else { sub_col }, bold: is_chord, italic: false });
                         x += cw + chord_f.size * 1.4;
                     }
                     y += chord_h + 8.0;
                 }
+                Block::Line(line) if lyrics_only && line.only_marks() => {}
                 Block::Line(line) => {
+                    // "x2" and bar lines sit beside the chords, not under them
+                    let marks = line.only_marks();
+                    let inline = inline || marks;
                     let fmt = &line.fmt;
                     let lcol = if fmt.instruction { sub_col } else { fmt.color.as_deref().and_then(named_color).unwrap_or(text_col) };
                     // unbreakable tokens (a word, even when a chord sits inside it)
@@ -2183,13 +2521,40 @@ impl PalcoApp {
                             let cw = ch.as_ref().map(|c| measure(c, &chord_f)).unwrap_or(0.0);
                             let adv = if ch.is_none() {
                                 tw
-                            } else if inline {
-                                cw + 6.0 + tw
+                            } else if inline && !(marks && t.trim().is_empty()) {
+                                cw + 6.0 + tw + if marks { gap } else { 0.0 }
                             } else {
                                 tw.max(cw + gap + if chord_box { 6.0 } else { 0.0 })
                             };
                             parts.push((w, ch, t, adv));
                             w += adv;
+                        }
+                        // the space after a word may hang over the edge
+                        let tail = |t: &str| measure(t, &lyric_f) - measure(t.trim_end(), &lyric_f);
+                        if w > width && w - parts.last().map_or(0.0, |p| tail(&p.2)) > width {
+                            // one word wider than the screen (a link, "hallelu-u-u-u…"):
+                            // broken between its chords, and inside when that is not enough
+                            for (_, mut ch, t, mut adv) in parts {
+                                let mut rest = t.as_str();
+                                loop {
+                                    let over = adv - tail(rest) > width;
+                                    let cut = if over { fit_chars(rest, width, |s| measure(s, &lyric_f)) } else { rest.len() };
+                                    let (part, next) = rest.split_at(cut);
+                                    let a = if next.is_empty() { adv } else { measure(part, &lyric_f) };
+                                    if x > 0.0 && x + a - tail(part) > width {
+                                        rows.push(Vec::new());
+                                        x = 0.0;
+                                    }
+                                    rows.last_mut().unwrap().push((x, ch.take(), part.to_string(), a));
+                                    x += a;
+                                    if next.is_empty() {
+                                        break;
+                                    }
+                                    rest = next;
+                                    adv = measure(rest, &lyric_f);
+                                }
+                            }
+                            continue;
                         }
                         if x > 0.0 && x + w > width {
                             rows.push(Vec::new());
@@ -2234,6 +2599,7 @@ impl PalcoApp {
                         y = ly + body_h + 2.0;
                     }
                 }
+                Block::Tab(_) => {}
             }
         }
         if let Some(last) = sections.last_mut() {
@@ -2258,7 +2624,7 @@ impl PalcoApp {
         let mut close = false;
         let head_h = 56.0;
         let foot_h = if wide { 56.0 } else { 0.0 };
-        egui::Area::new(Id::new("songs_menu")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+        let menu = egui::Area::new(Id::new("songs_menu")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
             ui.set_clip_rect(rect);
             let cr = if wide { 12 } else { 0 };
             ui.painter().rect_filled(rect, CornerRadius::same(cr), MENU_DARK_BG);
@@ -2476,6 +2842,7 @@ impl PalcoApp {
                 self.library_list(ui, now, wide, &mut close, fav_only);
             }
         });
+        anim::pop(ctx, menu.response.layer_id, if wide { vec2(0.0, -12.0) } else { vec2(0.0, 40.0) });
         if close {
             self.songs_open = false;
         }
@@ -2618,7 +2985,7 @@ impl PalcoApp {
         let sh = sui.min_rect().height();
         ui.add_space(sh + 8.0);
         let q = self.search.trim().to_lowercase();
-        let texts: std::collections::HashMap<u64, String> = self.lib.songs.iter().map(|s| (s.id, s.text.to_lowercase())).collect();
+        let texts: std::collections::HashMap<u64, String> = if q.is_empty() { Default::default() } else { self.lib.songs.iter().map(|s| (s.id, s.text.to_lowercase())).collect() };
         let items: Vec<(u64, Meta, bool)> = self
             .filtered_ids(&filter, self.sorted_ids())
             .into_iter()
@@ -2866,17 +3233,8 @@ impl PalcoApp {
         }
         if save {
             let text = self.lib.set_overview(si);
-            let msg = match &self.export_dir {
-                Some(dir) => {
-                    let path = dir.join(format!("{}.txt", library::safe_file_name(&self.lib.sets[si].name)));
-                    match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, text)) {
-                        Ok(_) => crate::tf!("Guardado em {}", path.display()),
-                        Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                    }
-                }
-                None => tr("Sem pasta para guardar").to_string(),
-            };
-            self.toast(msg, now);
+            let name = format!("{}.txt", library::safe_file_name(&self.lib.sets[si].name));
+            self.save_text_as(&name, &text, "text/plain", now);
         }
         if pack {
             self.save_bundle(si, now);
@@ -3355,14 +3713,15 @@ impl PalcoApp {
                 self.flash = None;
             } else {
                 let screen = safe_rect(ctx);
-                egui::Area::new(Id::new("flash")).order(Order::Foreground).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
+                let area = egui::Area::new(Id::new("flash")).order(Order::Foreground).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
                     let g = ui.painter().layout(msg, FontId::proportional(40.0), Color32::WHITE, screen.width() - 80.0);
                     let r = Rect::from_center_size(screen.center(), g.size() + vec2(48.0, 32.0));
                     ui.painter().rect_filled(r, CornerRadius::same(16), Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 225));
                     ui.painter().rect_stroke(r, CornerRadius::same(16), Stroke::new(2.0_f32, APP_COLOR), egui::StrokeKind::Inside);
                     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
                 });
-                ctx.request_repaint();
+                anim::pop(ctx, area.response.layer_id, egui::Vec2::ZERO);
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.0) + 0.02));
             }
         }
         if let Some((msg, until)) = self.toast.clone() {
@@ -3370,13 +3729,14 @@ impl PalcoApp {
                 self.toast = None;
             } else {
                 let screen = safe_rect(ctx);
-                egui::Area::new(Id::new("toast")).order(Order::Tooltip).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
+                let area = egui::Area::new(Id::new("toast")).order(Order::Tooltip).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
                     let g = ui.painter().layout(msg, FontId::proportional(14.0), Color32::WHITE, screen.width() - 60.0);
                     let r = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 40.0 - if self.live_bar_visible() { LIVEBAR_H } else { 0.0 }), g.size() + vec2(28.0, 16.0));
                     ui.painter().rect_filled(r, CornerRadius::same(18), Color32::from_rgba_unmultiplied(0x30, 0x30, 0x30, 240));
                     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
                 });
-                ctx.request_repaint();
+                anim::pop(ctx, area.response.layer_id, vec2(0.0, 14.0));
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.0) + 0.02));
             }
         }
         if self.full_screen {
@@ -3392,7 +3752,55 @@ impl PalcoApp {
         }
     }
 
+    /// The phone's Back button: closes what is on top, one thing for each
+    /// press. False when only the song is on screen.
+    fn back(&mut self, ctx: &egui::Context, now: f64) -> bool {
+        if self.ime_on {
+            // the keyboard goes away first
+            if let Some(id) = ctx.memory(|m| m.focused()) {
+                ctx.memory_mut(|m| m.surrender_focus(id));
+                return true;
+            }
+        }
+        if ctx.memory(|m| m.any_popup_open()) {
+            ctx.memory_mut(|m| m.close_popup());
+        } else if self.alert.is_some() {
+            self.alert = None;
+        } else if self.key_pick.is_some() {
+            self.key_pick = None;
+        } else if self.view_menu.is_some() || self.zoom_menu.is_some() {
+            self.view_menu = None;
+            self.zoom_menu = None;
+        } else if let Some(panel) = self.panel {
+            if panel == Panel::Editor {
+                self.save_editor(now);
+            }
+            self.panel = None;
+        } else if self.set_pick {
+            self.set_pick = false;
+        } else if self.songs_open && self.set_view.is_some() {
+            self.set_view = None;
+        } else if self.songs_open {
+            self.songs_open = false;
+        } else if self.drawing {
+            self.drawing = false;
+        } else if self.full_screen {
+            self.full_screen = false;
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn keyboard(&mut self, ctx: &egui::Context, now: f64) {
+        // F11: the song fills the whole screen; again, Esc or × goes back
+        if ctx.input(|i| i.key_pressed(Key::F11)) {
+            self.full_screen = !(self.full_screen && self.window_full);
+            if self.full_screen {
+                self.window_full = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            }
+        }
         if ctx.wants_keyboard_input() || self.panel.is_some() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.panel = None;
@@ -3438,14 +3846,14 @@ impl PalcoApp {
         }
         if down {
             let max = (self.content_h - self.view_h).max(0.0);
-            if self.scroll_offset >= max - 1.0 {
+            if self.scroll_to.unwrap_or(self.scroll_offset) >= max - 1.0 {
                 self.step_song(1, now);
             } else {
-                self.set_scroll = Some(self.scroll_offset + page);
+                self.glide_by(page);
             }
         }
         if up {
-            self.set_scroll = Some(self.scroll_offset - page);
+            self.glide_by(-page);
         }
         if next {
             self.step_song(1, now);
@@ -3454,10 +3862,10 @@ impl PalcoApp {
             self.step_song(-1, now);
         }
         if home {
-            self.set_scroll = Some(0.0);
+            self.glide_to(0.0);
         }
         if end {
-            self.set_scroll = Some(self.content_h);
+            self.glide_to(self.content_h);
         }
         if m {
             self.toggle_metronome(now);
@@ -3479,7 +3887,9 @@ impl PalcoApp {
         let Some(path) = self.screenshot.clone() else { return };
         self.frame_no += 1;
         ctx.request_repaint();
-        if self.frame_no >= 120 && !self.shot_requested {
+        // PALCO_SHOT_AT=frame: another moment, to catch a movement half way
+        let at = std::env::var("PALCO_SHOT_AT").ok().and_then(|f| f.parse().ok()).unwrap_or(120);
+        if self.frame_no >= at && !self.shot_requested {
             self.shot_requested = true;
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
         }
@@ -3503,6 +3913,11 @@ impl PalcoApp {
 }
 
 impl eframe::App for PalcoApp {
+    /// Only the window's size and place are remembered, not what was open or scrolled.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     /// Screenshot checks only: PALCO_SHOT_DRAG="x1,y1,x2,y2" (points) drags the
     /// mouse from one place to the other before the picture is taken.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -3544,9 +3959,11 @@ impl eframe::App for PalcoApp {
                 }
             }
         }
-        // PALCO_SHOT_TEXT="Em|x": typed at frame 90, after the first click ("|" is Enter)
+        // PALCO_SHOT_TEXT="Em|x": typed at frame 90, after the first click ("|" is
+        // Enter); PALCO_SHOT_TEXT_AT=frame for another moment
         if let Ok(t) = std::env::var("PALCO_SHOT_TEXT") {
-            if self.frame_no == 90 {
+            let at = std::env::var("PALCO_SHOT_TEXT_AT").ok().and_then(|f| f.parse().ok()).unwrap_or(90);
+            if self.frame_no == at {
                 for (i, part) in t.split('|').enumerate() {
                     if i > 0 {
                         for pressed in [true, false] {
@@ -3590,7 +4007,16 @@ impl eframe::App for PalcoApp {
         self.inject_pending_text(ctx);
         extras::LEFT_HANDED.store(self.lib.settings.left_handed, std::sync::atomic::Ordering::Relaxed);
         self.keyboard(ctx, now);
+        while crate::ime::take_back() {
+            if !self.back(ctx, now) {
+                crate::ime::go_home();
+            }
+        }
         self.pcsync_tick(ctx, now);
+        if self.window_full && !self.full_screen {
+            self.window_full = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
         // Keep clear of the phone's/tablet's system bars.
         let screen = ctx.screen_rect();
         let safe = safe_rect(ctx);
@@ -3605,6 +4031,18 @@ impl eframe::App for PalcoApp {
             self.view_menu_popup(ctx);
             self.zoom_menu_popup(ctx);
         }
+        // the screen must not go dark in the middle of a song or of the Studio's work
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let working = self.studio.job.is_some();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let working = false;
+        let awake = !self.shot_mode && (self.current.is_some() || working);
+        if awake != self.awake {
+            self.awake = awake;
+            crate::ime::keep_awake(awake);
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.open_files(ctx, now);
         // Estúdio IA takes the whole window (computer)
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if self.studio.open {
@@ -3619,9 +4057,7 @@ impl eframe::App for PalcoApp {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-            if let Some(p) = dropped.into_iter().find(|p| crate::sheet::kind_of(p) == crate::sheet::FileKind::Audio) {
-                self.open_studio(Some(p));
-            }
+            self.bring_in(&dropped, now);
         }
         // pinch with two fingers (or Ctrl + wheel) on the song: text size
         if self.current.is_some() && self.panel.is_none() && !self.songs_open && !self.drawing {
@@ -3634,7 +4070,7 @@ impl eframe::App for PalcoApp {
         if self.live_bar_visible() {
             self.live_bar(ctx, now);
         }
-        self.poll_files(now);
+        self.poll_files(ctx, now);
         self.conn_tick(ctx, now);
         self.present_tick(ctx);
         self.viewer(ctx, now);
@@ -3658,9 +4094,17 @@ impl eframe::App for PalcoApp {
             crate::ime::restart();
         }
         self.sync_sound();
+        // a stopped metronome gives the audio device back (after its last click)
+        if !self.metro.running && self.sound.is_some() {
+            if now - self.metro.start > SOUND_TAIL {
+                self.sound = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(SOUND_TAIL));
+            }
+        }
         self.tuner_tick(ctx, now);
-        self.tone_tick();
-        self.web_tick(ctx);
+        self.tone_tick(ctx, now);
+        self.web_tick(ctx, now);
         if self.metro.running {
             // SongbookPro "Metronome timeout"
             let limit = self.s().metronome_timeout;
@@ -3729,10 +4173,52 @@ fn section_tint(name: &str, low: bool) -> Option<Color32> {
     Some(if low { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 34) } else { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 110) })
 }
 
+/// How many bytes of a word too long for one line go on it: up to the last
+/// "-" or "/" in its second half when there is one, or else as many letters
+/// as fit (always one at least).
+fn fit_chars(word: &str, width: f32, measure: impl Fn(&str) -> f32) -> usize {
+    let ends: Vec<usize> = word.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+    let n = ends.partition_point(|e| measure(&word[..*e]) <= width).max(1);
+    let fit = ends.get(n - 1).copied().unwrap_or(word.len());
+    if fit == word.len() {
+        return fit;
+    }
+    match word[..fit].rfind(['-', '/']) {
+        Some(p) if p + 1 > fit / 2 => p + 1,
+        _ => fit,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn long_words_are_broken_to_fit() {
+        let m = |s: &str| s.chars().count() as f32;
+        assert_eq!(fit_chars("curta", 10.0, m), 5);
+        assert_eq!(fit_chars("coração", 6.0, m), "coraçã".len());
+        assert_eq!(fit_chars("hallelu-u-u-u", 10.0, m), "hallelu-u-".len());
+        assert_eq!(fit_chars("a-bcdefghijkl", 10.0, m), 10); // too near the start to break there
+        assert_eq!(fit_chars("çç", 0.5, m), 2); // never stuck on nothing
+    }
+
+    #[test]
+    fn autoscroll_turns_pages_in_time() {
+        let mut a = Autoscroll { running: true, start: 10.0, from: 0.0, duration: 100, delay: 5.0, page: None, long: false, progress: 0.0 };
+        // the first page waits for the delay and then for its share (25 s)
+        assert!(!a.page_due(0, 0.25, 10.0));
+        assert!(!a.page_due(0, 0.25, 39.9));
+        assert!(a.page_due(0, 0.25, 40.0));
+        // the next one counts from when it came up
+        assert!(!a.page_due(2, 0.5, 40.1));
+        assert!(!a.page_due(2, 0.5, 90.0));
+        assert!(a.page_due(2, 0.5, 90.2));
+        // turned back by hand: a full share again
+        assert!(!a.page_due(0, 0.25, 95.0));
+        assert!(!a.page_due(0, 0.25, 119.9));
+        assert!(a.page_due(0, 0.25, 120.0));
+    }
     #[test]
     fn an_unreadable_library_is_kept_and_recovered() {
         let dir = std::env::temp_dir().join(format!("palco-recover-{}", std::process::id()));

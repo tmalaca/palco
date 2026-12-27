@@ -161,6 +161,32 @@ fn song_into(doc: &mut Doc, ps: &PrintSong, pref: Enharmonic) {
                 doc.line_at(5, 10.5, c, (0.1, 0.1, 0.1));
             }
             Block::Blank => doc.y -= size * 0.6,
+            Block::Tab(t) => {
+                // smaller letters before cutting the staff; a staff never
+                // continues on the next page
+                let room = W - 2.0 * M;
+                let small = (room / 0.6 / t.columns().max(1) as f32).clamp(7.5, 10.0);
+                if ps.shift != 0 {
+                    doc.need(small * 1.25 * (t.lines.len() + 2) as f32);
+                    doc.line_at(5, 9.0, crate::i18n::tr("Tablatura no tom original"), (0.35, 0.35, 0.35));
+                }
+                for piece in t.pieces((room / (small * 0.6)) as usize) {
+                    doc.need(small * 1.25 * (piece.lines.len() + 1) as f32);
+                    let mut above = String::new();
+                    for (at, c) in &piece.chords {
+                        let at = (*at).max(if above.is_empty() { 0 } else { chars(&above) + 1 });
+                        above += &" ".repeat(at - chars(&above));
+                        above += c;
+                    }
+                    if !above.is_empty() {
+                        doc.line_at(4, small, &above, (0.0, 0.42, 0.40));
+                    }
+                    for l in &piece.lines {
+                        doc.line_at(3, small, l, (0.0, 0.0, 0.0));
+                    }
+                    doc.y -= small * 0.5;
+                }
+            }
             Block::Line(l) => {
                 let mut chord = String::new();
                 let mut lyric = String::new();
@@ -177,12 +203,19 @@ fn song_into(doc: &mut Doc, ps: &PrintSong, pref: Enharmonic) {
                     }
                     lyric += t;
                 }
+                if l.only_marks() {
+                    // "x2" and bar lines go beside the chords, not under them
+                    let words = l.segs.iter().flat_map(|(c, t)| c.as_deref().into_iter().chain(t.split_whitespace()));
+                    chord = words.collect::<Vec<_>>().join("  ");
+                    lyric.clear();
+                }
                 // long lines wrap at the last space that fits
                 let mut ch: Vec<char> = chord.chars().collect();
                 let mut ly: Vec<char> = lyric.trim_end().chars().collect();
                 loop {
                     let n = ch.len().max(ly.len());
-                    let cut = if n <= max { n } else { ly[..max.min(ly.len())].iter().rposition(|c| *c == ' ').filter(|p| *p > max / 3).unwrap_or(max) };
+                    let by = if ly.is_empty() { &ch } else { &ly };
+                    let cut = if n <= max { n } else { by[..max.min(by.len())].iter().rposition(|c| *c == ' ').filter(|p| *p > max / 3).unwrap_or(max) };
                     let (c1, c2) = ch.split_at(cut.min(ch.len()));
                     let (l1, l2) = ly.split_at(cut.min(ly.len()));
                     let (c1, l1): (String, String) = (c1.iter().collect(), l1.iter().collect());
@@ -308,6 +341,16 @@ mod tests {
         assert_eq!(pic.width(), 300);
         assert!(pic.height() > 2 * 400, "{}", pic.height());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn repeat_counts_sit_beside_the_chords() {
+        let marks = |l: &str| song::parse_line(l).only_marks();
+        assert!(marks("[Am] [F] [G] x2 [Am]") && marks("| [C] | [G] |") && marks("[C] (3x)"));
+        assert!(!marks("[Am] [F]") && !marks("[Am]Olá x2") && !marks("x2"));
+        let song = PrintSong { text: "{title: T}\n[Am] [F] [G] x2 [Am]\n".into(), shift: 0, number: None };
+        let pdf = String::from_utf8_lossy(&songs_pdf("T", &[song], None, Enharmonic::Auto)).into_owned();
+        assert!(pdf.contains("(Am  F  G  x2  Am)"));
     }
 
     #[test]

@@ -2,11 +2,14 @@
 //! metronome, autoscroll). The same code runs on desktop and Android
 //! (see README.md for phone builds).
 
+pub mod anim;
 pub mod app;
 pub mod audio;
 pub mod chords;
 pub mod ime;
 pub mod library;
+pub mod lyrics;
+pub mod lyricsites;
 pub mod pages;
 pub mod drums;
 pub mod formats;
@@ -18,11 +21,17 @@ pub mod studio;
 pub mod sync;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod studio_engine;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod spotify;
 pub mod player;
 pub mod sheet;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod single;
 pub mod song;
 pub mod theme;
 pub mod webimport;
+#[cfg(windows)]
+pub mod webwindow;
 pub mod widgets;
 
 use std::path::PathBuf;
@@ -32,6 +41,8 @@ pub struct Launch {
     pub screenshot: Option<PathBuf>,
     /// Open a screen at start (songs, sets, style, playback, ...) — for checks.
     pub open: Option<String>,
+    /// Files to open at start (double-clicked, or "open with").
+    pub files: Vec<PathBuf>,
 }
 
 #[cfg(target_os = "android")]
@@ -109,7 +120,7 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
         android_app: Some(android),
         ..Default::default()
     };
-    if let Err(e) = run(options, Launch { data_dir, screenshot: None, open: None }) {
+    if let Err(e) = run(options, Launch { data_dir, screenshot: None, open: None, files: Vec::new() }) {
         android_log(&format!("Palco could not start: {e}"));
     }
 }

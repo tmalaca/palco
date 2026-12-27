@@ -1,6 +1,6 @@
 [package]
 name = "palco"
-version = "0.5.9"
+version = "0.7.3"
 edition = "2021"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
 license = "MIT"
@@ -25,6 +25,18 @@ assets = [
 "libvulkan.so.1()(64bit)" = "*"
 "libstdc++.so.6()(64bit)" = "*"
 "libc.so.6(GLIBC_2.39)(64bit)" = "*"
+# opened while running: the window, and curl for the chord sites
+"libEGL.so.1()(64bit)" = "*"
+"libGL.so.1()(64bit)" = "*"
+"libX11.so.6()(64bit)" = "*"
+"libX11-xcb.so.1()(64bit)" = "*"
+"libXcursor.so.1()(64bit)" = "*"
+"libXi.so.6()(64bit)" = "*"
+"libxkbcommon.so.0()(64bit)" = "*"
+"libxkbcommon-x11.so.0()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+"libwayland-egl.so.1()(64bit)" = "*"
+"curl" = "*"
 
 [lib]
 name = "palco"
@@ -39,8 +51,9 @@ path = "src/main.rs"
 default = ["gpu"]
 # AI Studio on the computer's graphics card (NVIDIA, AMD, Intel): words through
 # Vulkan, voice separation through WebGPU (the program then needs the
-# libwebgpu_dawn library next to it); falls back to the processor when there is none. Building it needs
-# the Vulkan SDK (VULKAN_SDK set); build with --no-default-features without it.
+# webgpu_dawn library next to it); falls back to the processor when there is none.
+# On by default, so no build misses it by accident. Building it needs the Vulkan
+# SDK (VULKAN_SDK set); without one: cargo build --no-default-features.
 gpu = ["whisper-rs/vulkan", "ort/webgpu"]
 
 [dependencies]
@@ -62,12 +75,14 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis", "flac", "aac", "isomp4"] }
 # Studio: spectra for tempo, chords and parts (pure Rust).
 rustfft = "6"
+# Every network of this device: the sync also goes over a USB cable.
+if-addrs = "0.16"
 rusqlite = { version = "0.44.0", features = ["bundled", "serialize"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # MIDI pedals and keyboards on computers and iPhone/iPad (Android uses its own MIDI service).
 midir = "0.11"
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
 
 # Studio on computers: voice separation (ONNX Runtime) and sung words (whisper.cpp),
 # native file dialogs.
@@ -75,6 +90,8 @@ eframe = { version = "0.31", default-features = false, features = ["default_font
 whisper-rs = "0.16"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls"] }
 rfd = "0.18"
+# checks the spotDL program after downloading it
+sha2 = "0.11"
 
 # Android draws with wgpu (Vulkan, or OpenGL ES as fallback), like egui's own Android example.
 [target.'cfg(target_os = "android")'.dependencies]
@@ -84,6 +101,21 @@ jni = "0.21"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
+
+[target."cfg(windows)".dependencies]
+tao = "0.38.0"
+wry = "0.58.2"
+# the ad blocker of the small browser window (the same versions wry uses)
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# Optimised even while developing: an unoptimised egui drops frames.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 opt-level = 2
@@ -137,4 +169,4 @@ theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
 [package.metadata.android.application.activity]
 orientation = "unspecified"
 # Keep the app running (instead of restarting it) when a tablet rotates, docks a keyboard or changes size.
-config_changes = "orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density|navigation"
+config_changes = "orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density|navigation|fontScale|locale|layoutDirection|touchscreen|mcc|mnc|colorMode|fontWeightAdjustment"

@@ -58,8 +58,13 @@ pub struct Base {
     pub sets: BTreeMap<String, u64>,
 }
 
+/// Both separators count: a library written on Windows is read on Android,
+/// where `\` would otherwise be an ordinary letter of the name.
 pub fn file_name(path: &str) -> String {
-    std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("f").to_string()
+    match path.rsplit(['/', '\\']).next() {
+        Some(n) if !n.is_empty() && n != "." && n != ".." => n.to_string(),
+        _ => "f".to_string(),
+    }
 }
 
 fn set_key(s: &SongSet) -> String {
@@ -310,6 +315,30 @@ pub fn files_of(w: &WireLib) -> HashSet<String> {
     w.songs.iter().flat_map(|s| s.files.iter().cloned()).collect()
 }
 
+/// Recordings stay on the computer: a tablet or phone gets the songs, the
+/// sets, the sheets and the images, but never the audio (it fills it up).
+pub const KEEPS_AUDIO: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+
+/// Is this file a recording?
+pub fn is_audio(name: &str) -> bool {
+    crate::sheet::kind_of(std::path::Path::new(name)) == crate::sheet::FileKind::Audio
+}
+
+/// What to send to the other device and what to ask it for, out of the files
+/// the merged library names. Audio only travels to a device that keeps it.
+pub fn plan_files(merged: &WireLib, mine: &HashMap<String, std::path::PathBuf>, theirs: &HashSet<String>, they_keep_audio: bool, i_keep_audio: bool) -> (Vec<(String, std::path::PathBuf)>, Vec<String>) {
+    let (mut sending, mut need) = (Vec::new(), Vec::new());
+    for f in files_of(merged) {
+        let audio = is_audio(&f);
+        match (mine.get(&f), theirs.contains(&f)) {
+            (Some(p), false) if they_keep_audio || !audio => sending.push((f, p.clone())),
+            (None, true) if i_keep_audio || !audio => need.push(f),
+            _ => {}
+        }
+    }
+    (sending, need)
+}
+
 /// Files in a folder (names).
 pub fn files_in(dir: &std::path::Path) -> HashSet<String> {
     std::fs::read_dir(dir).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().map(|s| s.to_string())).collect()).unwrap_or_default()
@@ -328,6 +357,9 @@ pub struct Hello {
     pub pin: String,
     pub lib: WireLib,
     pub have_files: Vec<String>,
+    /// does this device keep recordings? (older tablets don't say: no)
+    #[serde(default)]
+    pub audio: bool,
 }
 
 /// Computer → tablet.
@@ -335,6 +367,9 @@ pub struct Hello {
 pub struct Reply {
     pub ok: bool,
     pub error: String,
+    /// why not, for the tablet to say in its own language (0 = see `error`)
+    #[serde(default)]
+    pub refusal: u8,
     pub lib: WireLib,
     /// files the computer wants from the tablet
     pub need: Vec<String>,
@@ -343,6 +378,9 @@ pub struct Reply {
     pub summary: Summary,
     pub name: String,
 }
+
+pub const WRONG_PIN: u8 = 1;
+pub const OTHER_VERSION: u8 = 2;
 
 const MAX_MSG: usize = 512 << 20;
 
@@ -375,8 +413,9 @@ pub fn send_files(w: &mut impl Write, files: &[(String, std::path::PathBuf)]) ->
     w.flush()
 }
 
-/// Receive files into `dir` (names checked: no folders).
-pub fn read_files(r: &mut impl Read, dir: &std::path::Path, names: &[String]) -> std::io::Result<usize> {
+/// Receive files into `dir` (names checked: no folders). Recordings are read
+/// past, not kept, on a device that has no use for them.
+pub fn read_files(r: &mut impl Read, dir: &std::path::Path, names: &[String], keep_audio: bool) -> std::io::Result<usize> {
     let _ = std::fs::create_dir_all(dir);
     let mut got = 0;
     for n in names {
@@ -385,6 +424,12 @@ pub fn read_files(r: &mut impl Read, dir: &std::path::Path, names: &[String]) ->
         let len = u64::from_le_bytes(len);
         if len > (2u64 << 30) {
             return Err(std::io::Error::other("file too big"));
+        }
+        if !keep_audio && is_audio(n) {
+            if std::io::copy(&mut r.by_ref().take(len), &mut std::io::sink())? < len {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            continue;
         }
         let mut b = vec![0u8; len as usize];
         r.read_exact(&mut b)?;
@@ -422,6 +467,97 @@ mod tests {
         let mut v: Vec<String> = l.songs.iter().map(|s| s.text.clone()).collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn file_names_from_any_system() {
+        assert_eq!(file_name(r"C:\Users\Ana\AppData\Roaming\Palco\anexos\folha 1.pdf"), "folha 1.pdf");
+        assert_eq!(file_name("/data/user/0/org.palco.app/files/anexos/folha.png"), "folha.png");
+        assert_eq!(file_name("folha.png"), "folha.png");
+        for bad in ["", "/", r"C:\x\..", "a/.."] {
+            assert_eq!(file_name(bad), "f", "{bad}");
+        }
+    }
+
+    /// Songs, sheets and images reach the tablet; recordings don't, and the
+    /// computer never loses track of them.
+    #[test]
+    fn recordings_stay_on_the_computer() {
+        let attach = |l: &mut Library, id: u64, path: &str| {
+            let path = std::path::Path::new(path);
+            l.song_mut(id).unwrap().files.push(crate::song::Attachment { name: "f".into(), path: path.to_string_lossy().into_owned(), kind: crate::sheet::kind_of(path) });
+        };
+        let mut pc = lib_with(&["Estudio\nG C"]);
+        let id = pc.songs[0].id;
+        for f in ["/pc/gravacao.mp3", "/pc/take.WAV", "/pc/folha.pdf", "/pc/foto.png"] {
+            attach(&mut pc, id, f);
+        }
+        let mine: HashMap<String, std::path::PathBuf> = pc.songs[0].files.iter().map(|f| (file_name(&f.path), f.path.clone().into())).collect();
+        let mut tab = Library::default();
+        let mut base = Base::default();
+        let (m, _, _) = merge(&to_wire(&pc), &to_wire(&tab), &base);
+        let plan = |audio| {
+            let mut v: Vec<String> = plan_files(&m, &mine, &HashSet::new(), audio, true).0.into_iter().map(|f| f.0).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(plan(false), ["folha.pdf", "foto.png"]);
+        assert_eq!(plan(true).len(), 4, "another computer still gets everything");
+        // a tablet's own recording may go to the computer, never the other way round
+        let theirs: HashSet<String> = ["gravacao.mp3".to_string()].into();
+        assert_eq!(plan_files(&m, &HashMap::new(), &theirs, false, true).1, ["gravacao.mp3"]);
+        assert!(plan_files(&m, &HashMap::new(), &theirs, true, false).1.is_empty());
+
+        // the tablet changes the chart: the computer keeps its recordings, no conflict
+        sync(&mut pc, &mut tab, &mut base);
+        tab.songs[0].text = "Estudio\nG D".into();
+        let s = sync(&mut pc, &mut tab, &mut base);
+        assert_eq!((s.both_changed, pc.songs.len()), (0, 1));
+        assert_eq!(pc.songs[0].text, "Estudio\nG D");
+        assert_eq!(pc.songs[0].files.len(), 4);
+
+        // a tablet from before this rule doesn't say it: no recordings for it either
+        let mut v = serde_json::to_value(Hello { audio: true, ..Default::default() }).unwrap();
+        v.as_object_mut().unwrap().remove("audio");
+        assert!(!serde_json::from_value::<Hello>(v).unwrap().audio);
+    }
+
+    /// An older computer still sends the recording: it is skipped, and what
+    /// comes after it arrives whole.
+    #[test]
+    fn an_unwanted_recording_is_read_past() {
+        let root = std::env::temp_dir().join(format!("palco-audio-{}", new_uid()));
+        let (from, to) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("x.mp3"), vec![7u8; 100_000]).unwrap();
+        std::fs::write(from.join("y.pdf"), b"sheet").unwrap();
+        let names = ["x.mp3".to_string(), "y.pdf".to_string()];
+        let mut wire = Vec::new();
+        send_files(&mut wire, &names.clone().map(|n| (n.clone(), from.join(n)))).unwrap();
+        assert_eq!(read_files(&mut &wire[..], &to, &names, false).unwrap(), 1);
+        assert!(!to.join("x.mp3").exists());
+        assert_eq!(std::fs::read(to.join("y.pdf")).unwrap(), b"sheet");
+        assert_eq!(read_files(&mut &wire[..], &to, &names, true).unwrap(), 2);
+        assert!(read_files(&mut &wire[..50_000], &to, &names, false).is_err(), "cut short");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The tablet must look for a computer's attachment in its own folder.
+    #[test]
+    fn a_windows_attachment_lands_in_the_local_folder() {
+        let mut pc = Library::default();
+        let id = pc.add_song("Uma\n\n[C]la\n".into());
+        pc.song_mut(id).unwrap().files.push(crate::song::Attachment { name: "Folha".into(), path: r"C:\Palco\anexos\folha.png".into(), kind: crate::sheet::FileKind::Image });
+        ensure_uids(&mut pc);
+        let mut wire = to_wire(&pc);
+        // as an older version sends it: the whole Windows path
+        for s in &mut wire.songs {
+            s.song.files[0].path = r"C:\Palco\anexos\folha.png".into();
+        }
+        let dir = std::path::Path::new("anexos-do-tablet");
+        let mut tablet = Library::default();
+        apply(&mut tablet, &wire, dir);
+        assert_eq!(std::path::Path::new(&tablet.songs[0].files[0].path), dir.join("folha.png"));
     }
 
     #[test]
@@ -504,7 +640,7 @@ mod tests {
         let h: Hello = read_msg(&mut r).unwrap();
         assert_eq!(h.name, "Tablet");
         let out = dir.join("out");
-        assert_eq!(read_files(&mut r, &out, &["a.pdf".into()]).unwrap(), 1);
+        assert_eq!(read_files(&mut r, &out, &["a.pdf".into()], true).unwrap(), 1);
         assert_eq!(std::fs::read(out.join("a.pdf")).unwrap(), b"pdf!");
         let _ = std::fs::remove_dir_all(&dir);
     }

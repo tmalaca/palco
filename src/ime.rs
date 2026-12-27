@@ -17,6 +17,7 @@ mod imp {
     use std::collections::HashMap;
     use std::sync::mpsc::{channel, Sender};
     use jni::{JNIEnv, JavaVM, NativeMethod};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Mutex, OnceLock};
 
     static DEX: &[u8] = include_bytes!("../android/palco-ime.dex");
@@ -27,6 +28,7 @@ mod imp {
         web: GlobalRef,
         files: GlobalRef,
         midi: GlobalRef,
+        life: GlobalRef,
         activity: GlobalRef,
     }
 
@@ -113,7 +115,40 @@ mod imp {
         match code {
             67 => push(key(Key::Backspace)),
             66 => push(key(Key::Enter)),
+            4 => {
+                BACK.fetch_add(1, Ordering::Relaxed);
+                if let Some(c) = CTX.get() {
+                    c.request_repaint();
+                }
+            }
+            // the system bars moved: draw again around them
+            0 => {
+                if let Some(c) = CTX.get() {
+                    c.request_repaint();
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Presses of the Back button not handled yet.
+    static BACK: AtomicU32 = AtomicU32::new(0);
+
+    pub fn take_back() -> bool {
+        BACK.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok()
+    }
+
+    pub fn go_home() {
+        let Some(Some(b)) = BRIDGE.get() else { return };
+        life(b, "home");
+    }
+
+    fn life(b: &Bridge, method: &str) {
+        let Ok(mut env) = b.vm.attach_current_thread_permanently() else { return };
+        let class: &JClass = b.life.as_obj().into();
+        if env.call_static_method(class, method, "(Landroid/app/Activity;)V", &[JValue::Object(b.activity.as_obj())]).is_err() {
+            let _ = env.exception_clear();
+            crate::android_log(&format!("Palco: {method} failed"));
         }
     }
 
@@ -158,6 +193,9 @@ mod imp {
             &[NativeMethod { name: "onMidi".into(), sig: "([B)V".into(), fn_ptr: on_midi as *mut std::ffi::c_void }],
         )?;
         let midi = env.new_global_ref(&midi)?;
+        let lname = env.new_string("org.palco.app.Life")?;
+        let life = JClass::from(env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&lname)])?.l()?);
+        let life = env.new_global_ref(&life)?;
         env.register_native_methods(
             &class,
             &[
@@ -167,7 +205,7 @@ mod imp {
         )?;
         let class = env.new_global_ref(&class)?;
         let activity = env.new_global_ref(&activity)?;
-        Ok(Bridge { vm, class, web, files, midi, activity })
+        Ok(Bridge { vm, class, web, files, midi, life, activity })
     }
 
     pub fn init(ctx: &egui::Context) {
@@ -177,6 +215,7 @@ mod imp {
             match load(app) {
                 Ok(b) => {
                     crate::android_log("Palco: keyboard bridge ready");
+                    life(&b, "watch");
                     Some(b)
                 }
                 Err(e) => {
@@ -326,6 +365,13 @@ mod imp {
         .is_some()
     }
 
+    pub fn keep_awake(on: bool) {
+        use winit::platform::android::activity::WindowManagerFlags as Flags;
+        let Some(app) = crate::android_app() else { return };
+        let (add, remove) = if on { (Flags::KEEP_SCREEN_ON, Flags::empty()) } else { (Flags::empty(), Flags::KEEP_SCREEN_ON) };
+        app.set_window_flags(add, remove);
+    }
+
     pub fn battery() -> Option<u8> {
         call_static(|b| &b.files, "battery", "(Landroid/app/Activity;)I", &|env, a| Ok(vec![act(env, a)?]), &|_, v| v.i().ok())
             .filter(|v| (0..=100).contains(v))
@@ -338,6 +384,10 @@ mod imp {
 
     pub fn open_url(url: &str) -> bool {
         call_static(|b| &b.files, "openUrl", "(Landroid/app/Activity;Ljava/lang/String;)V", &|env, a| Ok(vec![act(env, a)?, jstr(env, url)?]), &done).is_some()
+    }
+
+    pub fn usb_settings() -> bool {
+        call_static(|b| &b.files, "usbSettings", "(Landroid/app/Activity;)V", &|env, a| Ok(vec![act(env, a)?]), &done).is_some()
     }
 
     pub fn print(path: &str, job: &str) -> bool {
@@ -394,6 +444,10 @@ mod imp {
     }
     pub fn set_typing(_on: bool) {}
     pub fn restart() {}
+    pub fn take_back() -> bool {
+        false
+    }
+    pub fn go_home() {}
     pub fn take_events() -> Vec<egui::Event> {
         Vec::new()
     }
@@ -409,12 +463,40 @@ mod imp {
     pub fn share_text(_subject: &str, _text: &str) -> bool {
         false
     }
-    pub fn print(_path: &str, _job: &str) -> bool {
-        false
+    /// A computer prints from the program that shows PDFs: open the file there.
+    #[cfg(windows)]
+    pub fn print(path: &str, _job: &str) -> bool {
+        use windows::core::{w, HSTRING, PCWSTR};
+        use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+        r.0 as usize > 32 // smaller numbers are errors
+    }
+    #[cfg(not(windows))]
+    pub fn print(path: &str, _job: &str) -> bool {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        std::process::Command::new(opener).arg(path).spawn().is_ok()
     }
     pub fn ask_mic() -> bool {
         true
     }
+    #[cfg(windows)]
+    pub fn keep_awake(on: bool) {
+        use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
+        let state = if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
+        unsafe { SetThreadExecutionState(state) };
+    }
+    #[cfg(not(windows))]
+    pub fn keep_awake(_on: bool) {}
+    #[cfg(windows)]
+    pub fn battery() -> Option<u8> {
+        use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+        let mut s = SYSTEM_POWER_STATUS::default();
+        unsafe { GetSystemPowerStatus(&mut s) }.ok()?;
+        // flag 128: no battery (a desktop computer); 255: unknown
+        let none = s.BatteryFlag == 255 || s.BatteryFlag & 128 != 0;
+        (!none && s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent)
+    }
+    #[cfg(not(windows))]
     pub fn battery() -> Option<u8> {
         // laptops on Linux; None on a desktop computer
         let rd = std::fs::read_dir("/sys/class/power_supply").ok()?;
@@ -428,6 +510,9 @@ mod imp {
         None
     }
     pub fn open_url(_url: &str) -> bool {
+        false
+    }
+    pub fn usb_settings() -> bool {
         false
     }
     pub fn take_file_events() -> Vec<super::FileEvent> {
@@ -453,6 +538,16 @@ pub fn set_typing(on: bool) {
 /// The cursor may have moved inside the field: start a fresh word.
 pub fn restart() {
     imp::restart()
+}
+
+/// The phone's Back button was pressed (once for each press).
+pub fn take_back() -> bool {
+    imp::take_back()
+}
+
+/// Back with nothing left to close: leave the app in the background.
+pub fn go_home() {
+    imp::go_home()
 }
 
 /// What was typed since the last frame.
@@ -491,7 +586,12 @@ pub fn share_text(subject: &str, text: &str) -> bool {
     imp::share_text(subject, text)
 }
 
-/// Battery charge in percent (Android, Linux laptops); None when unknown.
+/// Keep the screen on (a song is on screen, or the Studio is working). Does nothing on Linux.
+pub fn keep_awake(on: bool) {
+    imp::keep_awake(on)
+}
+
+/// Battery charge in percent (Android, Windows and Linux laptops); None when unknown.
 pub fn battery() -> Option<u8> {
     imp::battery()
 }
@@ -508,7 +608,13 @@ pub fn open_url(url: &str) -> bool {
     imp::open_url(url)
 }
 
-/// Android: print a PDF with the system print screen. False on a computer.
+/// Android: the system screen where the USB cable is turned into a network.
+pub fn usb_settings() -> bool {
+    imp::usb_settings()
+}
+
+/// Print a PDF: the system print screen on Android; on a computer the PDF opens in the
+/// usual PDF program, which prints it. False when that did not work.
 pub fn print(path: &str, job: &str) -> bool {
     imp::print(path, job)
 }
@@ -533,5 +639,37 @@ pub mod midi {
     }
     pub fn take() -> Vec<Vec<u8>> {
         super::imp::take_midi()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The Java helpers travel compiled (`palco-ime.dex`): a method added to the
+    /// source without compiling it again would only fail on the device.
+    #[test]
+    fn compiled_java_has_every_method() {
+        let dex = include_bytes!("../android/palco-ime.dex");
+        let sources = [
+            include_str!("../android/java/org/palco/app/Files.java"),
+            include_str!("../android/java/org/palco/app/Ime.java"),
+            include_str!("../android/java/org/palco/app/Life.java"),
+            include_str!("../android/java/org/palco/app/Midi.java"),
+            include_str!("../android/java/org/palco/app/Web.java"),
+        ];
+        let mut seen = 0;
+        for line in sources.iter().flat_map(|s| s.lines()) {
+            let Some((head, _)) = line.trim().strip_prefix("public static ").and_then(|l| l.split_once('(')) else { continue };
+            if head.contains('=') {
+                continue;
+            }
+            let name = head.rsplit(' ').next().unwrap_or("");
+            // a name in the dex: its length, the text, a zero
+            let mut want = vec![name.len() as u8];
+            want.extend_from_slice(name.as_bytes());
+            want.push(0);
+            assert!(dex.windows(want.len()).any(|w| w == want), "{name} is not in palco-ime.dex: run android/build-dex.sh");
+            seen += 1;
+        }
+        assert!(seen > 10, "only {seen} methods found");
     }
 }

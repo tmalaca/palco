@@ -81,7 +81,7 @@ impl PalcoApp {
             RichText::new(tr("Guarde as definições (tamanho da letra, acordes, cores, metrónomo…) com um nome, para trocar depressa, por exemplo quando o tablet passa do cantor para o guitarrista."))
                 .color(DARK_LABEL),
         );
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.tools.profile_name).hint_text(tr("Nome (ex.: Voz, Guitarra)")).desired_width(220.0));
             if ui.button(tr("Guardar as definições atuais")).clicked() && !self.tools.profile_name.trim().is_empty() {
                 let n = self.tools.profile_name.trim().to_string();
@@ -122,6 +122,8 @@ impl PalcoApp {
     fn report_text(&self, rows: &[(u64, String, String, usize, u64)], csv: bool) -> String {
         let mut out = String::new();
         if csv {
+            // the mark at the start makes Excel read the accents right
+            out.push('\u{feff}');
             out += tr("Título;CCLI;Vezes (dias);Última vez\n");
         }
         for (_, t, c, n, last) in rows {
@@ -171,17 +173,8 @@ impl PalcoApp {
         }
         if save {
             let text = self.report_text(&rows, true);
-            let msg = match &self.export_dir {
-                Some(dir) => {
-                    let path = dir.join(crate::tf!("Utilização {}.csv", PERIODS[self.tools.period.min(3)].0));
-                    match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, text)) {
-                        Ok(_) => crate::tf!("Guardado em {}", path.display()),
-                        Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                    }
-                }
-                None => tr("Sem pasta para guardar").to_string(),
-            };
-            self.toast(msg, now);
+            let name = crate::tf!("Utilização {}.csv", PERIODS[self.tools.period.min(3)].0);
+            self.save_text_as(&name, &text, "text/csv", now);
         }
         if let Some(id) = open {
             if self.lib.song(id).is_some() {

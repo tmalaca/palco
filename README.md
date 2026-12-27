@@ -1,7 +1,9 @@
 # Palco
 
-Open-source songbook for musicians, for Android, desktop (Linux, Windows, macOS) and — with a Mac
-to build it — iPhone. Chord charts (ChordPro and other chord-over-lyrics text), sets, transpose, capo,
+**English** · [Português (Portugal)](README.pt-PT.md) · [Español](README.es.md)
+
+Open-source songbook for musicians, for Android and desktop (Linux, Windows).
+Chord charts (ChordPro and other chord-over-lyrics text), sets, transpose, capo,
 transposing instruments, chord styles, metronome (flashing + click sound), chromatic tuner
 (microphone), tone generator, chord diagrams (guitar/ukulele/piano), freehand drawing,
 section order (Flow), recycle bin, performance history, backup restore, import from the internet, autoscroll, sticky notes,
@@ -20,6 +22,46 @@ time, with the projector following along), find and replace, CCLI usage report a
 Download from the Releases page: the Android app (APK); for Linux the `.deb` (Ubuntu, Debian, Mint, Pop!_OS), `.rpm` (Fedora, openSUSE), `.AppImage` (any distribution: make it executable and open it), the Arch package or the `.tar.gz` (unpack, run `./install.sh`) — distributions from 2024 on; for Windows the `-setup.exe` installer.
 
 ## What's new
+
+### 0.7.3
+
+- **Lyrics-only songs**: when adding songs, on the computer and on the tablet, you can now add just the lyrics, without chords.
+- **AI Studio, lyrics from the internet**: when the YouTube video or the Spotify track brings no lyrics, the app searches for them online, in many sources at the same time, and you can check them before using them.
+- **AI Studio, add and remove chords**: where you drag the chords onto the right syllable, you can now also add a chord, change it or remove it before creating the song.
+- **No more pages with only the title**: the name and the author stay together with the start of the chart.
+- **Spotify search**: when the site stumbles, the app tries again by itself.
+
+### 0.7.2
+
+- **Recordings stay on the computer**: syncing (WiFi or USB cable) and the cloud still bring charts, sets, PDFs and images to the tablet or phone, but no longer the audio files. The computer keeps its recordings even when the chart is changed on the tablet.
+- **Linux packages complete**: the `.deb`, `.rpm` and Arch packages now bring everything the app needs, including what importing chord charts from the web uses.
+
+### 0.7.1
+
+- **Files from the computer on the tablet**: sheet music, PDFs and audio attached on a Windows computer now open on the tablet after syncing, restoring a backup or using the cloud. If they were missing, sync once more.
+- **Sheet music appears by itself** once its file arrives, without restarting; when the file is not on the device, the page says so.
+- **Devices found on the WiFi**: a Windows computer with several network cards is now found by itself, and the list drops the devices that have gone.
+- **Sync over the USB cable**: without WiFi, the tablet and the computer now sync through the USB cable. Plug it in, tap «Turn on the USB cable» in Utilities › Computer and tablet, turn on USB tethering and choose the computer marked «USB cable».
+- **Battery**: the metronome and the note generator let go of the sound once stopped, and a page that cannot be shown no longer keeps the screen working.
+- **Restoring on a phone or tablet**: files are chosen with the system's own picker, instead of a folder nobody could reach; backups saved on Android keep the `.palcobackup` name, so the computer finds them too; symbols and arrows that showed as empty squares are fixed.
+
+### 0.7.0
+
+- **One tap from search to song**: searching online lists the charts found on every site; tapping one on Cifra Club brings it straight into the app, without a browser. On the computer too (Windows), with the site's ads and trackers blocked.
+- **Spotify in the AI Studio** (computer): search Spotify by song, artist or link and tap a track; its audio is fetched with spotDL (which finds the same song on YouTube) and analysed like any other recording.
+- **Tablature**: the tab lines of an imported chart are kept, on the page and in the PDF, with the chords above; Style ▸ "Show tablature" hides them. Transposing changes the chords, not the tab, and the page says so. Opening a chart or backup with Palco hands it to the window already open.
+- **Windows**: the graphics card is used by default; choosing files and saving PDFs, images, charts, lists and backups opens the system's own window; printing opens the PDF ready to print; the screen stays on with a song open; the battery is shown; F11 is full screen; the window comes back where it was; PDFs, images and chart files can be dropped on it.
+- **Smoother**: panels, pages and scrolling move without jumps on the phone and the computer.
+- **YouTube links that failed**: audio downloads in the AI Studio try again by themselves when YouTube refuses, and keep the download program up to date.
+- **Android, only this time**: this APK is signed with a new key, so Android does not install it over an older Palco. First save a backup ("Save a backup to Google Drive, Dropbox…"), uninstall the old app, install this one and restore the backup from the file.
+
+### 0.6.0
+
+- **New parts with your own names** in the AI Studio: "+ New part" marks two bars from where you are; besides the usual kinds, type a name ("Interlude", "Rap"…) and mark it. Each name gets its own colour and is the heading in the chart.
+- **Better chorus, pre-chorus and bridge**: the AI Studio now uses what repeats in the words and in the chord sequence to tell the chorus from the lines that lead into it (pre-chorus) and the ones that come after it (bridge).
+- **Chords on time**: with the ChordMini model, chords are no longer pulled onto bar lines, which made some change a chord early.
+- **Words on the sung syllables**: each word starts on the syllable heard in the separated voice; lyric words that were not heard go where the voice sings them.
+- **Lyrics that give the chorus once**: lyrics from a video's description (or pasted) that write each chorus only once are now laid over every time it is sung, misheard lines get the right words, and lines the lyrics lack stay as heard. Lyrics with part names ("Chorus:") keep those parts.
 
 ### 0.5.9
 
@@ -82,12 +124,12 @@ Download from the Releases page: the Android app (APK); for Linux the `.deb` (Ub
 ### 0.4.0
 
 - **Computer version (Linux; Windows to follow)**: the same app opens in a wide window on the PC, with a menu entry and icon (`packaging/linux/make-package.sh` builds the package).
-- **AI Studio (computer)**: give it an MP3/WAV (drop it on the window) or paste a link (YouTube and other sites, through yt-dlp). It separates the voice from the instruments, writes down the words, finds tempo, key, time and chords, and guesses the parts. Then it asks whether its chorus is right and you mark verses, chorus, bridge, solo… by dragging over the waveform with the mouse. "Create the song" adds the chord chart with the recording attached (and, if wanted, a copy without the voice for playing along).
+- **AI Studio (computer)**: give it an MP3/WAV (drop it on the window) or paste a link (YouTube and other sites, through yt-dlp), or search Spotify by song, artist or album and pick a track (through spotDL). It separates the voice from the instruments, writes down the words, finds tempo, key, time and chords, and guesses the parts. Then it asks whether its chorus is right and you mark verses, chorus, bridge, solo… by dragging over the waveform with the mouse. "Create the song" adds the chord chart with the recording attached (and, if wanted, a copy without the voice for playing along).
 - **AI Studio on the graphics card**: the voice separation and the lyrics run on the computer's graphics card (NVIDIA, AMD or Intel) when there is one — a 3-minute song now takes about 20 seconds instead of nearly four minutes. Without a card it still works on the processor.
 - **AI Studio, better chords and faster**: chords land on the syllable where they change and every line starts with its chord; the analysis skips the instrumental stretches (about a third faster, and fewer invented words).
 - **AI Studio, lyrics from the video**: with a YouTube link, lyrics written in the video's description are found and used (you can check or clear them).
 - **AI Studio, right lyrics**: paste the lyrics you have and the app lays each word where it was sung, keeps your lines, finds chorus, pre-chorus and bridge from the stanzas, and puts the chords above.
-- **Computer and tablet** (Utilities): the same songs, sets and attachments on both over the WiFi, no cloud — pair once with a 4-digit code. A change on one side reaches the other, a deleted song goes to the recycle bin on both, and if both changed the same song both versions are kept. One device can also control the other (same song, page and position).
+- **Computer and tablet** (Utilities): the same songs, sets and attachments on both over the WiFi, no cloud — pair once with a 4-digit code. A change on one side reaches the other (audio recordings stay on the computer), a deleted song goes to the recycle bin on both, and if both changed the same song both versions are kept. One device can also control the other (same song, page and position).
 
 ### 0.3.0
 
@@ -158,7 +200,7 @@ it reads common file formats (ChordPro, `.onsong` text, OpenSong songs) so libra
                                                  # with --screenshot also: page2, fitpage, sheet, sheethalf
                                                  # (sheet/sheethalf print the current song to PDF and show it as sheet music)
 
-Songs are stored in the user data folder (`Palco/library.json`); exports go to `Documents/Palco`.
+Songs are stored in the user data folder (`Palco/library.json`); exports ask where to save, starting in `Documents/Palco`.
 
 ## Android
 
@@ -195,7 +237,7 @@ The AI Studio runs only on the computer. On first use it downloads three models 
 Whisper large-v3-turbo (words, run with whisper.cpp) and ChordMini's BTC chord model
 ([ChordMini](https://github.com/ptnghia-j/ChordMini), MIT, turned into ONNX and kept on this project's
 releases; its input, a constant-Q spectrum like librosa's, is worked out in Rust). Everything then works offline.
-Links are fetched with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and, for YouTube, [Deno](https://deno.com) (both downloaded on first use); only use
+Links are fetched with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and, for YouTube, [Deno](https://deno.com) (both downloaded on first use). Spotify tracks are fetched with [spotDL](https://github.com/spotDL/spotify-downloader), which takes the audio of the matching track from YouTube Music, and [FFmpeg](https://ffmpeg.org) (about 170 MB on first use). Only use
 recordings you have the right to use.
 
     ./target/release/palco --analyse song.mp3 [models folder] [language]   # chart without the window
@@ -204,11 +246,11 @@ Sync between devices: the computer listens on TCP port 48732 and announces itsel
 (the same beacon port as the band link). The tablet sends its library; the computer merges it with
 what both had at the last sync (three-way) and both keep the result.
 
-Graphics card: the default build runs Whisper on the graphics card through Vulkan and the voice
+Graphics card: the normal build (`gpu` is on by default) runs Whisper on the graphics card through Vulkan and the voice
 separation through ONNX Runtime's WebGPU provider (Dawn, BSD-3-Clause; `libwebgpu_dawn.so` /
 `webgpu_dawn.dll` must sit next to the program). Both fall back to the processor; `PALCO_GPU=off`
 forces it, `PALCO_TIMES=1` prints how long each stage takes. Building it needs the Vulkan SDK (`VULKAN_SDK`) and
-libclang (`LIBCLANG_PATH`) for the whisper.cpp bindings; `cargo build --release --no-default-features`
+libclang (`LIBCLANG_PATH`) for the whisper.cpp bindings; `cargo build --no-default-features`
 builds without it. Recent SDKs' `glslc` refuse one of whisper.cpp's shaders when optimising; compile
 that shader without `-O`, drop the repeated `OpExecutionMode … RoundingModeRTE` and run `spirv-opt -O`.
 
@@ -224,16 +266,10 @@ with Inno Setup (`packaging/windows/palco.iss`); it also runs the tests on every
 The desktop build needs the ALSA development package (`sudo apt install libasound2-dev pkg-config`
 on Debian/Ubuntu).
 
-## iPhone
-
-egui runs on iOS through winit, but packaging an iPhone app needs a Mac with Xcode
-(`rustup target add aarch64-apple-ios`, then a tool such as `xbuild` or an Xcode wrapper project).
-Not built here (no Mac available). Audio uses CoreAudio on iOS through the same sound code.
-
 Live check of the internet import (needs network): `cargo test --lib live_ -- --ignored --nocapture`.
 
 ## Credits
 
-- AI Studio, downloaded when first used (not part of this repository): [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with [Dawn](https://dawn.googlesource.com/dawn) for the graphics card (BSD-3-Clause, shipped with the computer version); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT); [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense); [Deno](https://github.com/denoland/deno) (MIT).
+- AI Studio, downloaded when first used (not part of this repository): [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) with [Dawn](https://dawn.googlesource.com/dawn) for the graphics card (BSD-3-Clause, shipped with the computer version); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT); [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense); [Deno](https://github.com/denoland/deno) (MIT); [spotDL](https://github.com/spotDL/spotify-downloader) (MIT); [FFmpeg](https://ffmpeg.org) (GPL/LGPL, run as a separate program).
 - Backups from other apps are read with [SQLite](https://sqlite.org) (public domain) through [rusqlite](https://github.com/rusqlite/rusqlite) (MIT).
 - [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).

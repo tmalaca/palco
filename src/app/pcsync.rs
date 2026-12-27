@@ -5,7 +5,7 @@
 use super::panels::primary_button;
 use super::*;
 use crate::sync::{self, Hello, Reply};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
@@ -25,6 +25,8 @@ pub(crate) struct SyncState {
     server_stop: Option<Arc<AtomicBool>>,
     requests: Option<Receiver<Request>>,
     server_error: String,
+    /// a tablet's files have just arrived
+    files_in: Arc<AtomicBool>,
     client: Option<Receiver<Result<Reply, String>>>,
     client_addr: String,
     pub status: String,
@@ -41,13 +43,22 @@ fn device_name(lib: &Library) -> String {
     if cfg!(any(target_os = "android", target_os = "ios")) { tr("Tablet").to_string() } else { tr("Computador").to_string() }
 }
 
+/// Where "Sync now" goes: the remembered computer, or the one on the USB cable when the
+/// remembered address isn't there (WiFi off; the cable's address changes every time).
+fn sync_target(found: &[(String, String, bool)], last: &str) -> String {
+    if last.is_empty() || found.iter().any(|(_, a, _)| a == last) {
+        return last.to_string();
+    }
+    found.iter().find(|(_, _, usb)| *usb).map_or(last, |(_, a, _)| a.as_str()).to_string()
+}
+
 fn new_pin() -> String {
     let n = u64::from_str_radix(&sync::new_uid()[..8], 16).unwrap_or(1234);
     format!("{:04}", n % 10_000)
 }
 
 /// Computer: answer tablets and announce itself every 2 s.
-fn start_server(name: String, ctx: egui::Context, stop: Arc<AtomicBool>, files_dir: PathBuf) -> Result<Receiver<Request>, String> {
+fn start_server(name: String, ctx: egui::Context, stop: Arc<AtomicBool>, files_dir: PathBuf, files_in: Arc<AtomicBool>) -> Result<Receiver<Request>, String> {
     let port = sync::SYNC_PORT;
     let listener = TcpListener::bind(("0.0.0.0", port)).map_err(|e| crate::tf!("porta {port} ocupada: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -57,9 +68,11 @@ fn start_server(name: String, ctx: egui::Context, stop: Arc<AtomicBool>, files_d
         while !s1.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((sock, _)) => {
-                    let (tx, ctx, dir) = (tx.clone(), ctx.clone(), files_dir.clone());
+                    let (tx, ctx, dir, files_in) = (tx.clone(), ctx.clone(), files_dir.clone(), files_in.clone());
                     std::thread::spawn(move || {
-                        let _ = serve_one(sock, tx, ctx, dir);
+                        let _ = serve_one(sock, tx, ctx.clone(), dir);
+                        files_in.store(true, Ordering::Relaxed);
+                        ctx.request_repaint();
                     });
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(200)),
@@ -67,11 +80,9 @@ fn start_server(name: String, ctx: egui::Context, stop: Arc<AtomicBool>, files_d
         }
     });
     std::thread::spawn(move || {
-        let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
-        let _ = sock.set_broadcast(true);
         let msg = format!("{} {port} {name}", sync::BEACON);
         while !stop.load(Ordering::Relaxed) {
-            let _ = sock.send_to(msg.as_bytes(), ("255.255.255.255", super::connect::BEACON_PORT));
+            super::connect::announce(&msg);
             std::thread::sleep(Duration::from_secs(2));
         }
     });
@@ -90,7 +101,7 @@ fn serve_one(mut sock: TcpStream, tx: Sender<Request>, ctx: egui::Context, dir: 
     sync::send_msg(&mut sock, &reply)?;
     if reply.ok {
         sync::send_files(&mut sock, &files)?;
-        sync::read_files(&mut sock, &dir, &reply.need)?;
+        sync::read_files(&mut sock, &dir, &reply.need, sync::KEEPS_AUDIO)?;
     }
     Ok(())
 }
@@ -108,9 +119,13 @@ fn start_client(addr: String, hello: Hello, files: HashMap<String, PathBuf>, dir
             sync::send_msg(&mut s, &hello).map_err(|e| e.to_string())?;
             let reply: Reply = sync::read_msg(&mut s).map_err(|e| e.to_string())?;
             if !reply.ok {
-                return Err(reply.error);
+                return Err(match reply.refusal {
+                    sync::WRONG_PIN => tr("código errado").to_string(),
+                    sync::OTHER_VERSION => tr("as duas apps têm versões diferentes; atualize as duas").to_string(),
+                    _ => reply.error,
+                });
             }
-            sync::read_files(&mut s, &dir, &reply.sending).map_err(|e| e.to_string())?;
+            sync::read_files(&mut s, &dir, &reply.sending, sync::KEEPS_AUDIO).map_err(|e| e.to_string())?;
             let send: Vec<(String, PathBuf)> = reply.need.iter().map(|n| (n.clone(), files.get(n).cloned().unwrap_or_default())).collect();
             sync::send_files(&mut s, &send).map_err(|e| e.to_string())?;
             Ok(reply)
@@ -130,6 +145,9 @@ impl PalcoApp {
 
     /// Every frame: start the server once, answer tablets, finish a sync.
     pub(super) fn pcsync_tick(&mut self, ctx: &egui::Context, now: f64) {
+        if self.sync.files_in.swap(false, Ordering::Relaxed) {
+            self.sheet.forget();
+        }
         if !self.sync.started {
             self.sync.started = true;
             sync::ensure_uids(&mut self.lib);
@@ -184,7 +202,7 @@ impl PalcoApp {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
-        match start_server(device_name(&self.lib), ctx.clone(), stop.clone(), self.sync_files_dir()) {
+        match start_server(device_name(&self.lib), ctx.clone(), stop.clone(), self.sync_files_dir(), self.sync.files_in.clone()) {
             Ok(rx) => {
                 self.sync.requests = Some(rx);
                 self.sync.server_stop = Some(stop);
@@ -204,26 +222,18 @@ impl PalcoApp {
     /// Computer side: merge a tablet's library with this one.
     fn sync_answer(&mut self, h: Hello, now: f64) -> (Reply, Vec<(String, PathBuf)>) {
         let name = device_name(&self.lib);
-        let refuse = |error: &str| (Reply { ok: false, error: error.to_string(), name: name.clone(), ..Default::default() }, Vec::new());
+        let refuse = |refusal: u8, error: &str| (Reply { ok: false, refusal, error: error.to_string(), name: name.clone(), ..Default::default() }, Vec::new());
         if h.version != VERSION {
-            return refuse(tr("as duas apps têm versões diferentes; atualize as duas"));
+            return refuse(sync::OTHER_VERSION, tr("as duas apps têm versões diferentes; atualize as duas"));
         }
         if h.pin.trim() != self.lib.settings.sync_pin {
-            return refuse(tr("código errado"));
+            return refuse(sync::WRONG_PIN, tr("código errado"));
         }
         let base = self.lib.sync_bases.get(&h.device).cloned().unwrap_or_default();
         let (merged, new_base, summary) = sync::merge(&sync::to_wire(&self.lib), &h.lib, &base);
         let mine = sync::local_files(&self.lib);
         let theirs: std::collections::HashSet<String> = h.have_files.iter().cloned().collect();
-        let mut sending = Vec::new();
-        let mut need = Vec::new();
-        for f in sync::files_of(&merged) {
-            match (mine.get(&f), theirs.contains(&f)) {
-                (Some(p), false) => sending.push((f, p.clone())),
-                (None, true) => need.push(f),
-                _ => {}
-            }
-        }
+        let (sending, need) = sync::plan_files(&merged, &mine, &theirs, h.audio, sync::KEEPS_AUDIO);
         let dir = self.sync_files_dir();
         let _ = std::fs::create_dir_all(&dir);
         self.apply_synced(&merged, &dir, now);
@@ -232,7 +242,7 @@ impl PalcoApp {
         let when = library::format_date_time(library::unix_now());
         self.sync.status = crate::tf!("Sincronizado com {who} — {when}");
         self.toast(self.sync.status.clone(), now);
-        let reply = Reply { ok: true, error: String::new(), lib: merged, need, sending: sending.iter().map(|f| f.0.clone()).collect(), summary, name };
+        let reply = Reply { ok: true, error: String::new(), refusal: 0, lib: merged, need, sending: sending.iter().map(|f| f.0.clone()).collect(), summary, name };
         (reply, sending)
     }
 
@@ -240,6 +250,7 @@ impl PalcoApp {
     pub(super) fn apply_synced(&mut self, merged: &sync::WireLib, dir: &std::path::Path, now: f64) {
         let set_name = self.active_set.and_then(|i| self.lib.sets.get(i)).map(|s| s.name.clone());
         sync::apply(&mut self.lib, merged, dir);
+        self.sheet.forget();
         self.active_set = set_name.and_then(|n| self.lib.sets.iter().position(|s| s.name == n));
         if self.active_set.is_none() {
             self.paused_set = None;
@@ -268,6 +279,7 @@ impl PalcoApp {
             pin: pin.trim().to_string(),
             lib: sync::to_wire(&self.lib),
             have_files: files.keys().cloned().collect(),
+            audio: sync::KEEPS_AUDIO,
         };
         self.sync.client_addr = addr.clone();
         self.sync.pin_text = pin;
@@ -284,7 +296,11 @@ impl PalcoApp {
             Ok(reply) => {
                 let dir = self.sync_files_dir();
                 self.apply_synced(&reply.lib, &dir, now);
-                self.lib.settings.sync_last = self.sync.client_addr.clone();
+                // the cable's address changes every time: the WiFi one stays the remembered one
+                let cable = self.conn.nets().iter().any(|n| n.usb && n.reaches(&self.sync.client_addr));
+                if !cable || self.lib.settings.sync_last.is_empty() {
+                    self.lib.settings.sync_last = self.sync.client_addr.clone();
+                }
                 self.lib.settings.sync_last_pin = self.sync.pin_text.trim().to_string();
                 let s = &reply.summary;
                 let (got, sent, gone, both) = (s.to_tablet, s.to_computer, s.deleted, s.both_changed);
@@ -297,7 +313,7 @@ impl PalcoApp {
 
     pub(super) fn sync_panel(&mut self, ui: &mut Ui, now: f64) {
         let ctx = ui.ctx().clone();
-        ui.label(RichText::new(tr("O computador e o tablet ficam com as mesmas músicas, alinhamentos e anexos, pela rede WiFi (sem nuvem). O que muda de um lado passa para o outro; o que se apaga vai para a reciclagem.")).color(DARK_LABEL));
+        ui.label(RichText::new(tr("O computador e o tablet ficam com as mesmas músicas, alinhamentos e anexos, pela rede WiFi ou pelo cabo USB (sem nuvem). O que muda de um lado passa para o outro; o que se apaga vai para a reciclagem. As gravações de áudio ficam só no computador.")).color(DARK_LABEL));
         let hint = if cfg!(any(target_os = "android", target_os = "ios")) { tr("Tablet") } else { tr("Computador") };
         ui.horizontal(|ui| {
             ui.label(tr("Nome deste aparelho"));
@@ -305,7 +321,8 @@ impl PalcoApp {
                 self.dirty = true;
             }
         });
-        let ip = super::connect::local_ip().unwrap_or_else(|| tr("sem rede").into());
+        // the USB cable has no way out to other networks, so `local_ip` doesn't see it
+        let ip = super::connect::local_ip().or_else(|| self.conn.nets().iter().find(|n| n.usb).map(|n| n.ip.to_string())).unwrap_or_else(|| tr("sem rede").into());
 
         group_label(ui, tr("Este aparelho recebe os outros"));
         let mut serve = self.lib.settings.sync_serve;
@@ -323,7 +340,8 @@ impl PalcoApp {
             card(ui, |ui| {
                 ui.label(RichText::new(crate::tf!("Código: {pin}")).size(26.0).strong().color(APP_COLOR));
                 ui.label(crate::tf!("Endereço: {ip}"));
-                ui.label(RichText::new(tr("No tablet: Utilitários ▸ Computador e tablet, escolha este aparelho e escreva o código.")).size(12.0).color(DARK_LABEL));
+                ui.label(RichText::new(tr("No tablet: Utilitários › Computador e tablet, escolha este aparelho e escreva o código.")).size(12.0).color(DARK_LABEL));
+                ui.label(RichText::new(tr("Por cabo USB: ligue o tablet ao computador e, no mesmo ecrã do tablet, toque em «Ligar o cabo USB».")).size(12.0).color(DARK_LABEL));
             });
             if ui.small_button(tr("Mudar o código")).clicked() {
                 self.lib.settings.sync_pin = new_pin();
@@ -335,10 +353,23 @@ impl PalcoApp {
         }
 
         group_label(ui, tr("Sincronizar com um computador"));
-        self.listen_for_devices();
-        let mine = local_ip().unwrap_or_default();
-        let found: Vec<(String, String, f64)> = self.conn.sync_servers.lock().map(|l| l.clone()).unwrap_or_default();
-        let found: Vec<_> = found.into_iter().filter(|(_, a, _)| self.sync.server_stop.is_none() || !a.starts_with(&format!("{mine}:"))).collect();
+        self.listen_for_devices(&ctx);
+        let nets = self.conn.nets();
+        // a cable plugged in while this is open shows by itself
+        ctx.request_repaint_after(Duration::from_secs(1));
+        let found = on_list(super::connect::still_there(&self.conn.sync_servers), &nets);
+        if cfg!(target_os = "android") {
+            card(ui, |ui| {
+                if nets.iter().any(|n| n.usb) {
+                    ui.label(RichText::new(tr("Cabo USB ligado: escolha o computador marcado «cabo USB».")).strong().color(APP_COLOR));
+                } else {
+                    ui.label(RichText::new(tr("Sem WiFi? Ligue o cabo USB ao computador, toque no botão e active «Ligação USB» (ou «Tethering USB»). Depois volte aqui.")).size(12.0).color(DARK_LABEL));
+                    if ui.button(tr("Ligar o cabo USB")).clicked() {
+                        crate::ime::usb_settings();
+                    }
+                }
+            });
+        }
         let busy = self.sync.client.is_some();
         ui.horizontal(|ui| {
             ui.label(tr("Código do computador"));
@@ -349,8 +380,8 @@ impl PalcoApp {
         }
         let mut pick = None;
         ui.add_enabled_ui(!busy, |ui| {
-            for (name, addr, _) in &found {
-                if menu_row(ui, &format!("{name}  ({addr})"), tr("Sincronizar")).clicked() {
+            for (name, addr, usb) in &found {
+                if menu_row(ui, &device_label(name, addr, *usb), tr("Sincronizar")).clicked() {
                     pick = Some(addr.clone());
                 }
             }
@@ -363,7 +394,7 @@ impl PalcoApp {
                     pick = Some(self.sync.addr_text.trim().to_string());
                 }
             });
-            let last = self.lib.settings.sync_last.clone();
+            let last = sync_target(&found, &self.lib.settings.sync_last);
             if !last.is_empty() && primary_button(ui, &crate::tf!("Sincronizar agora ({last})"), APP_COLOR) {
                 pick = Some(last);
             }
@@ -391,10 +422,9 @@ impl PalcoApp {
                 if primary_button(ui, tr("Controlar os outros a partir deste"), APP_COLOR) {
                     self.band_lead(now);
                 }
-                self.listen_for_devices();
-                let leaders = self.conn.leaders.lock().map(|l| l.clone()).unwrap_or_default();
-                for (name, addr, _) in leaders {
-                    if menu_row(ui, &format!("{name}  ({addr})"), tr("Seguir")).clicked() {
+                self.listen_for_devices(&ctx);
+                for (name, addr, usb) in on_list(super::connect::still_there(&self.conn.leaders), &nets) {
+                    if menu_row(ui, &device_label(&name, &addr, usb), tr("Seguir")).clicked() {
                         self.band_follow(addr);
                     }
                 }
@@ -417,11 +447,22 @@ impl PalcoApp {
     }
 }
 
-use super::connect::local_ip;
+use super::connect::{device_label, on_list};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_now_goes_through_the_cable_when_wifi_is_off() {
+        let cable = ("PC".to_string(), "10.54.9.177:48732".to_string(), true);
+        let wifi = ("PC".to_string(), "192.168.1.98:48732".to_string(), false);
+        let last = "192.168.1.98:48732";
+        assert_eq!(sync_target(&[cable.clone()], last), cable.1);
+        assert_eq!(sync_target(&[cable.clone(), wifi], last), last);
+        assert_eq!(sync_target(&[], last), last);
+        assert_eq!(sync_target(&[cable], ""), "");
+    }
 
     /// A tablet and a computer over a real socket: songs and a file each way.
     #[test]
@@ -431,6 +472,7 @@ mod tests {
         std::fs::create_dir_all(&pc_dir).unwrap();
         std::fs::create_dir_all(&tab_dir).unwrap();
         std::fs::write(pc_dir.join("pc.pdf"), b"from pc").unwrap();
+        std::fs::write(pc_dir.join("pc.mp3"), b"stays here").unwrap();
         std::fs::write(tab_dir.join("tab.mp3"), b"from tablet").unwrap();
         let attach = |l: &mut Library, id: u64, path: PathBuf| {
             l.song_mut(id).unwrap().files.push(crate::song::Attachment { name: "f".into(), path: path.to_string_lossy().into_owned(), kind: crate::sheet::kind_of(&path) });
@@ -438,6 +480,7 @@ mod tests {
         let mut pc = Library::default();
         let a = pc.add_song("A\nfrom the computer".into());
         attach(&mut pc, a, pc_dir.join("pc.pdf"));
+        attach(&mut pc, a, pc_dir.join("pc.mp3"));
         let mut tab = Library::default();
         let b = tab.add_song("B\nfrom the tablet".into());
         attach(&mut tab, b, tab_dir.join("tab.mp3"));
@@ -452,14 +495,14 @@ mod tests {
             serve_one(sock, tx, c2, d2).unwrap();
         });
         let files = sync::local_files(&tab);
-        let hello = Hello { version: VERSION, device: "t1".into(), name: "Tablet".into(), pin: "1234".into(), lib: sync::to_wire(&tab), have_files: files.keys().cloned().collect() };
+        let hello = Hello { version: VERSION, device: "t1".into(), name: "Tablet".into(), pin: "1234".into(), lib: sync::to_wire(&tab), have_files: files.keys().cloned().collect(), audio: false };
         let done = start_client(addr, hello, files, tab_dir.clone(), ctx);
         // the computer's side of sync_answer
         let req: Request = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         let (merged, _, summary) = sync::merge(&sync::to_wire(&pc), &req.hello.lib, &Default::default());
         let mine = sync::local_files(&pc);
-        let sending: Vec<(String, PathBuf)> = mine.iter().filter(|(n, _)| !req.hello.have_files.contains(n)).map(|(n, p)| (n.clone(), p.clone())).collect();
-        let need: Vec<String> = req.hello.have_files.iter().filter(|n| !mine.contains_key(*n)).cloned().collect();
+        let theirs = req.hello.have_files.iter().cloned().collect();
+        let (sending, need) = sync::plan_files(&merged, &mine, &theirs, req.hello.audio, true);
         sync::apply(&mut pc, &merged, &pc_dir);
         let reply = Reply { ok: true, lib: merged, need, sending: sending.iter().map(|s| s.0.clone()).collect(), summary, ..Default::default() };
         req.answer.send((reply, sending)).unwrap();
@@ -469,6 +512,7 @@ mod tests {
         assert_eq!(pc.songs.len(), 2);
         assert_eq!(tab.songs.len(), 2);
         assert_eq!(std::fs::read(tab_dir.join("pc.pdf")).unwrap(), b"from pc");
+        assert!(!tab_dir.join("pc.mp3").exists(), "the recording stays on the computer");
         assert_eq!(std::fs::read(pc_dir.join("tab.mp3")).unwrap(), b"from tablet");
         let b_on_pc = pc.songs.iter().find(|s| s.text.starts_with('B')).unwrap();
         assert_eq!(b_on_pc.files[0].path, pc_dir.join("tab.mp3").to_string_lossy());

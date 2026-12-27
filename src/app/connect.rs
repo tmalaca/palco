@@ -8,7 +8,7 @@ use super::panels::primary_button;
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 
@@ -45,10 +45,12 @@ pub(crate) struct ConnState {
     last_sent: Option<BandState>,
     inbox: Option<Receiver<BandState>>,
     follower_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
-    pub leaders: Arc<Mutex<Vec<(String, String, f64)>>>,
-    /// computers offering to sync (name, address, last heard)
-    pub sync_servers: Arc<Mutex<Vec<(String, String, f64)>>>,
+    pub leaders: Found,
+    /// computers offering to sync
+    pub sync_servers: Found,
     beacon_listen: bool,
+    /// this device's networks, looked up at most once a second
+    nets: Option<(std::time::Instant, Vec<Net>)>,
     pub ip_text: String,
     pub take_songs: bool,
     pub status: String,
@@ -86,6 +88,60 @@ pub fn local_ip() -> Option<String> {
     Some(s.local_addr().ok()?.ip().to_string())
 }
 
+/// One network this device is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Net {
+    pub ip: Ipv4Addr,
+    pub mask: Ipv4Addr,
+    /// a tablet sharing its network through the USB cable
+    pub usb: bool,
+}
+
+impl Net {
+    fn broadcast(&self) -> Ipv4Addr {
+        Ipv4Addr::from(u32::from(self.ip) | !u32::from(self.mask))
+    }
+
+    /// Whether `addr` ("10.1.2.3:48732") is on this network.
+    pub(super) fn reaches(&self, addr: &str) -> bool {
+        let mask = u32::from(self.mask);
+        addr.split(':').next().and_then(|a| a.parse::<Ipv4Addr>().ok()).is_some_and(|a| u32::from(a) & mask == u32::from(self.ip) & mask)
+    }
+}
+
+/// Android names the network of the cable rndis0, usb0 or ncm0.
+fn usb_name(name: &str) -> bool {
+    ["rndis", "usb", "ncm"].iter().any(|p| name.starts_with(p))
+}
+
+/// All the networks this device is on now: WiFi, cable, USB…
+pub(super) fn networks() -> Vec<Net> {
+    let Ok(list) = if_addrs::get_if_addrs() else { return Vec::new() };
+    list.iter()
+        .filter_map(|i| match &i.addr {
+            if_addrs::IfAddr::V4(v) if !v.ip.is_loopback() && !v.ip.is_link_local() && !v.ip.is_unspecified() => Some(Net { ip: v.ip, mask: v.netmask, usb: usb_name(&i.name) }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Tell the others this device is here. A plain broadcast leaves through one network card only,
+/// often the wrong one (VirtualBox's, or the WiFi when the tablet is on the USB cable), so it is
+/// sent from every address this device has, to that network's own broadcast address.
+pub(super) fn announce(msg: &str) {
+    let send = |from: Ipv4Addr, to: Ipv4Addr| {
+        if let Ok(s) = UdpSocket::bind((from, 0)) {
+            let _ = s.set_broadcast(true);
+            let _ = s.send_to(msg.as_bytes(), (to, BEACON_PORT));
+        }
+    };
+    send(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST);
+    for n in networks() {
+        send(n.ip, Ipv4Addr::BROADCAST);
+        send(n.ip, n.broadcast());
+    }
+}
+
 /// Leader: accept followers and announce itself every 2 s.
 fn start_leader(name: String, stop: Arc<std::sync::atomic::AtomicBool>, clients: Arc<Mutex<Vec<TcpStream>>>) -> Result<(), String> {
     let listener = TcpListener::bind(("0.0.0.0", LINK_PORT)).map_err(|e| crate::tf!("porta {LINK_PORT} ocupada: {e}"))?;
@@ -105,11 +161,9 @@ fn start_leader(name: String, stop: Arc<std::sync::atomic::AtomicBool>, clients:
         }
     });
     std::thread::spawn(move || {
-        let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
-        let _ = sock.set_broadcast(true);
         let msg = format!("PALCO1 {LINK_PORT} {name}");
         while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-            let _ = sock.send_to(msg.as_bytes(), ("255.255.255.255", BEACON_PORT));
+            announce(&msg);
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
     });
@@ -164,11 +218,68 @@ fn start_follower(addr: String, stop: Arc<std::sync::atomic::AtomicBool>) -> Rec
     rx
 }
 
+/// Devices heard on the network: name, address, when last heard.
+pub(crate) type Found = Arc<Mutex<Vec<(String, String, std::time::Instant)>>>;
+
+/// Devices announce themselves every 2 s; one silent for this long has gone.
+const GONE_AFTER: std::time::Duration = std::time::Duration::from_secs(9);
+
+/// Note an announcement. True when the list on screen changes.
+fn heard(list: &mut Vec<(String, String, std::time::Instant)>, name: String, addr: String, now: std::time::Instant) -> bool {
+    let before = list.len();
+    list.retain(|x| x.1 == addr || now.duration_since(x.2) < GONE_AFTER);
+    let gone = list.len() != before;
+    match list.iter_mut().find(|x| x.1 == addr) {
+        Some(x) => {
+            let back = now.duration_since(x.2) >= GONE_AFTER;
+            let renamed = x.0 != name;
+            x.0 = name;
+            x.2 = now;
+            gone || renamed || back
+        }
+        None => {
+            list.push((name, addr, now));
+            true
+        }
+    }
+}
+
+impl ConnState {
+    pub(super) fn nets(&mut self) -> Vec<Net> {
+        match &self.nets {
+            Some((at, n)) if at.elapsed() < std::time::Duration::from_secs(1) => n.clone(),
+            _ => {
+                let n = networks();
+                self.nets = Some((std::time::Instant::now(), n.clone()));
+                n
+            }
+        }
+    }
+}
+
+/// The devices to show: not this one (it hears itself on every network), the ones on the
+/// USB cable first. True: reached through the cable.
+pub(super) fn on_list(found: Vec<(String, String)>, nets: &[Net]) -> Vec<(String, String, bool)> {
+    let own = |a: &str| nets.iter().any(|n| a.split(':').next() == Some(n.ip.to_string().as_str()));
+    let mut out: Vec<_> = found.into_iter().filter(|(_, a)| !own(a)).map(|(n, a)| { let usb = nets.iter().any(|x| x.usb && x.reaches(&a)); (n, a, usb) }).collect();
+    out.sort_by_key(|x| !x.2);
+    out
+}
+
+pub(super) fn device_label(name: &str, addr: &str, usb: bool) -> String {
+    if usb { format!("{name}  ({}, {addr})", tr("cabo USB")) } else { format!("{name}  ({addr})") }
+}
+
+/// The devices still announcing themselves: (name, address).
+pub(super) fn still_there(found: &Found) -> Vec<(String, String)> {
+    let now = std::time::Instant::now();
+    found.lock().map(|l| l.iter().filter(|x| now.duration_since(x.2) < GONE_AFTER).map(|x| (x.0.clone(), x.1.clone())).collect()).unwrap_or_default()
+}
+
 /// Listen for leaders' and sync computers' announcements.
-fn listen_beacons(leaders: Arc<Mutex<Vec<(String, String, f64)>>>, syncs: Arc<Mutex<Vec<(String, String, f64)>>>) {
+fn listen_beacons(leaders: Found, syncs: Found, ctx: egui::Context) {
     std::thread::spawn(move || {
         let Ok(sock) = UdpSocket::bind(("0.0.0.0", BEACON_PORT)) else { return };
-        let start = std::time::Instant::now();
         let mut buf = [0u8; 512];
         while let Ok((n, from)) = sock.recv_from(&mut buf) {
             let msg = String::from_utf8_lossy(&buf[..n]).to_string();
@@ -181,15 +292,9 @@ fn listen_beacons(leaders: Arc<Mutex<Vec<(String, String, f64)>>>, syncs: Arc<Mu
             let port = it.next().unwrap_or("48731");
             let name = it.next().unwrap_or(tr("Líder")).to_string();
             let addr = format!("{}:{port}", from.ip());
-            let t = start.elapsed().as_secs_f64();
-            if let Ok(mut l) = list.lock() {
-                match l.iter_mut().find(|x| x.1 == addr) {
-                    Some(x) => {
-                        x.0 = name;
-                        x.2 = t;
-                    }
-                    None => l.push((name, addr, t)),
-                }
+            let changed = list.lock().map(|mut l| heard(&mut l, name, addr, std::time::Instant::now())).unwrap_or(false);
+            if changed {
+                ctx.request_repaint();
             }
         }
     });
@@ -336,9 +441,7 @@ pub fn strip_passwords(lib: &mut Library) {
     }
 }
 
-fn file_name(path: &str) -> String {
-    std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("f").to_string()
-}
+use crate::sync::file_name;
 
 /// Upload the library (without the cloud password, in the settings or in any saved
 /// profile) and attached files not there yet.
@@ -370,7 +473,9 @@ fn cloud_get(dav: &Dav, have: &std::collections::HashSet<String>) -> Result<(Lib
     for s in &lib.songs {
         for f in &s.files {
             let name = file_name(&f.path);
-            if !have.contains(&name) {
+            // a tablet doesn't want the recordings, from the cloud either
+            let wanted = crate::sync::KEEPS_AUDIO || !crate::sync::is_audio(&name);
+            if wanted && !have.contains(&name) {
                 if let Ok(Some(b)) = dav.get(&format!("anexos/{name}")) {
                     files.push((name, b));
                 }
@@ -488,11 +593,13 @@ impl PalcoApp {
         }
     }
 
-    /// Start hearing the other devices' announcements (once).
-    pub(super) fn listen_for_devices(&mut self) {
+    /// Start hearing the other devices' announcements (once), and keep the
+    /// list on screen up to date while a panel shows it.
+    pub(super) fn listen_for_devices(&mut self, ctx: &egui::Context) {
+        ctx.request_repaint_after(std::time::Duration::from_secs(2));
         if !self.conn.beacon_listen {
             self.conn.beacon_listen = true;
-            listen_beacons(self.conn.leaders.clone(), self.conn.sync_servers.clone());
+            listen_beacons(self.conn.leaders.clone(), self.conn.sync_servers.clone(), ctx.clone());
         }
     }
 
@@ -582,7 +689,7 @@ impl PalcoApp {
         self.page = st.page;
         self.sheet.half = st.half;
         if (self.scroll_offset - st.scroll).abs() > 5.0 {
-            self.set_scroll = Some(st.scroll);
+            self.scroll_to = Some(st.scroll);
         }
         // the leader's key, while following (a transposing instrument still adds its own)
         self.conn.follow_key = Some((id, st.transpose));
@@ -603,11 +710,12 @@ impl PalcoApp {
                     self.band_lead(now);
                 }
                 group_label(ui, tr("Seguir um líder"));
-                self.listen_for_devices();
-                let leaders = self.conn.leaders.lock().map(|l| l.clone()).unwrap_or_default();
+                self.listen_for_devices(ui.ctx());
+                let nets = self.conn.nets();
+                let leaders = on_list(still_there(&self.conn.leaders), &nets);
                 let mut pick = None;
-                for (name, addr, _) in &leaders {
-                    if menu_row(ui, &format!("{name}  ({addr})"), tr("Seguir")).clicked() {
+                for (name, addr, usb) in &leaders {
+                    if menu_row(ui, &device_label(name, addr, *usb), tr("Seguir")).clicked() {
                         pick = Some(addr.clone());
                     }
                 }
@@ -859,6 +967,7 @@ impl PalcoApp {
                         let _ = std::fs::create_dir_all(d);
                         let _ = std::fs::write(d.join("palco-antes-da-nuvem.json"), serde_json::to_string_pretty(&self.lib).unwrap_or_default());
                     }
+                    self.sheet.forget();
                     let keep = self.lib.settings.clone();
                     let mut l = *other;
                     for s in &mut l.songs {
@@ -934,7 +1043,33 @@ impl PalcoApp {
 mod tests {
     use super::*;
 
+    /// The computer hears itself on WiFi, VirtualBox and the cable: none of those is a device to
+    /// pick. The one on the tablet's cable is marked and comes first.
+    #[test]
+    fn the_list_leaves_this_device_out_and_marks_the_cable() {
+        let net = |ip: [u8; 4], usb| Net { ip: ip.into(), mask: [255, 255, 255, 0].into(), usb };
+        let nets = [net([192, 168, 1, 118], false), net([10, 54, 9, 130], true)];
+        assert_eq!(nets[1].broadcast(), Ipv4Addr::new(10, 54, 9, 255));
+        let found = ["192.168.1.118:48732", "192.168.1.98:48732", "10.54.9.130:48732", "10.54.9.9:48732"].map(|a| ("PC".to_string(), a.to_string()));
+        let list: Vec<_> = on_list(found.to_vec(), &nets).into_iter().map(|(_, a, u)| (a, u)).collect();
+        assert_eq!(list, [("10.54.9.9:48732".to_string(), true), ("192.168.1.98:48732".to_string(), false)]);
+        assert!(usb_name("rndis0") && usb_name("ncm0") && !usb_name("wlan0"));
+    }
+
     /// A state that arrives in two pieces, 1.5 s apart, is still read whole.
+    #[test]
+    fn a_device_that_stops_announcing_leaves_the_list() {
+        let t0 = std::time::Instant::now();
+        let at = |s: u64| t0 + std::time::Duration::from_secs(s);
+        let mut l = Vec::new();
+        assert!(heard(&mut l, "Teclas".into(), "10.0.0.2:48731".into(), at(0)));
+        assert!(!heard(&mut l, "Teclas".into(), "10.0.0.2:48731".into(), at(2)));
+        assert!(heard(&mut l, "Piano".into(), "10.0.0.2:48731".into(), at(4)));
+        assert!(heard(&mut l, "PC".into(), "10.0.0.3:48731".into(), at(5)));
+        assert!(heard(&mut l, "PC".into(), "10.0.0.3:48731".into(), at(14)));
+        assert_eq!(l.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["PC"]);
+    }
+
     #[test]
     fn a_band_message_in_pieces_is_not_lost() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

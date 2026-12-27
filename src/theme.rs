@@ -87,11 +87,11 @@ static INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 /// classic faces stay behind Inter for any letter it lacks (♯ ♭, symbols).
 pub fn set_fonts(ctx: &egui::Context, classic: bool) {
     let mut f = egui::FontDefinitions::default();
-    if !classic {
-        f.font_data.insert("inter".into(), std::sync::Arc::new(egui::FontData::from_static(INTER)));
-        if let Some(list) = f.families.get_mut(&egui::FontFamily::Proportional) {
-            list.insert(0, "inter".into());
-        }
+    f.font_data.insert("inter".into(), std::sync::Arc::new(egui::FontData::from_static(INTER)));
+    if let Some(list) = f.families.get_mut(&egui::FontFamily::Proportional) {
+        // with the classic faces Inter comes last: it has the arrows they lack
+        let at = if classic { list.len() } else { 0 };
+        list.insert(at, "inter".into());
     }
     ctx.set_fonts(f);
 }
@@ -121,6 +121,11 @@ pub fn apply(ctx: &egui::Context) {
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.interact_size.y = 34.0;
     style.spacing.slider_width = 200.0;
+    // egui's own fades (menus, folding sections, scroll bars, tooltips)
+    style.animation_time = 0.15;
+    // thin scroll bars that widen under the mouse and leave no gutter
+    style.spacing.scroll = egui::style::ScrollStyle::floating();
+    crate::anim::install(ctx);
     use egui::{FontFamily, FontId, TextStyle};
     style.text_styles = [
         (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),

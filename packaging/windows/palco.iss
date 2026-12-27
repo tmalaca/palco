@@ -1,5 +1,5 @@
 ; Palco for Windows: the installer (Inno Setup 6). Built by .github/workflows/build.yml:
-;   iscc /DVersion=0.5.9 /DSource=<folder with palco.exe and its DLLs> packaging\windows\palco.iss
+;   iscc /DVersion=0.6.0 /DSource=<folder with palco.exe and its DLLs> packaging\windows\palco.iss
 ; Installs for the current user (no administrator password), with a Start menu entry,
 ; an optional desktop icon and an uninstaller. The songs stay in %APPDATA%\Palco.
 
@@ -29,6 +29,7 @@ UninstallDisplayIcon={app}\palco.exe
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+ChangesAssociations=yes
 LicenseFile=..\..\LICENSE
 
 [Languages]
@@ -46,6 +47,20 @@ Source: "{#Source}\palco.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 Source: "..\THIRD-PARTY.txt"; DestDir: "{app}"
+
+; double-click opens Palco's own files; chord charts get Palco in "Open with", without
+; taking them from the program the person already uses
+[Registry]
+Root: HKA; Subkey: "Software\Classes\Palco.File"; ValueType: string; ValueData: "Palco"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Palco.File\DefaultIcon"; ValueType: string; ValueData: "{app}\palco.exe,0"
+Root: HKA; Subkey: "Software\Classes\Palco.File\shell\open\command"; ValueType: string; ValueData: """{app}\palco.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.palco"; ValueType: string; ValueData: "Palco.File"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.palcobackup"; ValueType: string; ValueData: "Palco.File"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.onsong\OpenWithProgids"; ValueType: string; ValueName: "Palco.File"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.chordpro\OpenWithProgids"; ValueType: string; ValueName: "Palco.File"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.chopro\OpenWithProgids"; ValueType: string; ValueName: "Palco.File"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.cho\OpenWithProgids"; ValueType: string; ValueName: "Palco.File"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.sbpbackup\OpenWithProgids"; ValueType: string; ValueName: "Palco.File"; ValueData: ""; Flags: uninsdeletevalue
 
 [Icons]
 Name: "{group}\Palco"; Filename: "{app}\palco.exe"

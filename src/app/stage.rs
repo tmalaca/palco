@@ -54,6 +54,8 @@ fn stage_plan(parsed: &Parsed) -> (Vec<usize>, Vec<(String, String)>) {
                 }
                 blank += 1;
             }
+            // (a staff has no words: it is not what names the part)
+            Block::Tab(_) => cur.get_or_insert_with(Default::default).2 += 1,
             Block::Line(_) | Block::Comment(_) => {
                 let t: String = match b {
                     Block::Line(l) => l.segs.iter().map(|(_, t)| t.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "),
@@ -118,10 +120,12 @@ impl PalcoApp {
         self.page_count = n;
         self.page = self.page.min(n - 1);
         let sec = self.page;
+        // the height at normal size is part of the key: on the very first frame the
+        // chart's own font is not loaded yet, and a size measured then is wrong
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (song.text.as_str(), song.zoom.map(f32::to_bits), sec, area.width() as i32, area.height() as i32, serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
+            (song.text.as_str(), song.zoom.map(f32::to_bits), sec, area.width() as i32, area.height() as i32, l1.height.to_bits(), ui.ctx().pixels_per_point().to_bits(), serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
             h.finish()
         };
         let mul = match self.stage_cache {
@@ -167,13 +171,20 @@ impl PalcoApp {
             sub,
         );
         painter.text(pos2(area.right(), full.top() + head / 2.0), Align2::RIGHT_CENTER, format!("{} / {}", sec + 1, n), FontId::proportional(16.0), sub);
+        // the section slides in when it changes, and follows the finger
+        let (dx, alpha) = match self.page_turn_anim(ui.ctx(), full.width(), now) {
+            Some((t, dir, _)) => (full.width() * 0.25 * dir * (1.0 - t), t),
+            None => (self.page_drag(ui.ctx()), 1.0),
+        };
         if let Some((_, y0, y1)) = blocks.get(sec).cloned() {
+            let mut painter = painter.clone();
+            painter.multiply_opacity(alpha);
             let h = y1 - y0;
             let top = area.top() + ((area.height() - h) / 2.0).max(0.0);
-            let boxr = Rect::from_min_size(pos2(area.left(), top - 8.0), vec2(area.width(), h + 16.0));
+            let boxr = Rect::from_min_size(pos2(area.left() + dx, top - 8.0), vec2(area.width(), h + 16.0));
             painter.rect_stroke(boxr, CornerRadius::same(10), Stroke::new(2.0_f32, APP_COLOR.gamma_multiply(0.8)), egui::StrokeKind::Inside);
             let clip = painter.with_clip_rect(boxr.shrink(2.0));
-            let off = vec2(area.left() + 12.0, top - y0);
+            let off = vec2(area.left() + dx + 12.0, top - y0);
             for op in &l.ops {
                 let y = match op {
                     Op::Text { pos, .. } | Op::Galley { pos, .. } => pos.y,
@@ -235,7 +246,9 @@ impl PalcoApp {
             }
         }
         self.swipe(ui.ctx(), full, now);
-        self.auto.running = false;
+        let total: f32 = blocks.iter().map(|b| b.2 - b.1).sum();
+        let share = blocks.get(self.page).map_or(1.0, |b| b.2 - b.1) / total.max(1.0);
+        self.auto_pages(ui.ctx(), share, now);
     }
 
     /// Title of the next song in the playing set, if any.

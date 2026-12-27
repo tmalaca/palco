@@ -141,8 +141,24 @@ pub fn from_bytes(name: &str, bytes: &[u8]) -> Imported {
         imp.songs = crate::pdftext::songs_from_pdf(bytes);
         return imp;
     }
-    let _ = name;
-    from_text(&decode_text(bytes))
+    let mut imp = from_text(&decode_text(bytes));
+    name_untitled(&mut imp, name);
+    imp
+}
+
+/// A file with a single song that says no title takes the name of the file.
+fn name_untitled(imp: &mut Imported, file: &str) {
+    let [text] = imp.songs.as_mut_slice() else { return };
+    if crate::song::parse(text).meta.title != crate::i18n::tr("Sem título") {
+        return;
+    }
+    let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(base);
+    let title = stem.replace(['_', '{', '}'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    // a name with no letters ("1000023") says nothing
+    if title.chars().any(char::is_alphabetic) {
+        text.insert_str(0, &format!("{{title: {title}}}\n"));
+    }
 }
 
 /// The songs and sets inside a ZIP package (SongbookPro, OpenSong backup, OnSong backup,
@@ -217,7 +233,8 @@ pub fn from_zip(bytes: &[u8]) -> Imported {
             if ext == "xml" && !crate::formats::is_opensong(&t) && opensong_set(&t).is_none() {
                 continue;
             }
-            let got = from_text(&t);
+            let mut got = from_text(&t);
+            name_untitled(&mut got, &name);
             if !got.sets_by_title.is_empty() {
                 sets_later.extend(got.sets_by_title);
             } else {
@@ -743,6 +760,14 @@ mod tests {
             z.finish().unwrap();
         }
         buf.into_inner()
+    }
+
+    #[test]
+    fn untitled_file_takes_its_name() {
+        let title = |file: &str, text: &str| crate::song::parse(&from_bytes(file, text.as_bytes()).songs[0]).meta.title;
+        assert_eq!(title("As_Rosas.txt", "[C]Olá [G]mundo\n"), "As Rosas");
+        assert_eq!(title("outro.cho", "{title: Certo}\n[C]Olá\n"), "Certo");
+        assert_ne!(title("1000023.txt", "[C]Olá [G]mundo\n"), "1000023");
     }
 
     #[test]

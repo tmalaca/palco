@@ -115,23 +115,23 @@ pub fn quality(suffix: &str) -> (Quality, bool) {
         "m" | "min" | "-" | "mi" => Minor,
         "7" | "dom7" => Seven,
         "m7" | "min7" | "-7" | "mi7" => Minor7,
-        "maj7" | "M7" | "Δ" | "Δ7" | "^" | "^7" | "ma7" => Major7,
-        "sus4" | "sus" => Sus4,
+        "maj7" | "M7" | "Δ" | "Δ7" | "^" | "^7" | "ma7" | "7M" => Major7,
+        "sus4" | "sus" | "4" => Sus4,
         "sus2" | "2" => Sus2,
-        "add9" | "add2" => Add9,
+        "add9" | "add2" | "/9" => Add9,
         "6" | "maj6" => Six,
         "m6" | "min6" | "-6" => Minor6,
         "9" => Nine,
-        "7sus4" | "7sus" => Seven7Sus4,
+        "7sus4" | "7sus" | "74" | "7/4" => Seven7Sus4,
         "dim" | "°" | "o" => Dim,
         "dim7" | "°7" | "o7" => Dim7,
-        "aug" | "+" | "+5" | "#5" => Aug,
-        "m7b5" | "ø" | "ø7" | "-7b5" | "min7b5" => HalfDim,
-        "mmaj7" | "mM7" | "m^7" | "mΔ" | "mΔ7" | "-maj7" | "minmaj7" => MinorMajor7,
+        "aug" | "+" | "+5" | "#5" | "5+" => Aug,
+        "m7b5" | "ø" | "ø7" | "-7b5" | "min7b5" | "m75-" | "m7/5-" | "m7/b5" => HalfDim,
+        "mmaj7" | "mM7" | "m^7" | "mΔ" | "mΔ7" | "-maj7" | "minmaj7" | "m7M" => MinorMajor7,
         "5" => Power,
         _ => {
             let minor = (s.starts_with('m') && !s.starts_with("maj")) || s.starts_with('-');
-            let q = if s.contains("maj7") || s.contains("M7") {
+            let q = if s.contains("maj7") || s.contains("M7") || s.contains("7M") {
                 if minor {
                     MinorMajor7
                 } else {
@@ -143,6 +143,10 @@ pub fn quality(suffix: &str) -> (Quality, bool) {
                 } else {
                     Sus4
                 }
+            } else if s.starts_with('6') {
+                Six
+            } else if s.starts_with("m6") {
+                Minor6
             } else if s.contains('7') || s.contains("9") || s.contains("11") || s.contains("13") {
                 if minor {
                     Minor7
@@ -391,6 +395,14 @@ mod tests {
 
     fn sounding(f: &Fingering, tuning: &[i32]) -> Vec<i32> {
         f.frets.iter().zip(tuning).filter(|(f, _)| **f >= 0).map(|(f, t)| (t + f).rem_euclid(12)).collect()
+    }
+
+    #[test]
+    fn brazilian_spellings() {
+        use Quality::*;
+        for (c, q) in [("C7M", Major7), ("F7M(9)", Major7), ("Am7M", MinorMajor7), ("A7(4)", Seven7Sus4), ("A7/4", Seven7Sus4), ("D4", Sus4), ("G6/9", Six), ("C/9", Add9), ("Bm7(5-)", HalfDim), ("Bm7(b5)", HalfDim), ("E7(9/13)", Seven), ("C5+", Aug)] {
+            assert_eq!(ChordInfo::from_name(c).unwrap().quality, q, "{c}");
+        }
     }
 
     #[test]

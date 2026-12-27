@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    let mut files: Vec<PathBuf> = Vec::new();
     let mut screenshot: Option<PathBuf> = None;
     let mut open: Option<String> = None;
     let mut size: Option<[f32; 2]> = None;
@@ -36,6 +37,9 @@ fn main() -> eframe::Result<()> {
                 }
                 return Ok(());
             }
+            // the browser window for sites that only answer a browser
+            #[cfg(windows)]
+            "--web-page" if i + 2 < args.len() => palco::webwindow::run(&args[i + 1], &args[i + 2]),
             // Studio without the window: `--analyse song.mp3 [models folder] [language]`
             // prints the chord chart (for checks and scripts)
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -48,6 +52,7 @@ fn main() -> eframe::Result<()> {
                 while let Ok(m) = rx.recv() {
                     match m {
                         palco::studio_engine::Msg::Step(s, f) => eprint!("\r{:>3.0}% {s}            ", f * 100.0),
+                        palco::studio_engine::Msg::Card(c) => eprintln!("\ron: {}", c.as_deref().unwrap_or("processor")),
                         palco::studio_engine::Msg::Done(r) => match *r {
                             Ok(a) => {
                                 eprintln!("\n{:.0} s; tempo {} meter {} key {} chorus found {}", t.elapsed().as_secs_f32(), a.tempo, a.meter, palco::studio::key_name(a.key), a.chorus_found);
@@ -63,11 +68,30 @@ fn main() -> eframe::Result<()> {
                 palco::studio_engine::leave();
                 return Ok(());
             }
+            // files to open: double-clicked, "open with", or written after the name
+            f if !f.starts_with("--") => {
+                let p = std::path::absolute(f).unwrap_or_else(|_| PathBuf::from(f));
+                if p.is_file() {
+                    files.push(p);
+                }
+            }
             _ => {}
         }
         i += 1;
     }
 
+    // PALCO_DATA=folder: another library, for checks that must not touch the person's own
+    let data_dir = std::env::var_os("PALCO_DATA").map(PathBuf::from).or_else(|| dirs::data_dir().map(|d| d.join("Palco")));
+    // one Palco at a time: a second one hands its files to the one open, and closes
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let _only = match (&screenshot, &data_dir) {
+        (None, Some(d)) => match palco::single::claim(d, &files) {
+            Some(o) => Some(o),
+            None => return Ok(()),
+        },
+        _ => None,
+    };
+    let fixed = screenshot.is_some() || size.is_some();
     // checks draw a phone-sized window; on a computer the app opens wide
     let size = size.unwrap_or(if screenshot.is_some() { [430.0, 900.0] } else { [1280.0, 820.0] });
     let mut viewport = eframe::egui::ViewportBuilder::default()
@@ -85,7 +109,13 @@ fn main() -> eframe::Result<()> {
     }
 
     #[allow(unused_mut)]
-    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+    let mut options = eframe::NativeOptions {
+        viewport,
+        // next time the window opens with the size and place it had
+        persist_window: !fixed,
+        persistence_path: (!fixed).then(|| data_dir.as_ref().map(|d| d.join("janela.ron"))).flatten(),
+        ..Default::default()
+    };
     #[cfg(target_os = "macos")]
     if screenshot.is_some() {
         options.event_loop_builder = Some(Box::new(|b| {
@@ -94,8 +124,7 @@ fn main() -> eframe::Result<()> {
         }));
     }
 
-    let data_dir = dirs::data_dir().map(|d| d.join("Palco"));
-    let r = palco::run(options, palco::Launch { data_dir, screenshot, open });
+    let r = palco::run(options, palco::Launch { data_dir, screenshot, open, files });
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if r.is_ok() {
         palco::studio_engine::leave();

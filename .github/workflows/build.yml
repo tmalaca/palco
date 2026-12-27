@@ -60,7 +60,7 @@ jobs:
         run: |
           $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
           $env:GGML_NATIVE = "OFF"
-          cargo build --release
+          cargo build --release --features gpu
       - name: Installer
         shell: pwsh
         run: |
@@ -68,7 +68,7 @@ jobs:
           $src = "target\release\dist-win"
           New-Item -ItemType Directory -Force $src | Out-Null
           Copy-Item target\release\palco.exe $src
-          Get-ChildItem target\release\*.dll | Copy-Item -Destination $src
+          Get-ChildItem target\release\*.dll -Exclude palco.dll | Copy-Item -Destination $src
           # the Vulkan loader, for computers whose graphics driver has none
           $loader = Get-ChildItem -Recurse "$env:VULKAN_SDK" -Filter vulkan-1.dll -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $loader) { $loader = Get-Item C:\Windows\System32\vulkan-1.dll -ErrorAction SilentlyContinue }
@@ -86,6 +86,8 @@ jobs:
         with:
           tag_name: ${{ inputs.release || github.ref_name }}
           files: dist/*.exe
+          # an installer already attached by hand stays
+          overwrite_files: false
 
   linux:
     if: github.event_name != 'pull_request'
@@ -124,3 +126,5 @@ jobs:
             dist/*.rpm
             dist/*.AppImage
             dist/*.pkg.tar.zst
+          # packages already attached by hand stay
+          overwrite_files: false

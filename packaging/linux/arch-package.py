@@ -39,6 +39,14 @@ depend = glibc
 depend = gcc-libs
 depend = alsa-lib
 depend = vulkan-icd-loader
+depend = libglvnd
+depend = libx11
+depend = libxcursor
+depend = libxi
+depend = libxkbcommon
+depend = libxkbcommon-x11
+depend = wayland
+depend = curl
 """.encode()
 
 

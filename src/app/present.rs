@@ -55,9 +55,9 @@ pub fn song_slides(text: &str, follow_flow: bool, max_lines: usize) -> Vec<Slide
                 sec += 1;
             }
             Block::Blank => flush(&mut out, &mut cur, &label, sec),
-            Block::Comment(_) => {}
+            Block::Comment(_) | Block::Tab(_) => {}
             Block::Line(l) => {
-                if l.fmt.instruction {
+                if l.fmt.instruction || l.only_marks() {
                     continue;
                 }
                 let t: String = l.segs.iter().map(|(_, t)| t.as_str()).collect();
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn slides_follow_sections_and_line_limit() {
-        let text = "Canção\nBanda\n\nVerso 1:\n[G]Um [D]dois\nTrês\nQuatro\nCinco\nSeis\n\nRefrão:\n[C]Lá lá\n";
+        let text = "Canção\nBanda\n\nVerso 1:\n[G]Um [D]dois\nTrês\nQuatro\nCinco\nSeis\n\nRefrão:\n[C] x2 [G]\n[C]Lá lá\n";
         let s = song_slides(text, false, 4);
         assert_eq!(s[0].lines, vec!["Canção", "Banda"]);
         assert_eq!(s[1].label, "Verso 1");

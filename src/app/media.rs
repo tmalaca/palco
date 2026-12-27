@@ -72,6 +72,16 @@ impl Default for SheetState {
     }
 }
 
+impl SheetState {
+    /// The files behind the pages may have changed (sync, restore, cloud):
+    /// read them again.
+    pub fn forget(&mut self) {
+        self.tex.clear();
+        self.errors.clear();
+        self.counts.clear();
+    }
+}
+
 const SHEET_BG: Color32 = Color32::from_rgb(0x4A, 0x4A, 0x4A);
 
 impl PalcoApp {
@@ -110,7 +120,11 @@ impl PalcoApp {
         if let Some(t) = self.sheet.tex.get(key) {
             return Some(t.clone());
         }
-        if !self.sheet.pending.contains(key) && !self.sheet.errors.contains_key(key) {
+        if self.sheet.errors.contains_key(key) {
+            // nothing on the way: do not keep the screen drawing
+            return None;
+        }
+        if !self.sheet.pending.contains(key) {
             self.sheet.pending.insert(key.clone());
             let _ = self.sheet.jobs.send(key.clone());
         }
@@ -166,6 +180,23 @@ impl PalcoApp {
         let ppp = ui.ctx().pixels_per_point();
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
+        // whole-page turns slide; half-page turns stay put
+        let turn = self.page_turn_anim(&ctx, full.width(), now).filter(|_| !self.s().half_page);
+        let dx = match turn {
+            Some((t, dir, _)) => full.width() * dir * (1.0 - t),
+            None => self.page_drag(&ctx),
+        };
+        if let Some((t, dir, Some(from))) = turn.filter(|(_, _, f)| !two && f.is_some_and(|f| f < n)) {
+            let wpx = (((area.width() * ppp) / 128.0).ceil() * 128.0) as u32;
+            let key: Key = (pages[from].0.clone(), pages[from].1, wpx, crop, invert);
+            if let Some(tex) = self.page_texture(&ctx, &key) {
+                let sz = tex.size_vec2();
+                let s = (area.width() / sz.x).min(area.height() / sz.y);
+                let r = Rect::from_center_size(area.center() - vec2(full.width() * dir * t, 0.0), sz * s);
+                painter.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+        }
+        let slots: Vec<(Rect, usize)> = slots.into_iter().map(|(r, p)| (r.translate(vec2(dx, 0.0)), p)).collect();
         let mut fitted: Vec<(Rect, usize)> = Vec::new();
         for (slot, pg) in &slots {
             // render width bucketed to 128 px so small layout changes reuse pages
@@ -203,6 +234,7 @@ impl PalcoApp {
                 }
                 None => {
                     let msg = match self.sheet.errors.get(&key) {
+                        Some(_) if !Path::new(&pages[*pg].0).is_file() => tr("O ficheiro desta partitura não está neste aparelho").to_string(),
                         Some(e) => crate::tf!("Página {} ilegível: {e}", pg + 1),
                         None => tr("A preparar a página…").to_string(),
                     };
@@ -350,7 +382,9 @@ impl PalcoApp {
             self.dirty = true;
         }
         self.swipe(ui.ctx(), full, now);
-        self.auto.running = false;
+        let step = if self.sheet.two_up { 2.0 } else { 1.0 };
+        let halves = if self.s().half_page && !self.sheet.two_up { 2.0 } else { 1.0 };
+        self.auto_pages(ui.ctx(), step / halves / n as f32, now);
     }
 
     /// Turn sheet pages: whole pages, two at a time side by side, or half a
@@ -395,15 +429,60 @@ impl PalcoApp {
         let token = self.next_token;
         if crate::ime::pick(token, mimes, !matches!(purpose, PickFor::Audio(_))) {
             self.picks.insert(token, purpose);
-        } else {
-            // computer: choose from the import folder or type a path
-            self.desktop_pick = Some(purpose);
-            self.panel = Some(Panel::FilePick);
+            return;
         }
+        // computer: the system's window for opening files, in its own thread
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if !self.shot_mode {
+            if self.picking.is_some() {
+                return; // that window is already open
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let d = rfd::FileDialog::new();
+                let all = tr("Todos os ficheiros");
+                let paths = match purpose {
+                    PickFor::Audio(_) => d.add_filter(tr("Áudio"), &sheet::EXT_AUDIO).pick_file().map(|p| vec![p]),
+                    PickFor::Attach(_) => d.add_filter(tr("PDF e imagens"), &sheet::EXT_SHEETS).pick_files(),
+                    PickFor::NewSongs => {
+                        let ext: Vec<&str> = super::extras::IMPORT_EXT.iter().chain(&sheet::EXT_SHEETS[1..]).copied().filter(|e| !e.is_empty()).collect();
+                        // OpenSong files have no ending: "all files" shows them
+                        d.add_filter(tr("Músicas, PDF e imagens"), &ext).add_filter(all, &["*"]).pick_files()
+                    }
+                };
+                let _ = tx.send(paths.unwrap_or_default());
+            });
+            self.picking = Some((purpose, rx));
+            return;
+        }
+        // choose from the import folder or type a path
+        self.desktop_pick = Some(purpose);
+        self.panel = Some(Panel::FilePick);
     }
 
     /// Answers from the system's file screens.
-    pub(super) fn poll_files(&mut self, now: f64) {
+    pub(super) fn poll_files(&mut self, ctx: &egui::Context, now: f64) {
+        if let Some((purpose, rx)) = self.picking.take() {
+            match rx.try_recv() {
+                Ok(paths) if !paths.is_empty() => self.handle_picked(purpose, &paths, false, now),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.picking = Some((purpose, rx));
+                    ctx.request_repaint_after(std::time::Duration::from_millis(150));
+                }
+                _ => {} // closed without choosing
+            }
+        }
+        if let Some(rx) = self.saving.take() {
+            match rx.try_recv() {
+                Ok(Some(Ok(dest))) => self.toast(crate::tf!("Guardado em {}", dest.display()), now),
+                Ok(Some(Err(e))) => self.toast(crate::tf!("Não foi possível guardar: {e}"), now),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.saving = Some(rx);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(150));
+                }
+                _ => {} // closed without choosing
+            }
+        }
         for ev in crate::ime::take_file_events() {
             match ev {
                 crate::ime::FileEvent::Picked(token, paths) => {
@@ -418,6 +497,64 @@ impl PalcoApp {
                 }
             }
         }
+    }
+
+    /// Save a file the app made (`src`) where the person chooses: the system's "save as"
+    /// screen on a phone, the usual "save as" window on a computer. Where there is neither,
+    /// it goes to the export folder.
+    pub(super) fn save_as(&mut self, src: PathBuf, name: &str, mime: &str, now: f64) {
+        self.next_token += 1;
+        if crate::ime::save(self.next_token, &src.to_string_lossy(), name, mime) {
+            return;
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if !self.shot_mode {
+            if self.saving.is_some() {
+                return; // that window is already open
+            }
+            let start = self.export_dir.clone().filter(|d| std::fs::create_dir_all(d).is_ok());
+            let name = name.to_string();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut d = rfd::FileDialog::new().set_file_name(&name);
+                if let Some(s) = start {
+                    d = d.set_directory(s);
+                }
+                let ext = Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or_default().to_string();
+                if !ext.is_empty() {
+                    d = d.add_filter(format!(".{ext}"), &[ext.as_str()]);
+                }
+                let done = d.save_file().map(|dest| std::fs::copy(&src, &dest).map(|_| dest).map_err(|e| e.to_string()));
+                // a full backup may be big: our own copy is not kept
+                if src.parent().is_some_and(|p| p.ends_with("copias")) {
+                    let _ = std::fs::remove_file(&src);
+                }
+                let _ = tx.send(done);
+            });
+            self.saving = Some(rx);
+            return;
+        }
+        let msg = match &self.export_dir {
+            Some(dir) => {
+                let dest = dir.join(name);
+                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&src, &dest)) {
+                    Ok(_) => crate::tf!("Guardado em {}", dest.display()),
+                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
+                }
+            }
+            None => crate::tf!("Guardado em {}", src.display()),
+        };
+        self.toast(msg, now);
+    }
+
+    /// The same for text (a song, a list, a report).
+    pub(super) fn save_text_as(&mut self, name: &str, text: &str, mime: &str, now: f64) {
+        let tmp = self.files_dir().join("exportar").join(name);
+        if let Err(e) = std::fs::create_dir_all(tmp.parent().unwrap_or(Path::new("."))).and_then(|_| std::fs::write(&tmp, text)) {
+            self.toast(crate::tf!("Não foi possível guardar: {e}"), now);
+            return;
+        }
+        self.save_as(tmp, name, mime, now);
     }
 
     pub(super) fn files_dir(&self) -> PathBuf {
@@ -512,6 +649,16 @@ impl PalcoApp {
         self.lib.add_imported(imp)
     }
 
+    /// The file's own name, without what the phone's file picker put before it
+    /// ("1798304788687-concerto.pdf" → "concerto.pdf").
+    pub(super) fn picked_name(name: &str) -> &str {
+        let name = name.strip_prefix("palco-in-").unwrap_or(name);
+        match name.split_once('-') {
+            Some((d, rest)) if d.len() >= 12 && !rest.is_empty() && d.chars().all(|c| c.is_ascii_digit()) => rest,
+            _ => name,
+        }
+    }
+
     /// The set name offered for an import: the file's name ("Concerto_de_Natal.pdf" →
     /// "Concerto de Natal"), or a general name when several files came in.
     fn set_name_for(src: Option<&Path>) -> String {
@@ -527,6 +674,66 @@ impl PalcoApp {
             tr("Alinhamento importado").to_string()
         } else {
             name
+        }
+    }
+
+    /// Files double-clicked, opened "with Palco", or left by a second start of the app.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn open_files(&mut self, ctx: &egui::Context, now: f64) {
+        let mut asked = false;
+        if let Some(rx) = &self.handed {
+            while let Ok(files) = rx.try_recv() {
+                self.to_open.extend(files);
+                asked = true;
+            }
+        }
+        if asked {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        // the Studio is at work: they wait until it is closed
+        if self.to_open.is_empty() || (self.studio.open && self.studio.job.is_some()) {
+            return;
+        }
+        let files = std::mem::take(&mut self.to_open);
+        self.studio.open = false;
+        // a chart that is already in the library is shown, not brought in twice
+        if let [one] = files.as_slice() {
+            if let Some(id) = self.already_here(one) {
+                self.pause_set();
+                self.panel = None;
+                self.songs_open = false;
+                self.open_song(id, now);
+                return;
+            }
+        }
+        self.bring_in(&files, now);
+    }
+
+    /// The song in the library with exactly the text this file has.
+    fn already_here(&self, file: &Path) -> Option<u64> {
+        if matches!(crate::sheet::kind_of(file), FileKind::Audio | FileKind::Image) {
+            return None;
+        }
+        let bytes = std::fs::read(file).ok()?;
+        if crate::importer::is_pdf(&bytes) || crate::importer::is_zip(&bytes) {
+            return None;
+        }
+        let imp = crate::importer::from_bytes(file.file_name()?.to_str()?, &bytes);
+        let [text] = imp.songs.as_slice() else { return None };
+        self.lib.songs.iter().find(|s| s.text.trim() == text.trim()).map(|s| s.id)
+    }
+
+    /// Files from outside: a recording opens in the Studio; songs, PDFs, images and
+    /// packages come in as from "Importar".
+    pub(super) fn bring_in(&mut self, files: &[PathBuf], now: f64) {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(p) = files.iter().find(|p| crate::sheet::kind_of(p) == FileKind::Audio).cloned() {
+            self.open_studio(Some(p));
+            return;
+        }
+        if !files.is_empty() {
+            self.handle_picked(PickFor::NewSongs, files, false, now);
         }
     }
 
@@ -798,7 +1005,10 @@ impl PalcoApp {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(kind).color(APP_COLOR).strong());
                 ui.label(&f.name);
-                if ui.small_button(tr("Tirar")).clicked() {
+                // recordings don't travel: here it is only a mention of the computer's
+                if f.kind == FileKind::Audio && !crate::sync::KEEPS_AUDIO && !Path::new(&f.path).is_file() {
+                    ui.label(RichText::new(tr("(fica só no computador)")).color(DARK_LABEL));
+                } else if ui.small_button(tr("Tirar")).clicked() {
                     remove = Some(i);
                 }
             });
@@ -906,8 +1116,9 @@ impl PalcoApp {
         }
     }
 
+    /// The song's recording, if it is on this device (tablets don't get the computer's).
     fn track_of(song: &Song) -> Option<String> {
-        song.files.iter().find(|f| f.kind == FileKind::Audio).map(|f| f.path.clone())
+        song.files.iter().find(|f| f.kind == FileKind::Audio && Path::new(&f.path).is_file()).map(|f| f.path.clone())
     }
 
     fn load_track_for(&mut self, id: u64) {
@@ -1147,10 +1358,13 @@ impl PalcoApp {
             // name and time, with a bar to jump
             let tx = rect.left() + 88.0;
             let tw = rect.right() - 16.0 - tx;
-            let clip = p.with_clip_rect(Rect::from_min_max(pos2(tx, rect.top()), pos2(rect.right() - 12.0, rect.bottom())));
-            clip.text(pos2(tx, rect.top() + 6.0), Align2::LEFT_TOP, &name, FontId::proportional(12.5), Color32::WHITE);
             let t = format!("{} / {}", song::format_duration(pos as u32), if total > 0.0 { song::format_duration(total as u32) } else { "–".into() });
-            clip.text(pos2(rect.right() - 16.0, rect.top() + 6.0), Align2::RIGHT_TOP, t, FontId::proportional(12.0), Color32::from_gray(190));
+            let time = p.text(pos2(rect.right() - 16.0, rect.top() + 6.0), Align2::RIGHT_TOP, t, FontId::proportional(12.0), Color32::from_gray(190));
+            // a long name ends in "…" before the time instead of running over it
+            let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(12.5), Color32::WHITE);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((time.left() - 10.0 - tx).max(0.0));
+            let line = p.layout_job(job);
+            p.galley(pos2(tx, rect.top() + 6.0), line, Color32::WHITE);
             let bar = Rect::from_min_size(pos2(tx, rect.bottom() - 13.0), vec2(tw, 4.0));
             p.rect_filled(bar, CornerRadius::same(2), Color32::from_gray(80));
             if total > 0.0 {
@@ -1356,22 +1570,8 @@ impl PalcoApp {
     /// "Guardar PDF" (SongbookPro "Print or save this song as a pdf").
     pub(super) fn save_pdf(&mut self, set: Option<usize>, now: f64) {
         let Some((title, path)) = self.make_pdf(set) else { return };
-        self.next_token += 1;
         let name = format!("{}.pdf", library::safe_file_name(&title));
-        if crate::ime::save(self.next_token, &path.to_string_lossy(), &name, "application/pdf") {
-            return;
-        }
-        let msg = match &self.export_dir {
-            Some(dir) => {
-                let dest = dir.join(&name);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&path, &dest)) {
-                    Ok(_) => crate::tf!("PDF guardado em {}", dest.display()),
-                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                }
-            }
-            None => crate::tf!("PDF em {}", path.display()),
-        };
-        self.toast(msg, now);
+        self.save_as(path, &name, "application/pdf", now);
     }
 
     /// Set package: the set and its songs in one .palco file (OpenSong "Set bundle").
@@ -1383,21 +1583,7 @@ impl PalcoApp {
             self.toast(crate::tf!("Não foi possível criar o pacote: {e}"), now);
             return;
         }
-        self.next_token += 1;
-        if crate::ime::save(self.next_token, &tmp.to_string_lossy(), &name, "application/octet-stream") {
-            return;
-        }
-        let msg = match &self.export_dir {
-            Some(dir) => {
-                let dest = dir.join(&name);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&tmp, &dest)) {
-                    Ok(_) => crate::tf!("Pacote guardado em {} — abra-o noutro aparelho em Importar", dest.display()),
-                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                }
-            }
-            None => crate::tf!("Pacote em {}", tmp.display()),
-        };
-        self.toast(msg, now);
+        self.save_as(tmp, &name, "application/octet-stream", now);
     }
 
     /// The song as one PNG picture (to send in a message).
@@ -1409,28 +1595,28 @@ impl PalcoApp {
             self.toast(crate::tf!("Não foi possível criar a imagem: {e}"), now);
             return;
         }
-        self.next_token += 1;
-        if crate::ime::save(self.next_token, &png.to_string_lossy(), &name, "image/png") {
-            return;
-        }
-        let msg = match &self.export_dir {
-            Some(dir) => {
-                let dest = dir.join(&name);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&png, &dest)) {
-                    Ok(_) => crate::tf!("Imagem guardada em {}", dest.display()),
-                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                }
-            }
-            None => crate::tf!("Imagem em {}", png.display()),
-        };
-        self.toast(msg, now);
+        self.save_as(png, &name, "image/png", now);
     }
 
-    /// "Imprimir": the system print screen (Android); on a computer the PDF is saved to print.
+    /// "Imprimir": the system print screen (Android); on a computer the PDF opens in the
+    /// usual PDF program, ready to print. When that fails it is saved instead.
     pub(super) fn print_pdf(&mut self, set: Option<usize>, now: f64) {
         let Some((title, path)) = self.make_pdf(set) else { return };
-        if !crate::ime::print(&path.to_string_lossy(), &title) {
+        if self.shot_mode {
+            return self.save_pdf(set, now);
+        }
+        // on a computer the PDF program may keep the file busy: a new copy each time
+        let shown = if cfg!(target_os = "android") {
+            path
+        } else {
+            self.next_token += 1;
+            let copy = path.with_file_name(format!("{} ({}).pdf", library::safe_file_name(&title), self.next_token));
+            if std::fs::copy(&path, &copy).is_ok() { copy } else { path }
+        };
+        if !crate::ime::print(&shown.to_string_lossy(), &title) {
             self.save_pdf(set, now);
+        } else if cfg!(not(target_os = "android")) {
+            self.toast(tr("O PDF abriu noutro programa: imprima a partir daí"), now);
         }
     }
 

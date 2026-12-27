@@ -136,6 +136,8 @@ pub struct Settings {
     // Chord diagrams: 0 guitar, 1 ukulele, 2 piano, 3 cavaquinho, 4 mandolin (OpenSong instrument list)
     pub diagram_instrument: usize,
     pub show_diagrams_bar: bool,
+    // Tablature in the charts (hidden, only its chords are shown)
+    pub show_tabs: bool,
     // Tuner / tone generator reference A4
     pub reference_hz: f32,
     // Bottom bar with set position and section shortcuts (always shown while a set plays)
@@ -250,6 +252,7 @@ impl Default for Settings {
             follow_flow: true,
             diagram_instrument: 0,
             show_diagrams_bar: false,
+            show_tabs: true,
             reference_hz: 440.0,
             show_live_bar: false,
             accent_bar: true,
@@ -563,6 +566,16 @@ impl Library {
         g
     }
 
+    /// Attach a copy: the person's own file stays where it is.
+    pub fn attach_copy(&mut self, id: u64, src: &Path, dir: &Path) -> Result<crate::sheet::FileKind, String> {
+        let tmp = std::env::temp_dir().join(format!("palco-in-{}", src.file_name().and_then(|n| n.to_str()).unwrap_or("ficheiro")));
+        std::fs::copy(src, &tmp).map_err(|e| e.to_string())?;
+        let r = self.attach(id, &tmp, dir);
+        // moved already when it went well, or left behind when it had to be copied
+        let _ = std::fs::remove_file(&tmp);
+        r
+    }
+
     /// Copy a file into the app's folder and attach it to a song
     /// (MobileSheets/SongbookPro "Files", "Import backing tracks").
     pub fn attach(&mut self, id: u64, src: &Path, dir: &Path) -> Result<crate::sheet::FileKind, String> {
@@ -598,7 +611,7 @@ impl Library {
         if matches!(kind, crate::sheet::FileKind::Pdf | crate::sheet::FileKind::Image) {
             // first sheet on a song without a chart of its own: show it
             let p = song::parse(&song.text);
-            if p.blocks.iter().all(|b| !matches!(b, song::Block::Line(_))) {
+            if p.blocks.iter().all(|b| !matches!(b, song::Block::Line(_) | song::Block::Tab(_))) {
                 song.sheet = true;
             }
         }
@@ -1065,6 +1078,23 @@ Ponte:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_copy_is_attached_and_the_original_stays() {
+        let base = std::env::temp_dir().join(format!("palco-test-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let src = base.join("Banda - A minha musica.wav");
+        std::fs::write(&src, b"som").unwrap();
+        let mut lib = Library::default();
+        let id = lib.add_song("A\n".into());
+        lib.attach_copy(id, &src, &base.join("anexos")).unwrap();
+        assert!(src.exists(), "the person's own file was moved");
+        let f = &lib.songs.iter().find(|s| s.id == id).unwrap().files[0];
+        assert_eq!(f.name, "Banda - A minha musica.wav");
+        assert_eq!(std::fs::read(&f.path).unwrap(), b"som");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn folders_order_and_band_sets() {
         let mut lib = Library::default();

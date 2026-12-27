@@ -47,6 +47,7 @@ public class Ime {
                 InputMethodManager imm = (InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
                 imm.hideSoftInputFromWindow(edit.getWindowToken(), 0);
                 edit.clearFocus();
+                Life.focus();
                 reset();
             }
         });
@@ -72,7 +73,11 @@ public class Ime {
     }
 
     static void create(Activity a) {
-        edit = new EditText(a);
+        edit = new EditText(a) {
+            public boolean onKeyPreIme(int code, KeyEvent ev) {
+                return Life.onBack(code, ev) || super.onKeyPreIme(code, ev);
+            }
+        };
         edit.setAlpha(0f);
         edit.setBackground(null);
         edit.setCursorVisible(false);

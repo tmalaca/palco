@@ -41,7 +41,8 @@ Version: $version
 Architecture: amd64
 Maintainer: Palco <188579074+cp1975-byte@users.noreply.github.com>
 Installed-Size: $size_kb
-Depends: libc6 (>= 2.39), libstdc++6, libgcc-s1, libasound2t64 | libasound2, libvulkan1
+Depends: libc6 (>= 2.39), libstdc++6, libgcc-s1, libasound2t64 | libasound2, libvulkan1, libegl1, libgl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, curl
+Recommends: xdg-utils
 Section: sound
 Priority: optional
 Homepage: https://github.com/cp1975-byte/palco

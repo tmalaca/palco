@@ -10,3 +10,4 @@
 *.keystore
 *.jks
 .env
+/palco.apk
