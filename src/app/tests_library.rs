@@ -152,6 +152,41 @@ fn json(l: &Library) -> serde_json::Value {
 
 // ---------------------------------------------------------------- the disk
 
+#[test]
+fn what_is_done_on_the_screen_is_there_after_closing() {
+    let d = Folder::new();
+    let mut h = start(&d, None, DESKTOP);
+    tap(&mut h, "Português");
+    assert!(!h.state().ask_language);
+    tap(&mut h, "Alinhamentos");
+    tap(&mut h, "Todos os alinhamentos");
+    tap(&mut h, "Nome do novo alinhamento");
+    write(&mut h, "Baile de Verão");
+    tap(&mut h, "Criar");
+    tap(&mut h, "+ Adicionar músicas");
+    tap(&mut h, "Amazing Grace");
+    tap(&mut h, "Bem-vindo ao Palco");
+    tap(&mut h, "Concluído");
+    // a song's menu, in the library
+    tap(&mut h, "Todas as músicas");
+    menu(&mut h, "Bem-vindo ao Palco");
+    tap(&mut h, "Adicionar aos favoritos");
+    menu(&mut h, "Bem-vindo ao Palco");
+    tap(&mut h, "Duplicar");
+    menu(&mut h, "Bem-vindo ao Palco (cópia)");
+    tap(&mut h, "Apagar");
+    tap(&mut h, "Apagar");
+    let a = h.state();
+    assert_eq!(titles(&h, a.lib.sets.len() - 1), ["Amazing Grace", "Bem-vindo ao Palco"]);
+    assert!(a.lib.songs.iter().any(|s| s.favorite && s.text.starts_with("Bem-vindo")));
+    assert_eq!(a.lib.trash.len(), 1);
+    let before = json(&a.lib);
+    close(h);
+    assert_eq!(json(&Library::load(&d.library()).unwrap()), before);
+    let h = start(&d, None, PHONE);
+    assert!(!h.state().ask_language, "asked once");
+    assert_eq!(json(&h.state().lib), before);
+}
 
 #[test]
 fn closing_the_window_keeps_the_song_being_written() {
@@ -798,7 +833,50 @@ fn leaving_the_editor_keeps_what_was_written_and_only_that() {
     }
 }
 
+#[test]
+fn the_editors_buttons_write_where_the_cursor_is() {
+    for above in [false, true] {
+        let (mut h, ids) = with(&["Um\nEu\n\nprimeira\nsegunda\n"], DESKTOP);
+        h.state_mut().lib.settings.editor_chords_above = above;
+        h.state_mut().begin_edit(Some(ids[0]));
+        h.run_steps(3);
+        let at = texts(&h).into_iter().rev().find(|t| t.0.contains("primeira")).unwrap().1;
+        // the end of "primeira", the fourth line
+        press(&mut h, pos2(at.right() + 40., at.top() + at.height() * 0.7), egui::PointerButton::Primary);
+        let label = if above { "( )" } else { "[ ]" };
+        let ins = if above { "()" } else { "[]" };
+        tap(&mut h, label);
+        assert_eq!(h.state().editor_text, format!("Um\nEu\n\nprimeira{ins}\nsegunda\n"));
+        // and between the brackets one goes on writing
+        write(&mut h, "G");
+        assert_eq!(h.state().editor_text, format!("Um\nEu\n\nprimeira{}\nsegunda\n", ins.replace(['[', '('], if above { "(G" } else { "[G" })));
+    }
+}
 
+#[test]
+fn ten_versions_are_kept_and_one_can_be_restored() {
+    let (mut h, ids) = with(&["Um\n\nversao 0\n"], DESKTOP);
+    for n in 1..=12 {
+        h.state_mut().begin_edit(Some(ids[0]));
+        h.state_mut().editor_text = format!("Um\n\nversao {n}\n");
+        h.state_mut().save_editor(0.);
+    }
+    assert_eq!(h.state().lib.revisions.len(), 10);
+    let saved = json(&h.state().lib);
+    let back: Library = serde_json::from_value(saved).unwrap();
+    assert_eq!(back.revisions.len(), 10);
+    h.state_mut().begin_edit(Some(ids[0]));
+    h.run_steps(3);
+    tap(&mut h, "Versões");
+    h.run_steps(5);
+    let v = texts(&h).into_iter().find(|t| t.0.ends_with("· Um")).expect("a version").1.center();
+    press(&mut h, v, egui::PointerButton::Primary);
+    assert!(h.state().editor_text.contains("versao 11"));
+    let save = place(&h, "Guardar");
+    press(&mut h, save, egui::PointerButton::Primary);
+    assert!(h.state().lib.songs[0].text.contains("versao 11"));
+    assert!(h.state().lib.revisions[0].text.contains("versao 12"));
+}
 
 // ---------------------------------------------------------------- the reports
 
@@ -833,6 +911,126 @@ fn dates_are_those_of_the_persons_clock() {
 
 // ---------------------------------------------------------------- everything reaches the disk
 
+#[test]
+fn every_tool_that_changes_something_saves_it() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("welcome"), DESKTOP);
+    tap(&mut h, "Português");
+    h.run_steps(8);
+    // after each thing done: what is on the disk is what is on the screen
+    let saved = |h: &mut App, what: &str, before: &mut serde_json::Value| {
+        h.run_steps(8);
+        let now = json(&h.state().lib);
+        assert_ne!(now, *before, "{what} did nothing");
+        assert_eq!(json(&Library::load(&d.library()).unwrap()), now, "{what} is not on the disk");
+        *before = now;
+    };
+    let mut was = json(&h.state().lib);
+    let id = h.state().lib.songs.iter().find(|s| s.text.starts_with("Amazing Grace")).unwrap().id;
+    h.state_mut().open_song(id, 0.);
+    h.state_mut().panel = Some(Panel::Organizer);
+    h.run_steps(4);
+    tap(&mut h, "Nova etiqueta");
+    write(&mut h, "Baile, Órgão");
+    key(&mut h, Key::Enter);
+    saved(&mut h, "a tag", &mut was);
+    let at = place(&h, "5 de 5");
+    press(&mut h, at - vec2(100., 0.), egui::PointerButton::Primary);
+    saved(&mut h, "the stars", &mut was);
+    let at = place(&h, "Nos favoritos");
+    press(&mut h, pos2(at.x - 80., at.y - 10.), egui::PointerButton::Primary);
+    saved(&mut h, "the favourite", &mut was);
+    h.state_mut().panel = Some(Panel::Annotations);
+    h.run_steps(4);
+    tap(&mut h, "Começar só com voz no 1.º verso.");
+    write(&mut h, "Olá! ");
+    saved(&mut h, "the note", &mut was);
+    h.state_mut().panel = Some(Panel::Profiles);
+    h.run_steps(4);
+    tap(&mut h, "Nome (ex.: Voz, Guitarra)");
+    write(&mut h, "Voz");
+    tap(&mut h, "Guardar as definições atuais");
+    saved(&mut h, "a profile", &mut was);
+    h.state_mut().lib.settings.font_scale = 1.7;
+    tap(&mut h, "Usar");
+    assert_eq!(h.state().lib.settings.font_scale, 1.);
+    tap(&mut h, "Apagar");
+    saved(&mut h, "deleting the profile", &mut was);
+    h.state_mut().panel = Some(Panel::Replace);
+    h.run_steps(4);
+    tap(&mut h, "Procurar");
+    write(&mut h, "GRACE");
+    tap(&mut h, "Substituir por");
+    write(&mut h, "graça");
+    let n = texts(&h).into_iter().find(|t| t.0.starts_with("Substituir ") && t.0.ends_with("(es)")).unwrap().0;
+    tap(&mut h, &n);
+    saved(&mut h, "replacing", &mut was);
+    assert!(h.state().lib.songs.iter().any(|s| s.text.contains("graça")));
+    let undo = texts(&h).into_iter().find(|t| t.0.starts_with("Desfazer")).unwrap().0;
+    tap(&mut h, &undo);
+    saved(&mut h, "undoing the replace", &mut was);
+    assert!(!h.state().lib.songs.iter().any(|s| s.text.contains("graça")));
+    // a song to the bin, back, and the bin emptied
+    let id = h.state().current.unwrap();
+    for _ in 0..2 {
+        h.state_mut().panel = Some(Panel::ConfirmDelete(h.state().lib.songs[0].id));
+        h.run_steps(4);
+        tap(&mut h, "Apagar");
+        saved(&mut h, "deleting", &mut was);
+    }
+    h.state_mut().panel = Some(Panel::Trash);
+    h.run_steps(4);
+    tap(&mut h, "Restaurar");
+    saved(&mut h, "restoring", &mut was);
+    tap(&mut h, "Esvaziar reciclagem");
+    tap(&mut h, "Tem a certeza? Apagar");
+    saved(&mut h, "emptying the bin", &mut was);
+    assert!(h.state().lib.song(id).is_some() || h.state().lib.songs.len() == 4);
+    // the history
+    h.state_mut().panel = Some(Panel::History);
+    h.run_steps(4);
+    tap(&mut h, "Mais tocadas");
+    tap(&mut h, "Limpar histórico");
+    tap(&mut h, "Tem a certeza? Apagar");
+    saved(&mut h, "clearing the history", &mut was);
+    // a set: date, pin, notes, order by dragging, its own key, deleted
+    let a = h.state_mut();
+    a.panel = None;
+    a.songs_open = true;
+    a.songs_tab = 1;
+    a.set_view = Some(0);
+    let songs: Vec<u64> = a.lib.songs.iter().map(|s| s.id).take(3).collect();
+    a.lib.sets[0].songs = songs.clone();
+    h.run_steps(4);
+    let head = texts(&h).into_iter().find(|t| t.0.starts_with("2027-01-10")).unwrap().0;
+    tap(&mut h, &head);
+    h.run_steps(4);
+    tap(&mut h, "Hoje");
+    assert_eq!(h.state().lib.sets[0].date, chrono::Local::now().format("%Y-%m-%d").to_string());
+    saved(&mut h, "the date", &mut was);
+    tap(&mut h, "Fixar no topo da lista");
+    saved(&mut h, "the pin", &mut was);
+    let head = texts(&h).into_iter().find(|t| t.0.starts_with(&h.state().lib.sets[0].date) && t.0.contains("9h")).unwrap().0;
+    tap(&mut h, &head); // closed again: the songs are in view
+    h.run_steps(8);
+    let rows: Vec<String> = titles(&h, 0);
+    let (x, from, to) = (place(&h, &rows[0]).x, place(&h, &rows[0]).y, place(&h, &rows[2]).y + 30.);
+    let handle = h.ctx.screen_rect().left() + 8. + 860. - 28.;
+    assert!(x < handle);
+    drag(&mut h, pos2(handle, from + 9.), pos2(handle, to));
+    assert_eq!(h.state().lib.sets[0].songs, [songs[1], songs[2], songs[0]]);
+    saved(&mut h, "the order", &mut was);
+    menu(&mut h, &rows[0]);
+    tap(&mut h, "Tom neste alinhamento");
+    tap(&mut h, "+ meio-tom");
+    saved(&mut h, "the key in the set", &mut was);
+    key(&mut h, Key::Escape);
+    h.state_mut().songs_open = true;
+    h.run_steps(3);
+    tap(&mut h, "Apagar alinhamento");
+    tap(&mut h, "Tem a certeza? Apagar");
+    saved(&mut h, "deleting the set", &mut was);
+}
 
 #[test]
 fn a_file_given_to_a_second_palco_opens_in_the_first() {
@@ -893,6 +1091,31 @@ fn a_placeholder_speaks_the_persons_language() {
     assert!(sees(&h, "Later") && sees(&h, "(still to get)"));
 }
 
+/// The editor takes any chart without changing what was not touched.
+#[test]
+fn looking_at_a_chart_in_any_editor_changes_nothing() {
+    let charts = [
+        "Um\r\nEu\r\n\r\n[C]la [G]la\r\n[Am]\r\n",
+        "\u{feff}Um\nEu\nKey: Bb\n\n[Bb]Ação [Cm7(b5)]coração[F7sus4]\n[Eb/G] [Bb] x4\n| [C] | [G] |\n",
+        "{title: Um}\n{artist: Eu}\n{soc}\n[C]la[G\n{eoc}\n\n\ne|--0--3--|\nB|--1--0--|\n",
+        "",
+        "\n\n",
+        "[C]sem título\n",
+        "Um\n\nRefrão:\n[C][G][Am]\n[N.C.]fala\n\u{1F3B8} [E]olé\n",
+    ];
+    for chart in charts {
+        assert_eq!(crate::above::song_text(&crate::above::units(chart)), chart);
+        assert_eq!(chordmove::join(&chordmove::split(chart)), chart);
+        for (above, drag) in [(true, false), (false, false), (true, true)] {
+            let (mut h, ids) = with(&[chart], PHONE);
+            h.state_mut().lib.settings.editor_chords_above = above;
+            h.state_mut().begin_edit(Some(ids[0]));
+            h.state_mut().editor_drag = drag;
+            h.run_steps(4);
+            assert_eq!(h.state().editor_text, chart, "above {above} drag {drag}");
+        }
+    }
+}
 
 /// How long the lists take with a big library. Run by hand: `-- --ignored --nocapture big_library`.
 #[test]
@@ -923,3 +1146,80 @@ fn a_big_library_stays_quick() {
     time("organizer", &mut h);
 }
 
+/// Pictures to look at: `PALCO_SHOTS=<folder> cargo test --lib -- --ignored pictures_of_the_library`.
+#[test]
+#[ignore]
+fn pictures_of_the_library() {
+    let Some(dir) = std::env::var_os("PALCO_SHOTS").map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    for (size, s) in [(PHONE, "phone"), (DESKTOP, "desktop")] {
+        for shot in ["library", "menu", "set", "folder", "pick", "organizer", "trash", "history", "usage", "profiles", "replace", "restore", "editor", "versions", "delete", "sets", "empty", "language"] {
+            let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new() };
+            let mut h: App = Harness::builder().with_size(size).wgpu().build_eframe(|cc| PalcoApp::new(cc, launch));
+            crate::i18n::set_language(crate::i18n::PORTUGUESE);
+            let a = h.state_mut();
+            a.lib = Library::seeded();
+            a.lib.settings.language = crate::i18n::PORTUGUESE;
+            let long = a.lib.add_song("Uma canção com um título mesmo muito comprido que não cabe\nUm artista, outro artista e ainda mais outro artista convidado\nKey: F#m\nKeywords: Casamento, Baile, Entrada, Muito lenta\n\n[F#m]la\n".into());
+            a.lib.sets[0].songs.push(long);
+            a.lib.sets[2].songs.push(long);
+            a.open_song(long, 1.);
+            a.active_set = Some(0);
+            a.set_pos = 3;
+            let ids: Vec<u64> = a.lib.songs.iter().map(|s| s.id).collect();
+            for (k, id) in ids.iter().enumerate() {
+                let title = library::song_title(a.lib.song(*id).unwrap());
+                a.lib.history.push(library::HistoryEntry { song: *id, title, at: 1_790_000_000 + k as u64 * 50_000, set: Some("Ensaio de domingo de manhã".into()) });
+            }
+            match shot {
+                "library" | "menu" => a.songs_open = true,
+                "set" | "pick" => (a.songs_open, a.songs_tab, a.set_view, a.set_pick) = (true, 1, Some(0), shot == "pick"),
+                "folder" => (a.songs_open, a.songs_tab, a.set_view) = (true, 3, Some(2)),
+                "sets" => (a.songs_open, a.songs_tab) = (true, 1),
+                "organizer" => a.panel = Some(Panel::Organizer),
+                "trash" => {
+                    a.lib.delete_song(long);
+                    a.lib.delete_song(ids[0]);
+                    a.current = None;
+                    a.active_set = None;
+                    a.panel = Some(Panel::Trash);
+                }
+                "history" => a.panel = Some(Panel::History),
+                "usage" => (a.panel, a.tools.period) = (Some(Panel::Usage), 3),
+                "profiles" => {
+                    a.lib.save_profile("Voz");
+                    a.lib.save_profile("Guitarra elétrica do Zé Manel (ensaios de quinta)");
+                    a.panel = Some(Panel::Profiles);
+                }
+                "replace" => (a.panel, a.tools.find, a.tools.with) = (Some(Panel::Replace), "a".into(), "b".into()),
+                "restore" => a.panel = Some(Panel::Restore),
+                "editor" => a.begin_edit(Some(long)),
+                "versions" => {
+                    for n in 0..3 {
+                        a.begin_edit(Some(long));
+                        a.editor_text += &format!("mais {n}\n");
+                        a.save_editor(0.);
+                    }
+                    a.begin_edit(Some(long));
+                }
+                "delete" => a.panel = Some(Panel::ConfirmDelete(long)),
+                "empty" => {
+                    a.lib = Library { settings: a.lib.settings.clone(), ..Default::default() };
+                    a.current = None;
+                    a.active_set = None;
+                    a.songs_open = true;
+                }
+                _ => a.ask_language = true,
+            }
+            h.run_steps(6);
+            if shot == "menu" {
+                menu(&mut h, "Nascer do Dia");
+            }
+            if shot == "versions" {
+                tap(&mut h, "Versões");
+                h.run_steps(4);
+            }
+            h.render().unwrap().save(dir.join(format!("{s}-{shot}.png"))).unwrap();
+        }
+    }
+}

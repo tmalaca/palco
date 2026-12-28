@@ -13,11 +13,32 @@ pub(crate) struct Above {
     units: Vec<above::Unit>,
     /// the song text it was made from
     of: Option<String>,
+    /// drawn at least once since the editor was opened
+    drawn: bool,
+}
+
+/// The editor's text box, whichever way the chords are shown.
+fn box_id() -> Id {
+    Id::new("editor-text")
+}
+
+/// Write `ins` where the cursor is, or at the end when there is none yet. Between brackets,
+/// the cursor stays inside them.
+fn insert_at_cursor(ctx: &egui::Context, text: &mut String, ins: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let mut state = egui::text_edit::TextEditState::load(ctx, box_id()).unwrap_or_default();
+    let end = text.chars().count();
+    let at = state.cursor.char_range().map_or(end, |r| r.primary.index.max(r.secondary.index).min(end));
+    text.insert_str(text.char_indices().nth(at).map_or(text.len(), |c| c.0), ins);
+    let inside = usize::from(matches!(ins, "[]" | "()"));
+    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at + ins.chars().count() - inside))));
+    state.store(ctx, box_id());
+    ctx.memory_mut(|m| m.request_focus(box_id()));
 }
 
 impl Above {
-    /// The text box. The song in `song` keeps its [chords].
-    fn show(&mut self, ui: &mut Ui, song: &mut String) {
+    /// The text box, after writing `ins` in it. The song in `song` keeps its [chords].
+    fn show(&mut self, ui: &mut Ui, song: &mut String, ins: Option<&str>) {
         if self.of.as_ref() != Some(song) {
             self.units = above::units(song);
             self.text = above::view_text(&self.units);
@@ -35,9 +56,12 @@ impl Above {
             ui.fonts(|f| f.layout_job(job))
         };
         let before = self.text.clone();
+        if let Some(ins) = ins {
+            insert_at_cursor(ui.ctx(), &mut self.text, ins);
+        }
         egui::ScrollArea::horizontal().id_salt("editor_above").show(ui, |ui| {
             let width = ui.available_width();
-            ui.add(egui::TextEdit::multiline(&mut self.text).margin(FIELD_MARGIN).font(FontId::monospace(15.0)).desired_width(width).desired_rows(22).code_editor().layouter(&mut layouter));
+            ui.add(egui::TextEdit::multiline(&mut self.text).id(box_id()).margin(FIELD_MARGIN).font(FontId::monospace(15.0)).desired_width(width).desired_rows(22).code_editor().layouter(&mut layouter));
         });
         if self.text != before {
             above::keep_in_place(&before, &mut self.text);
@@ -64,7 +88,12 @@ impl PalcoApp {
     pub(super) fn editor_panel(&mut self, ui: &mut Ui, now: f64) {
         let start = self.editor_text.clone();
         self.revisions(ui);
+        if !std::mem::replace(&mut self.editor_above.drawn, true) {
+            // the cursor of the song edited before says nothing about this one
+            ui.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(box_id()));
+        }
         let mut undone = false;
+        let mut insert = None;
         let above = self.lib.settings.editor_chords_above;
         // with the chords as boxes, the only text box is the one for a chord's name
         let keys = !self.editor_drag || !ui.ctx().wants_keyboard_input();
@@ -74,7 +103,11 @@ impl PalcoApp {
             ui.add_space(8.0);
             for (label, ins) in [("[ ]", "[]"), (tr("Verso:"), tr("\nVerso:\n")), (tr("Refrão:"), tr("\nRefrão:\n")), (tr("Ponte:"), tr("\nPonte:\n")), ("Key:", "\nKey: "), ("( )", "()")] {
                 if !(above && ins == "[]") && ui.button(label).clicked() {
-                    self.editor_text.push_str(ins);
+                    if self.editor_drag {
+                        self.editor_text.push_str(ins);
+                    } else {
+                        insert = Some(ins);
+                    }
                 }
             }
             if !above && ui.button(tr("Converter acordes por cima")).on_hover_text(tr("Passa acordes escritos na linha de cima para dentro da letra")).clicked() {
@@ -97,7 +130,7 @@ impl PalcoApp {
             }
         });
         // typing in one go is one step; buttons, older versions and moved chords are steps of their own
-        let typing = !self.editor_drag && self.editor_text == start;
+        let typing = !self.editor_drag && insert.is_none() && self.editor_text == start;
         if self.editor_drag {
             let id = format!("editor{}", self.editor_song.as_ref().map_or(0, |s| s.0));
             egui::ScrollArea::both().id_salt("editor_drag").max_height((ui.ctx().screen_rect().height() - 320.0).max(200.0)).show(ui, |ui| {
@@ -107,9 +140,12 @@ impl PalcoApp {
                 });
             });
         } else if above {
-            self.editor_above.show(ui, &mut self.editor_text);
+            self.editor_above.show(ui, &mut self.editor_text, insert);
         } else {
-            ui.add(egui::TextEdit::multiline(&mut self.editor_text).margin(FIELD_MARGIN).font(FontId::monospace(15.0)).desired_width(f32::INFINITY).desired_rows(22).code_editor());
+            if let Some(ins) = insert {
+                insert_at_cursor(ui.ctx(), &mut self.editor_text, ins);
+            }
+            ui.add(egui::TextEdit::multiline(&mut self.editor_text).id(box_id()).margin(FIELD_MARGIN).font(FontId::monospace(15.0)).desired_width(f32::INFINITY).desired_rows(22).code_editor());
         }
         if !undone {
             self.editor_hist.watch(&start, &self.editor_text, now, typing.then_some("typing"));
