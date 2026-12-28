@@ -1,7 +1,6 @@
 //! Connections: band devices following a leader on the same WiFi
 //! (MobileSheets "Device Groups", "Let leader device load songs and
-//! setlists"; SongbookPro "Quick Connect", "Active devices"), MIDI (both apps:
-//! "MIDI Events", "Fired on song load", pedals) and the WebDAV copy of the
+//! setlists"; SongbookPro "Quick Connect", "Active devices") and the WebDAV copy of the
 //! library (SongbookPro "Backup & Sync", "Sync.WebDav").
 
 use super::leader::Leader;
@@ -67,18 +66,20 @@ pub(crate) struct ConnState {
     /// follower: the song on show, and the leader's text of it and transposition
     pub lead_key: Option<(u64, String, i32)>,
     // MIDI
-    midi_started: bool,
+    pub(super) midi_started: bool,
     #[cfg(not(target_os = "android"))]
-    midi_in: Vec<midir::MidiInputConnection<()>>,
+    pub(super) midi_in: Vec<midir::MidiInputConnection<()>>,
     #[cfg(not(target_os = "android"))]
-    midi_out: Vec<midir::MidiOutputConnection>,
-    midi_rx: Option<Receiver<Vec<u8>>>,
+    pub(super) midi_out: Vec<midir::MidiOutputConnection>,
+    pub(super) midi_rx: Option<Receiver<Vec<u8>>>,
     /// what would have gone out
     #[cfg(test)]
     pub midi_sent: Vec<Vec<u8>>,
     pub midi_devices: Vec<String>,
     pub midi_learn: u8, // 0 no, 1 next, 2 previous
     pub midi_last: String,
+    /// that a song has MIDI messages which are not sent was already said
+    pub(super) midi_told: bool,
     // cloud
     pub(super) cloud_rx: Option<Receiver<Result<CloudDone, String>>>,
     pub cloud_status: String,
@@ -91,6 +92,13 @@ pub(crate) struct ConnState {
     cloud_started: bool,
     /// the login could not be saved yet
     pub login_pending: bool,
+}
+
+impl ConnState {
+    /// The app is open: its first frame was drawn.
+    pub(super) fn opened(&self) -> bool {
+        self.cloud_started
+    }
 }
 
 pub(crate) enum CloudDone {
@@ -120,84 +128,6 @@ pub fn follow_transpose(leader: &str, leader_shift: i32, own: &str) -> i32 {
         (Some(l), Some(o)) if l != o => (l + leader_shift - o + 6).rem_euclid(12) - 6,
         _ => leader_shift,
     }
-}
-
-// ------------------------------------------------------------ MIDI messages
-
-/// MIDI messages of a song's "MIDI:" lines. Words: `PC5` program change
-/// (1-128), `CC7:100` control change, `MSB0` / `LSB1` bank select,
-/// `N60` note on+off, `@2` channel for what follows, or raw hex bytes `B0 07 64`.
-pub fn midi_messages(text: &str, channel: u8) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut ch = channel.clamp(1, 16) - 1;
-    for line in text.lines() {
-        let t = line.trim();
-        let body = if let Some((k, v)) = t.split_once(':') {
-            let k = k.trim().trim_start_matches('{').to_lowercase();
-            if k == "midi" { v.trim().trim_end_matches('}') } else { continue }
-        } else {
-            continue;
-        };
-        let words: Vec<&str> = body.split([' ', ',', ';']).filter(|w| !w.is_empty()).collect();
-        let mut i = 0;
-        while i < words.len() {
-            let w = words[i].to_uppercase();
-            let num = |p: &str| w.strip_prefix(p).and_then(|x| x.parse::<u32>().ok());
-            if let Some(c) = w.strip_prefix('@').and_then(|x| x.parse::<u8>().ok()) {
-                ch = c.clamp(1, 16) - 1;
-            } else if let Some(n) = num("PC") {
-                out.push(vec![0xC0 | ch, (n.clamp(1, 128) - 1) as u8]);
-            } else if let Some(rest) = w.strip_prefix("CC") {
-                if let Some((c, v)) = rest.split_once(':') {
-                    if let (Ok(c), Ok(v)) = (c.parse::<u8>(), v.parse::<u8>()) {
-                        out.push(vec![0xB0 | ch, c & 0x7F, v & 0x7F]);
-                    }
-                }
-            } else if let Some(n) = num("MSB") {
-                out.push(vec![0xB0 | ch, 0, (n & 0x7F) as u8]);
-            } else if let Some(n) = num("LSB") {
-                out.push(vec![0xB0 | ch, 32, (n & 0x7F) as u8]);
-            } else if let Some(n) = num("N") {
-                out.push(vec![0x90 | ch, (n & 0x7F) as u8, 100]);
-                out.push(vec![0x80 | ch, (n & 0x7F) as u8, 0]);
-            } else if w.len() == 2 && u8::from_str_radix(&w, 16).is_ok() {
-                // raw bytes: a status byte starts a message
-                let mut msg = Vec::new();
-                while i < words.len() && words[i].len() == 2 {
-                    let Ok(b) = u8::from_str_radix(words[i], 16) else { break };
-                    // a system exclusive message (F0) takes its own end (F7)
-                    let end = b == 0xF7 && msg.first() == Some(&0xF0);
-                    if b >= 0x80 && !msg.is_empty() && !end {
-                        break;
-                    }
-                    msg.push(b);
-                    i += 1;
-                    if end {
-                        break;
-                    }
-                }
-                if !msg.is_empty() {
-                    out.push(msg);
-                }
-                continue;
-            }
-            i += 1;
-        }
-    }
-    out
-}
-
-/// A number for "learn": note-on note, or controller number with value > 0.
-pub fn midi_trigger(msg: &[u8]) -> Option<u8> {
-    match msg {
-        [s, n, v, ..] if s & 0xF0 == 0x90 && *v > 0 => Some(*n),
-        [s, c, v, ..] if s & 0xF0 == 0xB0 && *v > 0 => Some(128 + (*c & 0x7F)),
-        _ => None,
-    }
-}
-
-fn trigger_name(t: u8) -> String {
-    if t >= 128 { crate::tf!("controlador {}", t - 128) } else { crate::tf!("nota {t}") }
 }
 
 /// Add a set package's songs (by text) and sets (by name) that are not here yet, as new
@@ -312,13 +242,7 @@ impl PalcoApp {
                     self.toast(tr("Para sincronizar ao abrir, carregue primeiro uma vez em \"Sincronizar\", nas definições da nuvem."), now);
                 }
             }
-            let channel = self.lib.settings.midi_channel;
-            if self.lib.settings.midi_next.is_some() || self.lib.settings.midi_prev.is_some() || self.lib.songs.iter().any(|s| !midi_messages(&s.text, channel).is_empty()) {
-                self.midi_start();
-            }
-            if let Some(song) = self.current_song() {
-                self.midi_song_opened(&song);
-            }
+            self.midi_at_start(now);
         }
     }
 
@@ -467,188 +391,6 @@ impl PalcoApp {
         }
         ui.label(RichText::new(crate::tf!("Este aparelho: {ip}")).size(12.0).color(DARK_LABEL));
         ui.label(RichText::new(tr("Mostra-se a música, a página, a meia página e a posição. As partituras em PDF têm de existir em cada aparelho (ou use a nuvem).")).size(12.0).color(DARK_LABEL));
-    }
-
-    // ------------------------------------------------------------ MIDI
-
-    pub(super) fn midi_start(&mut self) {
-        if self.conn.midi_started || self.shot_mode {
-            return;
-        }
-        self.conn.midi_started = true;
-        if cfg!(test) {
-            return; // no real device in a test
-        }
-        #[cfg(target_os = "android")]
-        {
-            if crate::ime::midi::start() {
-                self.conn.midi_devices = crate::ime::midi::devices();
-            } else {
-                self.conn.midi_devices = vec![tr("Este aparelho não tem MIDI").into()];
-            }
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            let (tx, rx) = channel::<Vec<u8>>();
-            self.conn.midi_rx = Some(rx);
-            let mut names = Vec::new();
-            if let Ok(probe) = midir::MidiInput::new("Palco") {
-                for p in probe.ports() {
-                    let name = probe.port_name(&p).unwrap_or_default();
-                    if let Ok(inp) = midir::MidiInput::new("Palco") {
-                        let tx = tx.clone();
-                        if let Ok(c) = inp.connect(&p, "palco-in", move |_, m, _| {
-                            let _ = tx.send(m.to_vec());
-                        }, ()) {
-                            names.push(crate::tf!("Entrada: {name}"));
-                            self.conn.midi_in.push(c);
-                        }
-                    }
-                }
-            }
-            if let Ok(probe) = midir::MidiOutput::new("Palco") {
-                for p in probe.ports() {
-                    let name = probe.port_name(&p).unwrap_or_default();
-                    if let Ok(out) = midir::MidiOutput::new("Palco") {
-                        if let Ok(c) = out.connect(&p, "palco-out") {
-                            names.push(crate::tf!("Saída: {name}"));
-                            self.conn.midi_out.push(c);
-                        }
-                    }
-                }
-            }
-            self.conn.midi_devices = names;
-        }
-    }
-
-    pub(super) fn midi_send(&mut self, msg: &[u8]) {
-        #[cfg(test)]
-        self.conn.midi_sent.push(msg.to_vec());
-        #[cfg(target_os = "android")]
-        crate::ime::midi::send(msg);
-        #[cfg(not(target_os = "android"))]
-        for c in &mut self.conn.midi_out {
-            let _ = c.send(msg);
-        }
-    }
-
-    /// A song opened: send its "MIDI:" messages (program changes...).
-    pub(super) fn midi_song_opened(&mut self, song: &Song) {
-        let msgs = midi_messages(&song.text, self.lib.settings.midi_channel);
-        // not while the app is still being made
-        if !msgs.is_empty() && self.conn.cloud_started {
-            self.midi_start();
-        }
-        if self.conn.midi_started {
-            msgs.iter().for_each(|m| self.midi_send(m));
-        }
-    }
-
-    pub(super) fn on_midi(&mut self, msg: &[u8], now: f64) {
-        let Some(t) = midi_trigger(msg) else { return };
-        self.conn.midi_last = trigger_name(t);
-        match self.conn.midi_learn {
-            1 => {
-                self.lib.settings.midi_next = Some(t);
-                // one pedal does one thing
-                self.lib.settings.midi_prev = self.lib.settings.midi_prev.filter(|p| *p != t);
-                self.conn.midi_learn = 0;
-                self.dirty = true;
-                self.toast(crate::tf!("Avançar: {}", trigger_name(t)), now);
-            }
-            2 => {
-                self.lib.settings.midi_prev = Some(t);
-                self.lib.settings.midi_next = self.lib.settings.midi_next.filter(|p| *p != t);
-                self.conn.midi_learn = 0;
-                self.dirty = true;
-                self.toast(crate::tf!("Recuar: {}", trigger_name(t)), now);
-            }
-            // The song behind the home screen is not being read.
-            _ if self.desk.mode == desk::Mode::Home => {}
-            _ => {
-                if Some(t) == self.lib.settings.midi_next {
-                    self.turn_or_scroll(1, now);
-                } else if Some(t) == self.lib.settings.midi_prev {
-                    self.turn_or_scroll(-1, now);
-                }
-            }
-        }
-    }
-
-    /// Like a page-turn pedal: pages in page/sheet view, else down (or up) the song, and at
-    /// its end the next (or previous) one.
-    fn turn_or_scroll(&mut self, dir: i32, now: f64) {
-        if self.sheet.active || self.page_mode_on() {
-            self.turn_page(dir, now);
-        } else if dir > 0 {
-            self.scroll_on(now);
-        } else if self.scroll_to.unwrap_or(self.scroll_offset) > 1.0 {
-            self.glide_by(-self.view_h * self.s().scroll_percentage);
-        } else {
-            self.step_song(-1, now);
-        }
-    }
-
-    pub(super) fn midi_panel(&mut self, ui: &mut Ui, now: f64) {
-        let _ = now;
-        self.midi_start();
-        group_label(ui, tr("Aparelhos"));
-        if ui.button(tr("Procurar outra vez")).clicked() {
-            self.conn.midi_started = false;
-            #[cfg(not(target_os = "android"))]
-            {
-                self.conn.midi_in.clear();
-                self.conn.midi_out.clear();
-            }
-            self.midi_start();
-        }
-        #[cfg(target_os = "android")]
-        if ui.button(tr("Ligar aparelhos MIDI Bluetooth emparelhados")).clicked() {
-            crate::ime::midi::bluetooth();
-            self.toast(tr("A ligar… (emparelhe primeiro nas definições de Bluetooth)"), now);
-        }
-        for d in &self.conn.midi_devices {
-            ui.label(d);
-        }
-        if self.conn.midi_devices.is_empty() {
-            ui.label(RichText::new(tr("Nenhum aparelho MIDI ligado (USB ou Bluetooth).")).color(DARK_LABEL));
-        }
-        group_label(ui, tr("Virar páginas com MIDI"));
-        card(ui, |ui| {
-            for (label, which, val) in [(tr("Avançar"), 1u8, self.lib.settings.midi_next), (tr("Recuar"), 2u8, self.lib.settings.midi_prev)] {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{label}: {}", val.map(trigger_name).unwrap_or_else(|| "—".into())));
-                    let learning = self.conn.midi_learn == which;
-                    if ui.button(if learning { tr("Carregue no pedal ou tecla…") } else { tr("Aprender") }).clicked() {
-                        self.conn.midi_learn = if learning { 0 } else { which };
-                    }
-                });
-            }
-            if !self.conn.midi_last.is_empty() {
-                ui.label(RichText::new(crate::tf!("Último recebido: {}", self.conn.midi_last)).size(12.0).color(DARK_LABEL));
-            }
-        });
-        group_label(ui, tr("Mensagens ao abrir a música"));
-        card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(tr("Canal"));
-                let mut c = self.lib.settings.midi_channel as i32;
-                if ui.add(egui::DragValue::new(&mut c).range(1..=16)).changed() {
-                    self.lib.settings.midi_channel = c as u8;
-                    self.dirty = true;
-                }
-            });
-            ui.label(RichText::new(tr("Escreva na música uma linha \"MIDI:\", por exemplo  MIDI: PC5  (programa 5),  MIDI: MSB0 LSB1 PC12,  MIDI: CC7:100  ou bytes  MIDI: C0 04. \"@2\" muda o canal.")).size(12.0).color(DARK_LABEL));
-            if let Some(song) = self.current_song() {
-                let msgs = midi_messages(&song.text, self.lib.settings.midi_channel);
-                ui.label(crate::tf!("Esta música envia {} mensagem(ns).", msgs.len()));
-                if !msgs.is_empty() && ui.button(tr("Enviar agora")).clicked() {
-                    for m in msgs {
-                        self.midi_send(&m);
-                    }
-                }
-            }
-        });
     }
 
     // ------------------------------------------------------------ cloud
@@ -862,23 +604,6 @@ mod tests {
         let got = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the message");
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         assert_eq!((got.title.as_str(), got.transpose), ("Uma", 3));
-    }
-
-    #[test]
-    fn midi_lines() {
-        let t = "Song\nMIDI: PC5 CC7:100\n{midi: @2 MSB0 LSB1 PC12}\nMidi: C0 04 B0 07 64\nVerse:\n";
-        let m = midi_messages(t, 1);
-        assert_eq!(m[0], vec![0xC0, 4]);
-        assert_eq!(m[1], vec![0xB0, 7, 100]);
-        assert_eq!(m[2], vec![0xB1, 0, 0]);
-        assert_eq!(m[3], vec![0xB1, 32, 1]);
-        assert_eq!(m[4], vec![0xC1, 11]);
-        assert_eq!(m[5], vec![0xC0, 4]);
-        assert_eq!(m[6], vec![0xB0, 7, 100]);
-        assert_eq!(m.len(), 7);
-        assert_eq!(midi_trigger(&[0x90, 60, 90]), Some(60));
-        assert_eq!(midi_trigger(&[0x90, 60, 0]), None);
-        assert_eq!(midi_trigger(&[0xB0, 64, 127]), Some(192));
     }
 
     #[test]

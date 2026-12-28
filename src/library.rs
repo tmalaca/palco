@@ -179,6 +179,9 @@ pub struct Settings {
     pub midi_prev: Option<u8>,
     // MIDI channel 1-16 for messages sent when a song opens
     pub midi_channel: u8,
+    // send them, and also those of the system: only this device's person decides (`copy_lan`)
+    pub midi_songs: bool,
+    pub midi_sysex: bool,
     // WebDAV: folder address, user and password, sync at start
     pub cloud_url: String,
     pub cloud_user: String,
@@ -277,6 +280,8 @@ impl Default for Settings {
             midi_next: None,
             midi_prev: None,
             midi_channel: 1,
+            midi_songs: false,
+            midi_sysex: false,
             cloud_url: String::new(),
             cloud_user: String::new(),
             cloud_pass: String::new(),

@@ -1077,3 +1077,6 @@ o endereço não é válido: deve começar por https://	the address is not valid
 A pasta não existia no servidor e foi criada.	The folder was not on the server and was created.	Le dossier n'existait pas sur le serveur et a été créé.	La carpeta no existía en el servidor y se creó.
 O líder deixou de responder. A ligar outra vez a {}…	The leader stopped answering. Connecting again to {}…	Le meneur ne répond plus. Nouvelle connexion à {}…	El líder dejó de responder. Conectando otra vez a {}…
 Toque ou clique para ecrã inteiro	Tap or click for full screen	Touchez ou cliquez pour le plein écran	Toque o haga clic para pantalla completa
+Enviar as mensagens MIDI das músicas	Send the songs' MIDI messages	Envoyer les messages MIDI des chansons	Enviar los mensajes MIDI de las canciones
+Incluir mensagens de sistema (SysEx)	Include system messages (SysEx)	Inclure les messages système (SysEx)	Incluir mensajes de sistema (SysEx)
+Esta música tem mensagens MIDI. Para as enviar, ligue-as em Utilitários › MIDI.	This song has MIDI messages. To send them, turn them on in Utilities › MIDI.	Cette chanson a des messages MIDI. Pour les envoyer, activez-les dans Utilitaires › MIDI.	Esta canción tiene mensajes MIDI. Para enviarlos, actívelos en Utilidades › MIDI.

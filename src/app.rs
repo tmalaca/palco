@@ -23,6 +23,7 @@ mod leader;
 mod lyrics_only;
 mod media;
 mod metronome;
+mod midi;
 mod nets;
 mod panels;
 mod pcsync;

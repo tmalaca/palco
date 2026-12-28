@@ -759,7 +759,7 @@ impl PalcoApp {
         if self.player.as_ref().map(|p| p.drums_on()).unwrap_or(false) {
             self.update_drums(true);
         }
-        self.midi_song_opened(&song);
+        self.midi_song_opened(&song, now);
     }
 
     /// Pad on the key the song is played in.
