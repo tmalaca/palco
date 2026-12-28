@@ -390,6 +390,31 @@ fn choosing_a_key_is_heard_even_with_transposition_off() {
     assert!(find(&h, "A").is_some(), "{:?}", texts(&h));
 }
 
+#[test]
+fn the_pages_switch_leaves_stage_mode() {
+    let mut h = app();
+    open(&mut h, &long());
+    h.state_mut().lib.settings.stage_mode = true;
+    h.state_mut().style_tab = 2;
+    panel(&mut h, Panel::Style);
+    tap_text(&mut h, tr("Dividir a música em páginas pelas secções"));
+    assert!(h.state().s().page_mode && !h.state().s().stage_mode);
+}
+
+#[test]
+fn the_clock_shows_on_a_phone() {
+    let mut h = app();
+    open(&mut h, "Amor\nAna\n\n[G]la\n");
+    h.state_mut().lib.settings.show_clock = true;
+    for w in [360., 430., 800., 1280.] {
+        h.set_size(vec2(w, 780.));
+        h.run_steps(3);
+        let clock = texts(&h).into_iter().find(|t| t.0.len() >= 5 && t.0.as_bytes()[2] == b':' && t.0[..2].parse::<u32>().is_ok());
+        assert!(clock.is_some_and(|c| c.1.right() < w), "{w} points wide");
+        assert!(h.ctx.read_response(Id::new(("mb", Icon::Settings as u8))).is_some());
+    }
+}
+
 // ------------------------------------------------ order of the sections
 
 #[test]
@@ -451,6 +476,72 @@ fn a_drawing_is_made_on_the_page_it_is_shown_on() {
 
 // ------------------------------------------------ what already worked
 
+/// What is on the screen, as one number.
+fn look(h: &mut App) -> u64 {
+    use std::hash::{Hash, Hasher};
+    h.run_steps(10);
+    let mut x = std::collections::hash_map::DefaultHasher::new();
+    h.output().shapes.iter().for_each(|s| format!("{:?}", s.shape).hash(&mut x));
+    x.finish()
+}
+
+/// Each choice of Style and Utilities that is about the page changes the page.
+#[test]
+fn every_switch_changes_the_page() {
+    type Set = fn(&mut library::Settings);
+    let staff = "e|--0---3---|\nB|----1---1-|\nG|------0---|\n";
+    let text = format!("Amor\nAna\nKey: G\nTempo: 96\nTime: 3/4\nCapo: 2\nFlow: V1 R\n\nVerso 1:\n[G]la [Am]la la la\n{staff}\nRefrão:\n[C]lo [Ebm]lo\n\nPonte:\n[D]li\n");
+    let scroll: Set = |s| s.page_mode = false;
+    let pages: Set = |s| s.page_mode = true;
+    let cases: Vec<(&str, Set, Set)> = vec![
+        ("capo", scroll, |s| s.capo_enabled = true),
+        ("capo up", |s| { s.page_mode = false; s.capo_enabled = true }, |s| s.capo_modulates_down = false),
+        ("instrument", scroll, |s| s.instrument = 2),
+        ("sharps", scroll, |s| s.enharmonic = Enharmonic::Sharp),
+        ("inline", scroll, |s| s.chord_position = ChordPosition::Inline),
+        ("numbers", scroll, |s| s.chord_style = song::ChordStyle::Numeric),
+        ("roman", scroll, |s| s.chord_style = song::ChordStyle::Roman),
+        ("solfege", scroll, |s| s.chord_style = song::ChordStyle::Solfege),
+        ("decoration", scroll, |s| s.decoration = 1),
+        ("lowercase", scroll, |s| s.lowercase_minor = 1),
+        ("lowercase all", scroll, |s| s.lowercase_minor = 2),
+        ("colour", scroll, |s| s.chord_color = 2),
+        ("size", scroll, |s| s.font_scale = 1.3),
+        ("monospace", scroll, |s| s.monospace = true),
+        ("classic", scroll, |s| s.classic_font = true),
+        ("spacing", scroll, |s| s.line_spacing = 1.5),
+        ("light", scroll, |s| s.low_light = false),
+        ("metadata", scroll, |s| s.show_metadata = false),
+        ("notes", scroll, |s| s.show_notes = false),
+        ("clock", scroll, |s| s.show_clock = true),
+        ("flow", scroll, |s| s.follow_flow = false),
+        ("diagrams", scroll, |s| s.show_diagrams_bar = true),
+        ("diagrams for", |s| { s.page_mode = false; s.show_diagrams_bar = true }, |s| s.diagram_instrument = 2),
+        ("left-handed", |s| { s.page_mode = false; s.show_diagrams_bar = true }, |s| s.left_handed = true),
+        ("tabs", scroll, |s| s.show_tabs = false),
+        ("lyrics only", scroll, |s| s.show_mode = 1),
+        ("chords only", scroll, |s| s.show_mode = 2),
+        ("section colours", scroll, |s| s.section_colors = true),
+        ("bottom bar", scroll, |s| s.show_live_bar = true),
+        ("pages", scroll, |s| s.page_mode = true),
+        ("stage", scroll, |s| s.stage_mode = true),
+        ("columns", pages, |s| s.page_columns = 2),
+        ("one page", |s| { s.page_mode = true; s.font_scale = 2. }, |s| s.fit_page = true),
+        ("arrows", |s| { s.page_mode = true; s.font_scale = 2. }, |s| s.page_arrows = false),
+        ("language", |s| s.show_diagrams_bar = false, |s| s.language = 1),
+    ];
+    for (name, before, change) in cases {
+        let mut h = app();
+        let id = open(&mut h, &text);
+        h.state_mut().lib.song_mut(id).unwrap().notes = "devagar".into();
+        before(&mut h.state_mut().lib.settings);
+        let a = look(&mut h);
+        assert_eq!(a, look(&mut h), "{name}: still");
+        change(&mut h.state_mut().lib.settings);
+        assert_ne!(a, look(&mut h), "{name} changes nothing");
+    }
+}
+
 #[test]
 fn swipes_and_side_taps_turn_pages_and_change_song() {
     let mut h = app();
@@ -483,6 +574,30 @@ fn swipes_and_side_taps_turn_pages_and_change_song() {
     h.run_steps(2);
     swipe(&mut h, 350., 100.);
     assert_ne!(h.state().current, Some(id), "in one long page a swipe changes song");
+}
+
+#[test]
+fn the_view_and_size_menus_do_what_they_say() {
+    let mut h = app();
+    let id = open(&mut h, &long());
+    crate::i18n::set_language(h.state().lib.settings.language);
+    for (name, paged, stage) in [("Páginas", true, false), ("Palco", true, true), ("Rolar", false, false)] {
+        let at = h.ctx.read_response(Id::new("mb_view")).unwrap().rect.center();
+        tap(&mut h, at);
+        h.run_steps(3);
+        tap_text(&mut h, tr(name));
+        assert_eq!((h.state().s().page_mode, h.state().s().stage_mode), (paged, stage), "{name}");
+        assert!(h.state().view_menu.is_none());
+    }
+    let at = h.ctx.read_response(Id::new("mb_zoom")).unwrap().rect.center();
+    tap(&mut h, at);
+    h.run_steps(3);
+    tap_text(&mut h, "A+");
+    tap_text(&mut h, "A+");
+    assert_eq!(h.state().lib.song(id).unwrap().zoom.map(|z| (z * 10.).round()), Some(12.));
+    assert_eq!(h.state().s().font_scale, 1., "the other songs keep theirs");
+    tap_text(&mut h, tr("Repor 100%"));
+    assert_eq!(h.state().lib.song(id).unwrap().zoom, None);
 }
 
 #[test]
@@ -544,7 +659,191 @@ fn the_song_opens_scrolling_after_the_time_asked_for() {
     assert!(!h.state().auto.running && (h.state().scroll_offset - max).abs() < 1.);
 }
 
+#[test]
+fn what_is_chosen_survives_closing_the_app() {
+    let dir = std::env::temp_dir().join(format!("palco-reader-{}", crate::sync::new_uid()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = |dir: &Path| -> App {
+        let launch = Launch { data_dir: Some(dir.join("dados")), export_dir: Some(dir.join("copias")), login_file: None, screenshot: None, open: None, files: Vec::new() };
+        let mut h = Harness::builder().with_size(vec2(430.0, 900.0)).build_eframe(|cc| PalcoApp::new(cc, launch));
+        h.run_steps(3);
+        h
+    };
+    let mut h = start(&dir);
+    h.state_mut().ask_language = false;
+    let a = h.state_mut();
+    a.lib.settings.language_chosen = true;
+    let ids = a.lib.sets[0].songs.clone();
+    a.active_set = Some(0);
+    a.set_pos = 1;
+    a.open_song(ids[1], 1.);
+    a.set_current_transpose(3);
+    a.set_song_zoom(1.4);
+    a.edit_meta("Capo", "4");
+    a.lib.settings.stage_mode = true;
+    a.lib.settings.scroll_percentage = 0.5;
+    a.dirty = true;
+    h.run_steps(12);
+    h.state_mut().save_before_leaving();
+    drop(h);
+    let h = start(&dir);
+    let a = h.state();
+    assert_eq!((a.current, a.active_set, a.set_pos), (Some(ids[1]), Some(0), 1), "the set goes on where it was");
+    let s = a.current_song().unwrap();
+    assert_eq!((a.song_transpose(&s), s.transpose, s.zoom, a.meta_of(&s).capo), (3, 0, Some(1.4), Some(4)));
+    assert!(a.s().stage_mode && a.s().scroll_percentage == 0.5);
+    drop(h);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "draws pictures to look at: PALCO_SHOTS=<folder>"]
+fn screens_to_look_at() {
+    let long = "Uma canção de título comprido\nBanda Exemplo e Convidados\nKey: F#m\nTempo: 120\nTime: 4/4\nCapo: 2\nDuration: 3:20\n\nPrimeira Parte Instrumental:\n[F#m] [G]\n\nVerso 1:\n[C]Uma noite de [G]verão, misericordiosamente\n{c: Devagar, com o baixo a entrar só na segunda vez e a guitarra a fechar}\n[Am]e a guitarra à es[F]pera\n\nRefrão:\n[C]Canta [G]comigo\n\nVerso 2:\n[Am]De[F]pois\n";
+    for (w, hh, n) in [(360., 780., "phone"), (1280., 800., "desk")] {
+        let mut h = Harness::builder().with_size(vec2(w, hh)).wgpu().build_eframe(|cc| PalcoApp::new(cc, Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new() }));
+        h.run_steps(3);
+        open(&mut h, long);
+        h.state_mut().lib.settings.capo_enabled = true;
+        h.state_mut().lib.settings.show_clock = true;
+        h.run_steps(4);
+        shot(&mut h, &format!("{n}-scroll"));
+        tap(&mut h, pos2(w / 2., hh / 2.));
+        shot(&mut h, &format!("{n}-full"));
+        h.run_steps(16);
+        shot(&mut h, &format!("{n}-full-later"));
+        h.state_mut().full_screen = false;
+        h.state_mut().lib.settings.font_scale = 1.6;
+        h.run_steps(4);
+        shot(&mut h, &format!("{n}-big"));
+        h.state_mut().lib.settings.font_scale = 1.0;
+        h.state_mut().desk.mode = desk::Mode::Live;
+        for p in 0..3 {
+            h.state_mut().page = p;
+            h.run_steps(8);
+            shot(&mut h, &format!("{n}-live{p}"));
+        }
+        h.state_mut().desk.mode = desk::Mode::Read;
+        for (p, s, k) in [(Panel::Style, 0, "style0"), (Panel::Style, 1, "style1"), (Panel::Style, 2, "style2"), (Panel::Playback, 0, "playback"), (Panel::Pedals, 0, "pedals"), (Panel::Flow, 0, "flow"), (Panel::Diagrams, 0, "diagrams"), (Panel::Utilities, 0, "utilities")] {
+            if n == "phone" {
+                h.set_size(vec2(w, 1700.));
+            }
+            h.state_mut().panel = Some(p);
+            h.state_mut().style_tab = s;
+            h.run_steps(6);
+            shot(&mut h, &format!("{n}-{k}"));
+        }
+    }
+}
+
 // ------------------------------------------------ panels, bars and turning the device
+
+#[test]
+fn every_row_of_utilities_does_something() {
+    let mut h = app();
+    let rows = [
+        ("Nova música", Panel::Editor), ("Nova música só com a letra (sem acordes)", Panel::LyricsOnly), ("Editar música atual", Panel::Editor), ("Importar da internet", Panel::WebImport),
+        ("Ficheiros desta música (partitura, áudio)", Panel::Attachments), ("Importar texto", Panel::Import), ("Computador e tablet (sincronizar e controlar)", Panel::Sync),
+        ("Ligar à banda (líder e seguidores)", Panel::Band), ("MIDI", Panel::Midi), ("Nuvem (WebDAV / Nextcloud)", Panel::Cloud), ("Procurar e substituir em todas as músicas", Panel::Replace),
+        ("Mais tocadas / relatório CCLI", Panel::Usage), ("Perfis de definições (voz, guitarra…)", Panel::Profiles), ("Preferências de estilo", Panel::Style), ("Organizador", Panel::Organizer),
+        ("Partilhar", Panel::Share), ("Reprodução", Panel::Playback), ("Gerador de notas", Panel::Tones), ("Diagramas de acordes", Panel::Diagrams), ("Ordem das secções (Flow)", Panel::Flow),
+        ("Pedais", Panel::Pedals), ("Anotações", Panel::Annotations), ("Projetor (letra num ecrã ou TV)", Panel::Video), ("Restaurar cópia / importar ficheiros", Panel::Restore),
+        ("Histórico de atuações", Panel::History), ("Reciclagem", Panel::Trash), ("Acerca", Panel::About),
+    ];
+    for (label, to) in rows {
+        panel(&mut h, Panel::Utilities);
+        tap_text(&mut h, tr(label));
+        assert!(h.state().panel == Some(to), "{label} opens {:?}", h.state().panel);
+    }
+    type Get = fn(&library::Settings) -> bool;
+    let switches: [(&str, Get); 10] = [
+        ("Modo de pouca luz", |s| s.low_light), ("Barra de baixo (secções e posição)", |s| s.show_live_bar), ("Barra de acentos ao escrever (ç, ã, é…)", |s| s.accent_bar),
+        ("Mostrar a música seguinte na barra de baixo", |s| s.show_next_song), ("Reabrir o alinhamento ao iniciar", |s| s.resume_set), ("Diagramas de acordes para canhotos", |s| s.left_handed),
+        ("Ignorar \"The\" ao ordenar", |s| s.strip_the), ("Numerar músicas nos alinhamentos", |s| s.set_show_numbers), ("Cópia de segurança automática semanal", |s| s.auto_backup),
+        ("Modo de pouca luz", |s| s.low_light),
+    ];
+    for (label, get) in switches {
+        panel(&mut h, Panel::Utilities);
+        let was = get(h.state().s());
+        tap_text(&mut h, tr(label));
+        assert_ne!(get(h.state().s()), was, "{label}");
+    }
+}
+
+#[test]
+fn the_metronome_does_what_its_panel_says() {
+    let mut h = app();
+    open(&mut h, "Amor\nAna\nTempo: 90\nTime: 3/4\n\n[G]la\n");
+    assert_eq!((h.state().metro.bpm, h.state().metro.beats_per_bar), (90., 3));
+    panel(&mut h, Panel::Playback);
+    tap_beside(&mut h, "+", "BPM");
+    assert_eq!(h.state().metro.bpm, 91.);
+    tap_beside(&mut h, "6/8", "4/4"); // there is a drum rhythm of the same name
+    assert_eq!(h.state().metro.beats_per_bar, 6);
+    tap_text(&mut h, tr("Guardar BPM e compasso na música"));
+    let m = song::parse(&text_of(&h)).meta;
+    assert_eq!((m.tempo, m.time), (Some(91.), Some((6, 8))));
+    // the tempo tapped
+    let at = find(&h, tr("Marcar o ritmo")).unwrap().center();
+    let mut times = Vec::new();
+    for _ in 0..4 {
+        times.push(time(&h));
+        tap(&mut h, at);
+    }
+    assert_eq!(h.state().metro.bpm, (180. / (times[3] - times[0]) as f32).round());
+    h.state_mut().panel = None;
+    h.state_mut().lib.settings.metronome_timeout = 60;
+    key(&mut h, Key::M);
+    assert!(h.state().metro.running);
+    let t0 = time(&h);
+    while time(&h) - t0 < 61. {
+        h.run_steps(10);
+    }
+    assert!(!h.state().metro.running, "stops by itself after a minute");
+}
+
+#[test]
+fn the_bottom_bar_follows_the_set() {
+    let mut h = app();
+    let a = h.state_mut();
+    let ids: Vec<u64> = ["Z", "Y", "X"].iter().map(|t| a.lib.add_song(format!("{t}\nAna\nKey: C\n\n{}", long().split_once("1:00\n\n").unwrap().1))).collect();
+    let other = a.lib.add_song("Fora\nAna\n\nla\n".into());
+    let si = a.lib.push_set("Concerto", false, ids.clone());
+    a.active_set = Some(si);
+    a.set_pos = 0;
+    a.desk.mode = desk::Mode::Read;
+    a.lib.settings.show_next_song = true;
+    a.open_song(ids[0], 1.);
+    for (w, wide) in [(360., false), (1280., true)] {
+        h.set_size(vec2(w, 780.));
+        h.run_steps(4);
+        assert_eq!(find(&h, &crate::tf!("A seguir: {t}", t = "Y (C)")).is_some(), wide, "{w}");
+        tap_text(&mut h, "›");
+        assert_eq!((h.state().current, h.state().set_pos), (Some(ids[1]), 1));
+        tap_text(&mut h, "‹");
+        assert_eq!((h.state().current, h.state().set_pos), (Some(ids[0]), 0));
+        // the button of a part goes there, in the long page and in pages
+        for paged in [false, true] {
+            h.state_mut().lib.settings.page_mode = paged;
+            h.run_steps(4);
+            tap_text(&mut h, "V2");
+            h.run_steps(8);
+            let v = find(&h, "Verso 2").unwrap();
+            assert!(v.top() > 50. && v.bottom() < 700., "{w} {paged}: {v:?}");
+            h.state_mut().page = 0;
+            h.state_mut().set_scroll = Some(0.);
+            h.run_steps(2);
+        }
+        h.state_mut().lib.settings.page_mode = false;
+    }
+    // a song from outside, and back to the set
+    h.state_mut().pause_set();
+    h.state_mut().open_song(other, 1.);
+    h.run_steps(4);
+    let back = texts(&h).into_iter().find(|t| t.0.contains("Concerto")).expect("the way back to the set").1;
+    tap(&mut h, back.center());
+    assert_eq!((h.state().active_set, h.state().current), (Some(si), Some(ids[0])));
+}
 
 #[test]
 fn turning_the_device_keeps_the_place() {

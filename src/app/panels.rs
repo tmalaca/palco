@@ -259,7 +259,7 @@ impl PalcoApp {
                 self.toast(tr("Guardado na música"), now);
             }
             ui.label(
-                RichText::new(tr("O metrónomo pisca na barra de menus e na barra inferior: verde-água no 1.º tempo, cinzento nos outros."))
+                RichText::new(tr("O metrónomo pisca na barra de menus e na barra inferior: mais forte no 1.º tempo."))
                     .size(12.0)
                     .color(DARK_LABEL),
             );
@@ -346,11 +346,12 @@ impl PalcoApp {
     fn pedals_panel(&mut self, ui: &mut Ui) {
         ui.label(tr("Pedais Bluetooth e teclados funcionam como teclas. Ligue o pedal ao telemóvel e use:"));
         ui.add_space(6.0);
+        let paged = self.page_mode_on();
         for (k, a) in [
             (tr("Page Down · Espaço · ↓"), tr("Avançar página")),
             (tr("Page Up · ↑"), tr("Recuar página")),
-            ("→", tr("Música seguinte")),
-            ("←", tr("Música anterior")),
+            ("→", if paged { tr("Avançar página") } else { tr("Música seguinte") }),
+            ("←", if paged { tr("Recuar página") } else { tr("Música anterior") }),
             ("Home / End", tr("Início / fim")),
             ("M", tr("Metrónomo")),
             ("A", tr("Rolagem automática")),
@@ -362,13 +363,17 @@ impl PalcoApp {
         }
         group_label(ui, tr("Deslocamento por toque"));
         let mut p = self.lib.settings.scroll_percentage;
-        ui.add(egui::Slider::new(&mut p, 0.25..=1.0).text(tr("do ecrã")).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+        ui.add_enabled(!paged, egui::Slider::new(&mut p, 0.25..=1.0).text(tr("do ecrã")).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
         if p != self.lib.settings.scroll_percentage {
             self.lib.settings.scroll_percentage = p;
             self.dirty = true;
         }
         ui.label(
-            RichText::new(tr("Também pode tocar no quarto de cima ou de baixo da página para recuar ou avançar, e no meio para ecrã inteiro."))
+            RichText::new(if paged {
+                tr("Também pode tocar no lado esquerdo ou direito da página para recuar ou avançar, e no meio para ecrã inteiro.")
+            } else {
+                tr("Também pode tocar no quarto de cima ou de baixo da página para recuar ou avançar, e no meio para ecrã inteiro.")
+            })
                 .size(12.0)
                 .color(DARK_LABEL),
         );
@@ -435,6 +440,9 @@ impl PalcoApp {
         }
         if toggle_row(ui, tr("Mostrar a música seguinte na barra de baixo"), &mut self.lib.settings.show_next_song) {
             self.dirty = true;
+        }
+        if safe_rect(ui.ctx()).width() < bars::NEXT_SONG_W {
+            ui.label(RichText::new(tr("Precisa de um ecrã mais largo do que este. No modo Palco, a seguinte aparece sempre em baixo.")).size(12.0).color(DARK_LABEL));
         }
         if toggle_row(ui, tr("Reabrir o alinhamento ao iniciar"), &mut self.lib.settings.resume_set) {
             self.dirty = true;
@@ -576,6 +584,7 @@ impl PalcoApp {
                 });
             }
             2 => {
+                let own_size = self.current_song().and_then(|s| s.zoom).map(|z| (z * 100.0).round());
                 let st = &mut self.lib.settings;
                 group_label(ui, tr("Tamanho do texto"));
                 ui.horizontal(|ui| {
@@ -587,6 +596,9 @@ impl PalcoApp {
                         st.font_scale = (st.font_scale + 0.1).min(2.0);
                     }
                 });
+                if let Some(own) = own_size {
+                    ui.label(RichText::new(crate::tf!("Esta música tem o seu próprio tamanho ({own}%): mude-o na lupa da barra de cima.")).size(12.5).color(DARK_LABEL));
+                }
                 group_label(ui, tr("Tipo de letra"));
                 let mut f = if st.monospace { 2 } else if st.classic_font { 1 } else { 0 };
                 segmented(ui, &[tr("Moderna"), tr("Clássica"), tr("Monoespaçada")], &mut f, w);
@@ -602,19 +614,21 @@ impl PalcoApp {
                     ui.label(RichText::new(tr("A secção enche o ecrã dentro de uma caixa e a seguinte aparece em baixo; toque nos lados, deslize ou use o pedal para mudar. Com o projetor ligado, ele acompanha a secção.")).size(12.5).color(DARK_LABEL));
                 }
                 group_label(ui, tr("Páginas"));
-                toggle_row(ui, tr("Dividir a música em páginas pelas secções"), &mut st.page_mode);
+                if toggle_row(ui, tr("Dividir a música em páginas pelas secções"), &mut st.page_mode) {
+                    st.stage_mode = false; // or it would change nothing on the screen
+                }
                 if st.page_mode {
                     ui.label(RichText::new(tr("Cada secção (intro, verso, refrão…) fica inteira numa página; deslize ou toque nos lados para mudar de página.")).size(12.5).color(DARK_LABEL));
                     group_label(ui, tr("Colunas por página"));
                     segmented(ui, &[tr("Auto"), "1", "2", "3"], &mut st.page_columns, w);
                     toggle_row(ui, tr("Ajustar a música a uma só página"), &mut st.fit_page);
-                    toggle_row(ui, tr("Setas suaves para virar a página"), &mut st.page_arrows);
-                    group_label(ui, tr("Partituras (PDF e imagens)"));
-                    toggle_row(ui, tr("Duas páginas lado a lado no ecrã deitado"), &mut st.sheet_two_pages);
-                    toggle_row(ui, tr("Virar meia página de cada vez"), &mut st.half_page);
-                    toggle_row(ui, tr("Cortar as margens brancas"), &mut st.sheet_crop);
-                    toggle_row(ui, tr("Inverter as cores com pouca luz"), &mut st.sheet_invert);
                 }
+                toggle_row(ui, tr("Setas suaves para virar a página"), &mut st.page_arrows);
+                group_label(ui, tr("Partituras (PDF e imagens)"));
+                toggle_row(ui, tr("Duas páginas lado a lado no ecrã deitado"), &mut st.sheet_two_pages);
+                toggle_row(ui, tr("Virar meia página de cada vez"), &mut st.half_page);
+                toggle_row(ui, tr("Cortar as margens brancas"), &mut st.sheet_crop);
+                toggle_row(ui, tr("Inverter as cores com pouca luz"), &mut st.sheet_invert);
             }
             _ => {
                 let st = &mut self.lib.settings;
