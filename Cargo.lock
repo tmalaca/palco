@@ -3938,7 +3938,7 @@ dependencies = [
 
 [[package]]
 name = "palco"
-version = "0.7.3-beta.1"
+version = "0.7.3-beta.2"
 dependencies = [
  "chrono",
  "cpal",
