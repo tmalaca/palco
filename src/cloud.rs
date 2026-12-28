@@ -24,6 +24,9 @@ fn b64(input: &[u8]) -> String {
 const MAX_LIBRARY: u64 = 64 << 20;
 const MAX_FILE: u64 = 300 << 20;
 
+/// Longest silence of the server.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// When a file may be written.
 enum OnlyIf {
     Always,
@@ -36,6 +39,7 @@ enum OnlyIf {
 pub struct Dav {
     base: String,
     auth: String,
+    pub(crate) patience: std::time::Duration,
 }
 
 impl Dav {
@@ -46,55 +50,93 @@ impl Dav {
         if !base.ends_with('/') {
             base.push('/');
         }
-        Dav { base, auth: format!("Basic {}", b64(login.as_bytes())) }
+        Dav { base, auth: format!("Basic {}", b64(login.as_bytes())), patience: PATIENCE }
     }
 
-    fn agent() -> ureq::Agent {
-        ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(60)).build()
+    fn agent(&self) -> ureq::Agent {
+        // for each piece, not for the whole: a big file on a slow line takes its time.
+        // Redirects are not followed: a PUT would become a GET and count as sent, and a
+        // login page would be kept as a sheet.
+        ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(30)).timeout_read(self.patience).timeout_write(self.patience).redirects(0).build()
+    }
+
+    fn ask(&self, method: &str, name: &str) -> ureq::Request {
+        self.agent().request(method, &format!("{}{}", self.base, name)).set("Authorization", &self.auth)
     }
 
     fn put(&self, name: &str, body: &[u8], only_if: OnlyIf) -> Result<(), String> {
-        let req = Self::agent().put(&format!("{}{}", self.base, name)).set("Authorization", &self.auth);
+        let req = self.ask("PUT", name);
         let req = match &only_if {
             OnlyIf::Always => req,
             OnlyIf::Missing => req.set("If-None-Match", "*"),
             OnlyIf::Still(tag) => req.set("If-Match", tag),
         };
-        match req.send_bytes(body) {
-            Ok(_) => Ok(()),
-            Err(ureq::Error::Status(412, _)) => Err(tr("outro aparelho enviou alterações ao mesmo tempo. Sincronize outra vez.").into()),
-            Err(e) => Err(e.to_string()),
-        }
+        taken(req.send_bytes(body)).map(drop).map_err(|e| e.text)
     }
 
     /// The file and its version tag, if the server gives one that can be used in `put`.
     fn get(&self, name: &str, max: u64) -> Result<Option<(Vec<u8>, OnlyIf)>, String> {
-        match Self::agent().get(&format!("{}{}", self.base, name)).set("Authorization", &self.auth)
-            // compressed answers may carry another tag, which `put` could not use
-            .set("Accept-Encoding", "identity")
-            .call()
-        {
+        // compressed answers may carry another tag, which `put` could not use
+        match taken(self.ask("GET", name).set("Accept-Encoding", "identity").call()) {
             Ok(r) => {
                 let tag = r.header("ETag").filter(|t| !t.starts_with("W/")).map(|t| OnlyIf::Still(t.to_string())).unwrap_or(OnlyIf::Always);
                 let mut v = Vec::new();
-                r.into_reader().take(max + 1).read_to_end(&mut v).map_err(|e| e.to_string())?;
+                r.into_reader().take(max + 1).read_to_end(&mut v).map_err(no_answer)?;
                 if v.len() as u64 > max {
                     return Err(crate::tf!("ficheiro demasiado grande: {name}"));
                 }
                 Ok(Some((v, tag)))
             }
-            Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(e.to_string()),
+            Err(e) if e.code == 404 => Ok(None),
+            Err(e) => Err(e.text),
         }
     }
 
     fn exists(&self, name: &str) -> bool {
-        Self::agent().head(&format!("{}{}", self.base, name)).set("Authorization", &self.auth).call().is_ok()
+        taken(self.ask("HEAD", name).call()).is_ok()
     }
 
-    fn mkcol(&self, name: &str) {
-        let _ = Self::agent().request("MKCOL", &format!("{}{}", self.base, name)).set("Authorization", &self.auth).call();
+    /// True when the folder was not there and now is.
+    fn mkcol(&self, name: &str) -> bool {
+        taken(self.ask("MKCOL", name).call()).is_ok_and(|r| r.status() == 201)
     }
+}
+
+/// Why the server did not do it. `code` is 0 when it did not answer.
+struct Refusal {
+    code: u16,
+    text: String,
+}
+
+fn no_answer(e: impl std::fmt::Display) -> String {
+    crate::tf!("o servidor não respondeu: confirme a rede e o endereço ({e})")
+}
+
+/// The answer, if the server did what was asked; if not, why, in the person's words.
+fn taken(r: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, Refusal> {
+    let (code, text) = match r {
+        Ok(r) if r.status() < 300 => return Ok(r),
+        Ok(r) => (r.status(), crate::tf!("o servidor mudou de endereço para {}: escreva esse", r.header("Location").unwrap_or("?"))),
+        Err(ureq::Error::Status(code, _)) => {
+            let text = match code {
+                401 => tr("o utilizador ou a palavra-passe não estão certos").into(),
+                403 => tr("sem permissão para escrever ou ler nesta pasta").into(),
+                404 | 409 => tr("a pasta não existe no servidor: confirme o endereço").into(),
+                405 | 501 => tr("este endereço não é uma pasta WebDAV").into(),
+                412 => tr("outro aparelho enviou alterações ao mesmo tempo. Sincronize outra vez.").into(),
+                413 | 507 => tr("não há espaço no servidor").into(),
+                500.. => crate::tf!("o servidor está com problemas ({code}): tente mais tarde"),
+                _ => crate::tf!("o servidor recusou ({code})"),
+            };
+            (code, text)
+        }
+        // never the address: it may have a login inside
+        Err(ureq::Error::Transport(t)) => match t.kind() {
+            ureq::ErrorKind::InvalidUrl | ureq::ErrorKind::UnknownScheme => (0, tr("o endereço não é válido: deve começar por https://").into()),
+            _ => (0, no_answer(std::error::Error::source(&t).map(|s| s.to_string()).or(t.message().map(str::to_string)).unwrap_or_default())),
+        },
+    };
+    Err(Refusal { code, text })
 }
 
 const CLOUD_FILE: &str = "palco-biblioteca.json";
@@ -116,6 +158,8 @@ fn library(dav: &Dav) -> Result<Option<(Library, OnlyIf)>, String> {
 /// holds now.
 pub struct Sent {
     pub files: usize,
+    /// the folder was not on the server and was made
+    pub made_folder: bool,
     pub failed: Vec<String>,
     pub versions: sync::Versions,
 }
@@ -124,6 +168,7 @@ pub struct Sent {
 /// Refused when the cloud has changes this device has not brought in.
 pub fn send(dav: &Dav, lib: &Library) -> Result<Sent, String> {
     let mut lib = lib.clone();
+    let mut made_folder = false;
     let only_if = match library(dav)? {
         Some((cloud, _)) if sync::cloud_is_ahead(&lib, &cloud) => {
             return Err(tr("a nuvem tem alterações que este aparelho ainda não tem. Use \"Sincronizar\".").into());
@@ -133,7 +178,10 @@ pub fn send(dav: &Dav, lib: &Library) -> Result<Sent, String> {
             sync::learn_deletions(&mut lib, &cloud);
             tag
         }
-        None => OnlyIf::Missing,
+        None => {
+            made_folder = dav.mkcol("");
+            OnlyIf::Missing
+        }
     };
     // files first: whoever gets the library finds them there. One the server does not take
     // (too large, no room) must not hold back the songs.
@@ -153,13 +201,14 @@ pub fn send(dav: &Dav, lib: &Library) -> Result<Sent, String> {
     }
     let json = serde_json::to_vec_pretty(&lib.without_secrets()).map_err(|e| e.to_string())?;
     dav.put(CLOUD_FILE, &json, only_if)?;
-    Ok(Sent { files, failed, versions: sync::versions(&lib) })
+    Ok(Sent { files, made_folder, failed, versions: sync::versions(&lib) })
 }
 
 /// Download the library, and into `dir` the attached files missing there. Also returns
-/// the names of the files that did not come (the next sync tries again).
-pub fn get(dav: &Dav, dir: &Path) -> Result<(Library, Vec<String>), String> {
-    let (lib, _) = library(dav)?.ok_or(tr("ainda não há biblioteca na nuvem"))?;
+/// the names of the files that did not come (the next sync tries again). `None`: the cloud
+/// has no library yet.
+pub fn get(dav: &Dav, dir: &Path) -> Result<Option<(Library, Vec<String>)>, String> {
+    let Some((lib, _)) = library(dav)? else { return Ok(None) };
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut failed = Vec::new();
     for f in lib.songs.iter().flat_map(|s| &s.files) {
@@ -175,7 +224,7 @@ pub fn get(dav: &Dav, dir: &Path) -> Result<(Library, Vec<String>), String> {
             failed.push(f.name.clone());
         }
     }
-    Ok((lib, failed))
+    Ok(Some((lib, failed)))
 }
 
 #[cfg(test)]
@@ -289,7 +338,7 @@ mod tests {
         let sent = send(&dav, &a).unwrap();
         assert_eq!((sent.files, sent.failed), (1, vec!["enorme.pdf".to_string()]));
         // the other device gets the song and the file that went
-        let (cloud, failed) = get(&dav, &d.join("b")).unwrap();
+        let (cloud, failed) = get(&dav, &d.join("b")).unwrap().unwrap();
         assert_eq!(failed, ["enorme.pdf"]);
         let mut b = Library::default();
         sync::merge(&mut b, &cloud, &d.join("b"));
@@ -306,7 +355,7 @@ mod tests {
         let mut b = Library::default();
         b.add_song("Dois\n".into());
         assert!(send(&dav, &b).is_err(), "B has not seen A's song");
-        let (cloud, _) = get(&dav, &std::env::temp_dir()).unwrap();
+        let (cloud, _) = get(&dav, &std::env::temp_dir()).unwrap().unwrap();
         sync::merge(&mut b, &cloud, std::path::Path::new("/tmp"));
         send(&dav, &b).unwrap();
         assert_eq!(library(&dav).unwrap().unwrap().0.songs.len(), 2);

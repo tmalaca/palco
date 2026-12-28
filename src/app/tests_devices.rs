@@ -142,6 +142,264 @@ impl Device {
     }
 }
 
+// ------------------------------------------------------------ cloud
+
+#[test]
+fn the_first_sync_sends_the_library_to_an_empty_folder() {
+    let sv = Server::start();
+    let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+    a.sync();
+    assert!(sv.state().files.contains_key("/palco-biblioteca.json"), "{}", a.said());
+    let mut b = device(&["Dois\n"]).on_cloud(&sv.url);
+    b.sync();
+    a.sync();
+    assert_eq!((a.texts(), b.texts()), (vec!["Dois\n".into(), "Um\n".into()], vec!["Dois\n".into(), "Um\n".into()]));
+}
+
+#[test]
+fn a_folder_that_is_not_there_yet_is_made() {
+    let sv = Server::start();
+    let mut a = device(&["Um\n"]).on_cloud(&format!("{}Palco", sv.url));
+    a.attach("Um\n", "pauta.pdf", b"pauta");
+    a.sync();
+    assert!(sv.state().files.contains_key("/Palco/palco-biblioteca.json"), "{}", a.said());
+    assert_eq!(sv.state().files.len(), 2);
+    // but not a whole path: that is an address typed wrong
+    let mut b = device(&["Um\n"]).on_cloud(&format!("{}engano/Palco", sv.url));
+    b.sync();
+    assert!(b.said().contains("folder"), "{}", b.said());
+}
+
+/// What the server refuses is said in words, never as a code, and nothing here changes.
+#[test]
+fn refusals_are_explained() {
+    for (button, method, code, word) in [
+        ("Sincronizar (juntar e enviar)", "GET", 401, "password"),
+        ("Sincronizar (juntar e enviar)", "GET", 403, "permission"),
+        ("Sincronizar (juntar e enviar)", "GET", 405, "WebDAV"),
+        ("Sincronizar (juntar e enviar)", "GET", 500, "server"),
+        ("Só enviar", "PUT", 401, "password"),
+        ("Só enviar", "PUT", 403, "permission"),
+        ("Só enviar", "PUT", 409, "folder"),
+        ("Só enviar", "PUT", 507, "space"),
+        ("Só enviar", "PUT", 503, "server"),
+        ("Substituir pela da nuvem", "GET", 404, "no library"),
+    ] {
+        let sv = Server::start();
+        sv.state().faults.push((method, "biblioteca", Fault::Status(code)));
+        let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+        a.cloud(button);
+        let said = a.said();
+        assert!(said.contains(word) && !said.contains("status code"), "{method} {code}: {said}");
+        assert_eq!(a.texts(), ["Um\n"]);
+        assert!(a.a().lib.songs[0].synced.is_none(), "{method} {code}");
+    }
+}
+
+#[test]
+fn a_wrong_password_is_said_and_the_right_one_works() {
+    let sv = Server::start();
+    sv.state().login = Some("YW5hOnNlZ3JlZG8="); // ana:segredo
+    let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+    let s = &mut a.a().lib.settings;
+    (s.cloud_user, s.cloud_pass) = ("ana".into(), "engano".into());
+    a.sync();
+    assert!(a.said().contains("password"), "{}", a.said());
+    a.a().lib.settings.cloud_pass = "segredo".into();
+    a.sync();
+    assert_eq!(sv.state().files.len(), 1, "{}", a.said());
+}
+
+#[test]
+fn without_a_network_the_person_is_told_in_words() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let mut a = device(&["Um\n"]).on_cloud(&format!("http://{closed}/"));
+    a.sync();
+    assert!(a.said().contains("network"), "{}", a.said());
+}
+
+/// A server that answers "it is somewhere else" took nothing.
+#[test]
+fn a_redirect_is_not_taken_for_success() {
+    for code in [301, 302, 307, 308] {
+        let (sv, other) = (Server::start(), Server::start());
+        other.state().files.insert("/login".into(), (b"<html>login</html>".to_vec(), 1));
+        let at = format!("{}login", other.url);
+        for m in ["PUT", "HEAD", "GET"] {
+            sv.state().faults.push((m, "anexos/", Fault::Moved(code, at.clone())));
+        }
+        sv.state().faults.push(("PUT", "biblioteca", Fault::Moved(code, at.clone())));
+        let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+        a.attach("Um\n", "pauta.pdf", b"pauta");
+        a.cloud("Só enviar");
+        assert!(a.a().lib.songs[0].synced.is_none() && a.said().contains(&at), "{code}: {}", a.said());
+        // nor is a login page a sheet
+        sv.state().faults.pop();
+        a.sync();
+        let mut b = device(&[]).on_cloud(&sv.url);
+        b.sync();
+        assert_eq!(b.attached("Um\n"), [None], "{code}");
+        assert!(b.said().contains("pauta.pdf"), "{}", b.said());
+    }
+}
+
+/// A big file on a slow line takes its time; a server that says nothing does not hold the app.
+#[test]
+fn a_slow_line_brings_the_file_and_a_silent_server_gives_up() {
+    let sv = Server::start();
+    let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+    a.attach("Um\n", "pauta.pdf", &vec![7; 400_000]);
+    a.sync();
+    let patience = Duration::from_millis(600);
+    let mut dav = crate::cloud::Dav::new(&sv.url, "", "");
+    dav.patience = patience;
+    // five pieces: together they take longer than the patience, each of them less
+    sv.state().faults.push(("GET", "anexos/", Fault::Slow(5, patience / 4)));
+    let into = a.dir.join("outro");
+    let (lib, failed) = crate::cloud::get(&dav, &into).unwrap().unwrap();
+    assert!(failed.is_empty());
+    assert_eq!(std::fs::read(into.join(crate::sync::file_name(&lib.songs[0].files[0].path))).unwrap(), vec![7; 400_000]);
+    sv.state().faults.push(("GET", "biblioteca", Fault::Slow(1, patience * 5)));
+    let t = Instant::now();
+    let e = crate::cloud::get(&dav, &into).err().unwrap();
+    assert!(t.elapsed() < patience * 4 && e.contains("network"), "{:?} {e}", t.elapsed());
+}
+
+#[test]
+fn a_cut_download_changes_nothing_and_is_tried_again() {
+    let sv = Server::start();
+    let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+    a.attach("Um\n", "pauta.pdf", &vec![7; 300_000]);
+    a.sync();
+    let mut b = device(&["Dois\n"]).on_cloud(&sv.url);
+    sv.state().faults.push(("GET", "biblioteca", Fault::Cut));
+    b.sync();
+    assert_eq!(b.texts(), ["Dois\n"]);
+    assert!(b.said().contains("Error"), "{}", b.said());
+    sv.state().faults[0] = ("GET", "anexos/", Fault::Cut);
+    b.sync();
+    assert_eq!(b.attached("Um\n"), [None], "half a sheet is no sheet");
+    assert!(b.said().contains("pauta.pdf"), "{}", b.said());
+    sv.state().faults.clear();
+    b.sync();
+    assert_eq!(b.attached("Um\n"), [Some(vec![7; 300_000])]);
+}
+
+/// Three devices, with and without version tags: edits, deletions, sets, conflicts, files.
+#[test]
+fn three_devices_keep_the_same_library() {
+    for tags in [true, false] {
+        let sv = Server::start();
+        sv.state().tags = tags;
+        let mut a = device(&["Um\n", "Dois\n", "Três\n"]).on_cloud(&sv.url);
+        let ids: Vec<u64> = a.a().lib.songs.iter().map(|s| s.id).collect();
+        a.a().lib.push_set("Domingo", false, ids);
+        a.attach("Um\n", "Canção #1 100%.pdf", b"pauta");
+        a.sync();
+        let (mut b, mut c) = (device(&[]).on_cloud(&sv.url), device(&["Quatro\n"]).on_cloud(&sv.url));
+        b.sync();
+        c.sync();
+        a.edit("Um\n", "Um\nde A\n");
+        b.edit("Um\n", "Um\nde B\n");
+        c.delete("Dois\n");
+        for _ in 0..2 {
+            for d in [&mut a, &mut b, &mut c] {
+                d.sync();
+            }
+        }
+        for d in [&mut a, &mut b, &mut c] {
+            // the last to meet the conflict keeps its own
+            assert_eq!(d.texts(), ["Quatro\n", "Três\n", "Um\nde B\n"], "tags {tags}: {}", d.said());
+            assert_eq!(d.attached("Um\nde B\n"), [Some(b"pauta".to_vec())]);
+            assert_eq!((d.a().lib.sets.len(), d.a().lib.sets[0].songs.len()), (1, 2));
+        }
+        assert!(b.a().lib.trash.iter().any(|t| t.song.text == "Um\nde A\n"));
+        // and it is all on disk
+        assert_eq!(Library::load(&b.dir.join("library.json")).unwrap().songs.len(), 3);
+    }
+}
+
+#[test]
+fn replacing_takes_the_clouds_library_and_keeps_a_copy() {
+    let sv = Server::start();
+    let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+    a.attach("Um\n", "pauta.pdf", b"pauta");
+    a.sync();
+    let mut b = device(&["Minha\n"]).on_cloud(&sv.url);
+    b.a().lib.settings.band_name = "Tablet da Ana".into();
+    b.cloud("Substituir pela da nuvem");
+    assert_eq!((b.texts(), b.attached("Um\n")), (vec!["Um\n".into()], vec![Some(b"pauta".to_vec())]));
+    assert_eq!(b.a().lib.settings.band_name, "Tablet da Ana");
+    assert_eq!(Library::load(&b.dir.join("copias/palco-antes-da-nuvem.json")).unwrap().songs[0].text, "Minha\n");
+    assert!(b.a().current_song().is_some_and(|s| s.text == "Um\n"));
+}
+
+#[test]
+fn it_syncs_when_the_app_opens_once_the_server_is_known() {
+    let sv = Server::start();
+    let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+    a.sync();
+    let mut b = device(&["Dois\n"]).on_cloud(&sv.url);
+    b.sync();
+    b.press("Sincronizar ao abrir a app");
+    assert!(b.a().lib.settings.cloud_auto);
+    a.sync();
+    a.edit("Um\n", "Um\nnova\n");
+    a.sync();
+    // opened again
+    b.a().conn = Default::default();
+    b.a().shot_mode = false;
+    b.a().panel = None;
+    b.until("it brings the edit in", |a| a.lib.songs.iter().any(|s| s.text == "Um\nnova\n"));
+}
+
+/// A library made to hurt: names that point outside, and at this device's own files.
+#[test]
+fn names_from_the_cloud_never_leave_the_folder() {
+    let sv = Server::start();
+    let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+    let secret = a.dir.join("segredo.pdf");
+    std::fs::write(&secret, "SEGREDO").unwrap();
+    let mut evil = Library::default();
+    for path in ["../../fora.pdf", "..\\..\\fora.pdf", &secret.to_string_lossy(), "/etc/hosts", "%2e%2e%2ffora.pdf"] {
+        let id = evil.add_song(format!("{path}\n"));
+        let f = crate::song::Attachment { name: "x.pdf".into(), path: path.into(), kind: crate::sheet::FileKind::Pdf };
+        evil.song_mut(id).unwrap().files.push(f);
+    }
+    sv.state().files.insert("/palco-biblioteca.json".into(), (serde_json::to_vec(&evil).unwrap(), 1));
+    sv.state().files.insert("/anexos/fora.pdf".into(), (b"mal".to_vec(), 1));
+    for button in ["Sincronizar (juntar e enviar)", "Substituir pela da nuvem", "Só enviar"] {
+        a.cloud(button);
+        let dir = a.a().files_dir();
+        for f in a.a().lib.songs.iter().flat_map(|s| &s.files) {
+            assert_eq!(Path::new(&f.path).parent(), Some(dir.as_path()), "{}", f.path);
+        }
+    }
+    assert!(!a.dir.join("fora.pdf").exists() && !a.dir.parent().unwrap().join("fora.pdf").exists());
+    assert!(!sv.state().files.values().any(|f| f.0 == b"SEGREDO"));
+}
+
+/// The folder was emptied on the server: that deletes nothing here.
+#[test]
+fn an_emptied_folder_is_filled_again() {
+    let sv = Server::start();
+    let mut a = device(&["Um\n", "Dois\n"]).on_cloud(&sv.url);
+    a.sync();
+    sv.state().files.clear();
+    a.sync();
+    assert_eq!(a.texts(), ["Dois\n", "Um\n"]);
+    let mut b = device(&[]).on_cloud(&sv.url);
+    b.sync();
+    assert_eq!(b.texts(), ["Dois\n", "Um\n"]);
+}
+
+#[test]
+fn an_address_without_https_is_explained() {
+    let mut a = device(&["Um\n"]).on_cloud("nuvem.invalid/Palco");
+    a.sync();
+    assert!(a.said().contains("https://"), "{}", a.said());
+}
+
 // ------------------------------------------------------------ computer and tablet
 
 const SERVE: &str = "Deixar os outros aparelhos sincronizar com este (use no computador)";

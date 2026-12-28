@@ -639,7 +639,12 @@ impl PalcoApp {
         std::thread::spawn(move || {
             let r = match what {
                 1 => cloud::send(&dav, &lib).map(CloudDone::Sent),
-                _ => cloud::get(&dav, &dir).map(|(l, failed)| CloudDone::Got(Box::new(l), failed, what == 3)),
+                _ => cloud::get(&dav, &dir).and_then(|got| match got {
+                    Some((l, failed)) => Ok(CloudDone::Got(Box::new(l), failed, what == 3)),
+                    // the first sync of all: nothing to join, and ours goes there
+                    None if what == 2 => Ok(CloudDone::Got(Box::default(), Vec::new(), false)),
+                    None => Err(tr("ainda não há biblioteca na nuvem").into()),
+                }),
             };
             let _ = tx.send(r);
         });
@@ -669,6 +674,9 @@ impl PalcoApp {
                 self.lib.use_server(&self.conn.cloud_server);
                 sync::mark_synced(&mut self.lib, &sent.versions);
                 self.files_failed(&sent.failed);
+                if sent.made_folder {
+                    self.add_cloud_note(tr("A pasta não existia no servidor e foi criada.").into());
+                }
                 self.dirty = true;
                 self.conn.cloud_status = crate::tf!("Enviado ({} ficheiro(s) novo(s)) — {}", n, library::format_date_time(library::unix_now()));
                 self.toast(tr("Biblioteca enviada para a nuvem"), now);
