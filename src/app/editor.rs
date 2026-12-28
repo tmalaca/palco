@@ -162,6 +162,7 @@ impl PalcoApp {
                 self.panel = None;
             }
             if ui.button(tr("Cancelar")).clicked() {
+                self.retire_draft();
                 self.panel = None;
             }
         });

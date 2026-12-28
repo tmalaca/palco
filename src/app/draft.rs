@@ -27,7 +27,7 @@ impl PalcoApp {
         if self.draft_kept.text.is_none() { return; }
         if let Some(file) = self.draft_file() {
             match std::fs::remove_file(file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return,
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("Could not retire draft: {e}"),
                 _ => self.draft_kept = Kept::default(),
             }
         }
@@ -43,7 +43,11 @@ impl PalcoApp {
             }
             return;
         }
-        if self.draft_kept.text.as_ref() == Some(&self.editor_text) || (self.draft_kept.text.is_none() && !self.draft_written()) {
+        if !self.draft_written() {
+            self.retire_draft();
+            return;
+        }
+        if self.draft_kept.text.as_ref() == Some(&self.editor_text) {
             return;
         }
         let wait = self.draft_kept.at + 1.0 - now;

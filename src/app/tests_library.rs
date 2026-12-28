@@ -1334,3 +1334,31 @@ fn saving_before_the_next_frame_retires_the_old_draft() {
     assert!(!h.state().lib.songs.iter().any(|s| s.text == "Earlier\n"));
     assert!(h.state().lib.songs.iter().any(|s| s.text == "Latest\n"));
 }
+
+#[test]
+fn cancelled_and_undone_drafts_stay_gone_after_a_restart() {
+    for cancel in [true, false] {
+        let d = Folder::new();
+        let mut h = start(&d, Some("songs"), PHONE);
+        tap(&mut h, "Português");
+        let count = h.state().lib.songs.len();
+        h.state_mut().begin_edit(None);
+        let template = h.state().editor_text.clone();
+        h.state_mut().editor_text = "Discard me\n".into();
+        h.run_steps(8);
+        let file = d.library().with_file_name("rascunho.json");
+        assert!(file.is_file());
+        if cancel {
+            let at = place(&h, "Cancelar");
+            h.state_mut().dirty = true;
+            h.state_mut().saved_at = 10000.0;
+            press(&mut h, at, egui::PointerButton::Primary);
+        } else {
+            h.state_mut().editor_text = template;
+        }
+        h.run_steps(4);
+        assert!(!file.exists());
+        killed(h);
+        assert_eq!(start(&d, None, PHONE).state().lib.songs.len(), count);
+    }
+}
