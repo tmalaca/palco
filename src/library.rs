@@ -356,6 +356,10 @@ pub struct Library {
     /// What was last seen in other cloud folders, by address: a mistyped one, and back.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub seen_elsewhere: crate::sync::SeenElsewhere,
+    /// Songs brought in from files, by the fingerprint of the text they came with: one
+    /// changed since is not brought in again from the import folder.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub brought: std::collections::BTreeMap<u64, String>,
     /// What was last seen in each computer this device syncs with (by its code).
     pub lan_bases: std::collections::BTreeMap<String, crate::lan::Base>,
 }

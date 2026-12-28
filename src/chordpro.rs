@@ -18,6 +18,11 @@ pub(crate) fn braces(line: &str) -> Option<(String, String)> {
     Some((k, v.to_string()))
 }
 
+/// Does this line give the song's title in braces?
+pub(crate) fn names_title(line: &str) -> bool {
+    braces(line).is_some_and(|(k, _)| k == "title" || k == "t")
+}
+
 /// The name given to a part ("Verso 2", `label="Verso 2"`), or `usual`.
 pub(crate) fn part_label(v: &str, usual: &str) -> String {
     let quoted = v.split_once("label=").map(|(_, l)| match l.chars().next() {

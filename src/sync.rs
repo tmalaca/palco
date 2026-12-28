@@ -87,7 +87,7 @@ pub fn new_uid() -> String {
 }
 
 /// FNV-1a: the same on every device and version (std's hashers do not promise that).
-fn fnv(text: &str) -> u64 {
+pub(crate) fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 

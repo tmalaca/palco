@@ -302,7 +302,7 @@ pub fn parse(text: &str) -> Parsed {
     let mut header_lines = 0usize; // title + artist slots
     let mut in_header = true;
     // {title: …}: the artist comes in braces too, and is not the first line of the song
-    let title_in_braces = text.lines().filter_map(crate::chordpro::braces).any(|(k, _)| k == "title" || k == "t");
+    let title_in_braces = text.lines().any(crate::chordpro::names_title);
     // ChordPro: "#" lines are notes to whoever edits the file
     let chordpro = text.lines().any(|l| l.trim_start().starts_with('{'));
     // the artist when there is no {artist}

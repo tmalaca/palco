@@ -190,6 +190,9 @@ fn opensong_words_that_begin_with_a_number() {
     assert_eq!(song("10,000 reasons\n2 corações"), ["# Verse", "10,000 reasons", "2 corações"]);
     assert_eq!(song("1 coração\n 3 vezes"), ["# Verse", "1 coração", "3 vezes"]);
     assert_eq!(song("100 anos\n1.000 anos\n2.000 anos"), ["# Verse", "100 anos", "1.000 anos", "2.000 anos"]);
+    // one verse, or not the first ones, with the number stuck to the words
+    assert_eq!(song("1Amazing grace"), ["# Verse 1", "Amazing grace"]);
+    assert_eq!(song("1Um\n3Três"), ["# Verse 1", "Um", "# Verse 3", "Três"]);
     // verses written together, one with such a line
     assert_eq!(song("1Um\n2Dois\n10,000 reasons"), ["# Verse 1", "Um", "10,000 reasons", "# Verse 2", "Dois", "10,000 reasons"]);
 }
@@ -204,6 +207,14 @@ fn opensong_sets_name_files_not_titles() {
     let (ids, sets) = lib.add_imported(imp);
     assert_eq!((sets, lib.sets[0].name.as_str()), (1, "Domingo & Festa"));
     assert_eq!(lib.sets[0].songs, ids);
+}
+
+#[test]
+fn a_title_without_a_colon_starts_a_song_too() {
+    let songs = from_text("{title Um}\n[C]a\n{title Dois}\n[C]b\n").songs;
+    assert_eq!(songs.len(), 2, "{songs:?}");
+    // the first words are no artist: what is written in the header goes above them
+    assert_eq!(crate::formats::body_start("{title Um}\num verso\noutro verso\n"), 1);
 }
 
 #[test]

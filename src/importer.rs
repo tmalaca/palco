@@ -34,6 +34,8 @@ pub struct Imported {
     pub files: Vec<(usize, String)>,
     /// scanned PDFs and images in a package: (file name, contents)
     pub sheets: Vec<(String, Vec<u8>)>,
+    /// files of a package left unread: too large, or too much altogether
+    pub left_out: usize,
     /// there is a Palco backup in it, which is not songs to bring in but one to restore
     pub backup: bool,
 }
@@ -55,6 +57,7 @@ impl Imported {
         self.files.extend(other.files.into_iter().map(|(i, n)| (i + base, n)));
         self.sheets.extend(other.sheets);
         self.backup |= other.backup;
+        self.left_out += other.left_out;
         self.set_keys.extend(other.set_keys.into_iter().map(|(s, i, k)| (s + set_base, i + base, k)));
     }
 
@@ -150,7 +153,7 @@ pub fn split_chordpro(t: &str) -> Vec<String> {
             continue;
         }
         // a second {title:} also starts a new song
-        if names_title(&l) && out.last().map(|s| has_title(s)).unwrap_or(false) {
+        if crate::chordpro::names_title(line) && out.last().map(|s| has_title(s)).unwrap_or(false) {
             out.push(String::new());
         }
         let last = out.last_mut().unwrap();
@@ -161,12 +164,7 @@ pub fn split_chordpro(t: &str) -> Vec<String> {
 }
 
 fn has_title(s: &str) -> bool {
-    s.lines().any(|l| names_title(&l.trim().to_lowercase().replace(' ', "")))
-}
-
-/// `l`: a line in small letters without its spaces.
-fn names_title(l: &str) -> bool {
-    ["{title:", "{t:", "{meta:title"].iter().any(|t| l.starts_with(t))
+    s.lines().any(crate::chordpro::names_title)
 }
 
 /// `{transpose: 2}` before the music: how many semitones the whole song is shown higher.
@@ -278,8 +276,11 @@ fn name_untitled(imp: &mut Imported, file: &str) {
 /// The songs and sets inside a ZIP package (SongbookPro, OpenSong backup, OnSong backup,
 /// a folder of song files).
 pub fn from_zip(bytes: &[u8]) -> Imported {
-    unzip(bytes, &mut (300 << 20), 2)
+    unzip(bytes, &mut (300 << 20), DEEPEST)
 }
+
+/// How many packages one inside another are opened.
+const DEEPEST: u32 = 2;
 
 /// All of `f`, if it has at most `most` bytes and `left` (what may still be read from the
 /// whole package) allows it. What it really has counts, not what the ZIP says.
@@ -304,16 +305,25 @@ fn unzip(bytes: &[u8], left: &mut u64, deep: u32) -> Imported {
     let db_name = z.file_names().find(|n| n.rsplit('/').next().map(|f| f.eq_ignore_ascii_case("onsong.sqlite3")).unwrap_or(false) && !n.to_lowercase().contains("__macosx")).map(|s| s.to_string());
     if let Some(name) = db_name {
         let root = name[..name.len() - "onsong.sqlite3".len()].to_string();
+        // its songs may be hundreds of PDFs, read one at a time and not kept: there is more
+        // room, but only for the package that was picked
+        let room = if deep == DEEPEST { left.saturating_mul(10) } else { *left };
+        let mut rest = room;
+        let mut left_out = std::collections::HashSet::new();
         let mut read = |path: &str| -> Option<Vec<u8>> {
             let mut f = z.by_name(&format!("{root}{path}")).ok()?;
-            read_some(&mut f, 200 << 20, left)
-        };
-        if let Some(db) = read("OnSong.sqlite3").or_else(|| read(&name[root.len()..])) {
-            if let Some(got) = onsong_database(db, &mut read) {
-                if !got.songs.is_empty() {
-                    return got;
-                }
+            let most = 200 << 20;
+            let data = if f.size() > rest.min(most) { None } else { read_some(&mut f, most, &mut rest) };
+            if data.is_none() {
+                left_out.insert(path.to_string());
             }
+            data
+        };
+        let got = read("OnSong.sqlite3").or_else(|| read(&name[root.len()..])).and_then(|db| onsong_database(db, &mut read));
+        *left = left.saturating_sub(room - rest);
+        if let Some(mut got) = got.filter(|g| !g.songs.is_empty()) {
+            got.left_out = left_out.len();
+            return got;
         }
     }
     let mut sets_later = Vec::new();
@@ -332,9 +342,13 @@ fn unzip(bytes: &[u8], left: &mut u64, deep: u32) -> Imported {
         }
         // no more than 40 MB per file (one that says it has more is not even begun)
         if f.size() > (40 << 20).min(*left) {
+            imp.left_out += 1;
             continue;
         }
-        let Some(data) = read_some(&mut f, 40 << 20, left) else { continue };
+        let Some(data) = read_some(&mut f, 40 << 20, left) else {
+            imp.left_out += 1;
+            continue;
+        };
         let file = low.rsplit('/').next().unwrap_or(&low).to_string();
         let ext = file.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
         if file == "datafile.txt" {
@@ -1073,7 +1087,16 @@ mod tests {
             z.write_all(b"<plist/>").unwrap();
             z.finish().unwrap();
         }
-        let imp = from_bytes("Library.backup", &buf.into_inner());
+        let all = buf.into_inner();
+        // what does not fit is said, not passed over; room is ten times what other packages get
+        let mut left = (db.len() as u64 + 10) / 10;
+        let short = unzip(&all, &mut left, DEEPEST);
+        assert_eq!((short.songs.len(), short.left_out, short.songs[2].contains("Linha")), (3, 1, false));
+        assert_eq!(unzip(&all, &mut (db.len() as u64 / 10 + 100), DEEPEST).left_out, 0);
+        // but not to packages inside another
+        assert!(unzip(&all, &mut (db.len() as u64 / 10 + 100), 1).songs.len() < 3);
+        let imp = from_bytes("Library.backup", &all);
+        assert_eq!(imp.left_out, 0);
         assert_eq!(imp.songs.len(), 3, "{imp:#?}");
         let titles: Vec<String> = imp.songs.iter().map(|t| crate::song::parse(t).meta.title).collect();
         assert_eq!(titles, ["Hino A", "Hino B", "Do ficheiro"]);

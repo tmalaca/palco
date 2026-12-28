@@ -532,3 +532,27 @@ fn sharing_a_scan_gives_the_scan() {
     let mid = page.pixels[page.size[1] / 2 * page.size[0] + page.size[0] / 2];
     assert!(red(&[mid.r(), mid.g(), mid.b()]), "{mid:?}");
 }
+
+/// A song corrected here since it came is still that one.
+#[test]
+fn a_song_changed_since_it_came_does_not_come_in_again() {
+    let dir = Folder::new();
+    std::fs::create_dir_all(dir.0.join("out/Importar")).unwrap();
+    let put = |sets: &str| {
+        let t = format!(r#"{{"songs":[{{"Id":1,"name":"Uma","content":"[C]la"}},{{"Id":2,"name":"Duas","content":"[G]la"}}],"sets":[{{"details":{{"Id":7,"name":"Sexta"}},"contents":[{{"SongId":1,"Order":0}},{{"SongId":2,"Order":1}}]}}{sets}]}}"#);
+        dir.file("out/Importar/copia.sbp", zip_of(&[("dataFile.txt", t.as_bytes())]));
+    };
+    let mut h = tall(&dir);
+    let (songs, sets) = (h.state().lib.songs.len(), h.state().lib.sets.len());
+    put("");
+    press_import_folder(&mut h);
+    let a = h.state_mut();
+    a.lib.songs[songs + 1].text = a.lib.songs[songs + 1].text.replace("la", "corrigida");
+    let id = a.lib.songs[songs + 1].id;
+    put(r#",{"details":{"Id":8,"name":"Domingo"},"contents":[{"SongId":2,"Order":0}]}"#);
+    press_import_folder(&mut h);
+    let lib = &h.state().lib;
+    assert_eq!((lib.songs.len(), lib.sets.len()), (songs + 2, sets + 2));
+    assert_eq!(lib.sets.last().unwrap().songs, [id]);
+    assert!(lib.without_secrets().brought.is_empty() && !lib.brought.is_empty());
+}

@@ -104,6 +104,7 @@ impl Library {
         l.settings.clear_lan();
         l.lan_bases.clear();
         l.seen_elsewhere.clear();
+        l.brought.clear();
         for (_, p) in &mut l.profiles {
             p.clear_login();
             p.clear_lan();

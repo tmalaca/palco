@@ -1088,3 +1088,4 @@ O PDF ficou incompleto.	The PDF is incomplete.	Le PDF est incomplet.	El PDF qued
 Ficheiros de partitura em falta ou ilegíveis: {}	Sheet music files missing or unreadable: {}	Fichiers de partition manquants ou illisibles : {}	Archivos de partitura que faltan o no se pueden leer: {}
 Páginas que não foi possível desenhar: {}	Pages that could not be drawn: {}	Pages impossibles à dessiner : {}	Páginas que no se pudieron dibujar: {}
 Páginas a mais: {} (o máximo são {} páginas de partitura)	Pages too many: {} (the most is {} pages of sheet music)	Pages en trop : {} (le maximum est de {} pages de partition)	Páginas de más: {} (el máximo son {} páginas de partitura)
+{n} ficheiro(s) do pacote ficaram por ler: são demasiado grandes	{n} file(s) of the package were not read: they are too large	{n} fichier(s) du paquet n'ont pas été lus : ils sont trop volumineux	{n} archivo(s) del paquete quedaron sin leer: son demasiado grandes

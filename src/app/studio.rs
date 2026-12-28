@@ -386,7 +386,7 @@ impl PalcoApp {
         self.studio.picker = None;
         self.studio.drop_band();
         let cancel = Arc::new(AtomicBool::new(false));
-        let band_out = self.studio.keep_band.then(|| std::env::temp_dir().join(format!("palco-sem-voz-{}.wav", library::unix_now())));
+        let band_out = self.studio.keep_band.then(|| std::env::temp_dir().join(format!("palco-sem-voz-{}.wav", crate::sync::new_uid())));
         let lang = LANGS[self.studio.lang].0;
         let opts = engine::Options { models: models_dir(), language: (!lang.is_empty()).then(|| lang.to_string()), band_out: band_out.clone(), lyrics_known: !self.studio.lyrics.trim().is_empty() };
         self.studio.band_file = band_out;
@@ -1308,7 +1308,13 @@ impl PalcoApp {
                         (l[..n].join("\n"), l[n..].join("\n"))
                     };
                     match self.studio.placed.as_ref().filter(|p| split(&p.0).1 == split(&text).1) {
-                        Some(p) => self.studio.placing = Some(format!("{}\n{}", split(&text).0, split(&p.1).1)),
+                        Some(p) => {
+                            // an undo would bring the old title back
+                            if split(&p.0).0 != split(&text).0 {
+                                self.studio.place_hist.clear();
+                            }
+                            self.studio.placing = Some(format!("{}\n{}", split(&text).0, split(&p.1).1));
+                        }
                         None => {
                             self.studio.placing = Some(text.clone());
                             self.studio.placed = Some((text.clone(), text.clone()));

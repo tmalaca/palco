@@ -101,6 +101,7 @@ impl Library {
     pub(crate) fn take_local_history(&mut self, local: &mut Self) {
         let active: std::collections::HashSet<_> = self.songs.iter().map(|s| s.uid.as_str()).collect();
         self.seen_elsewhere = std::mem::take(&mut local.seen_elsewhere);
+        self.brought = std::mem::take(&mut local.brought);
         self.revisions = std::mem::take(&mut local.revisions);
         self.revisions.retain(|v| active.contains(v.uid.as_str()));
     }

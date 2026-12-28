@@ -534,6 +534,9 @@ impl PalcoApp {
         } else if imp.is_empty() {
             errs.push(tr("Nenhuma música encontrada no ficheiro").into());
         }
+        if imp.left_out > 0 {
+            errs.push(crate::tf!("{n} ficheiro(s) do pacote ficaram por ler: são demasiado grandes", n = imp.left_out));
+        }
         let found = imp.songs.len();
         // scans in a package: each a song with its sheet music, as when picked by themselves
         let sheets = std::mem::take(&mut imp.sheets);

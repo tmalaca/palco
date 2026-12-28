@@ -53,7 +53,7 @@ impl Library {
     }
 
     /// The same for a file that may have come in before: only what is not here yet. A song
-    /// with the same text is the one here, and gets the file's notes if it has none; a set
+    /// with the same text, or that had it when it came, is the one here, and gets the file's notes if it has none; a set
     /// with the same name and songs is not made again.
     pub fn add_missing(&mut self, imp: crate::importer::Imported) -> Added {
         self.take_in(imp, true)
@@ -62,7 +62,11 @@ impl Library {
     fn take_in(&mut self, imp: crate::importer::Imported, reuse: bool) -> Added {
         let mut added = Added::default();
         let mut here: HashMap<String, u64> = HashMap::new();
+        // changed here since they came
+        let mut came: HashMap<u64, u64> = HashMap::new();
         if reuse {
+            let ids: HashMap<&str, u64> = self.songs.iter().map(|s| (s.uid.as_str(), s.id)).collect();
+            came = self.brought.iter().filter_map(|(text, uid)| Some((*text, *ids.get(crate::names::current(&self.renamed, uid))?))).collect();
             for s in &self.songs {
                 here.entry(s.text.trim().to_string()).or_insert(s.id);
             }
@@ -72,8 +76,11 @@ impl Library {
             .songs
             .into_iter()
             .map(|t| {
-                here.get(t.trim()).copied().unwrap_or_else(|| {
+                let print = crate::sync::fnv(t.trim());
+                here.get(t.trim()).or_else(|| came.get(&print)).copied().unwrap_or_else(|| {
                     let id = self.add_song(t);
+                    let uid = self.songs.last().map(|s| s.uid.clone()).unwrap_or_default();
+                    self.brought.insert(print, uid);
                     added.songs.push(id);
                     id
                 })
