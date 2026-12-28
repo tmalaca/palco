@@ -589,7 +589,7 @@ static GPU_USED: AtomicBool = AtomicBool::new(false);
 /// End the app (everything already saved). After the graphics card was used, end it
 /// at once: the NVIDIA driver can crash while the app's libraries are being unloaded
 /// (its shader compiler thread is still running).
-pub fn leave() {
+pub fn leave(code: i32) {
     if !GPU_USED.load(Ordering::Relaxed) {
         return;
     }
@@ -600,7 +600,7 @@ pub fn leave() {
         extern "C" {
             fn _exit(code: i32) -> !;
         }
-        unsafe { _exit(0) }
+        unsafe { _exit(code) }
     }
     #[cfg(windows)]
     {
@@ -609,7 +609,7 @@ pub fn leave() {
             fn TerminateProcess(p: isize, code: u32) -> i32;
         }
         unsafe {
-            TerminateProcess(GetCurrentProcess(), 0);
+            TerminateProcess(GetCurrentProcess(), code as u32);
         }
     }
 }

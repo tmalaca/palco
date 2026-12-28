@@ -427,6 +427,11 @@ fn a_chart_pasted_is_still_there_when_the_panel_opens_again() {
     h.run_steps(3);
     tap(&mut h, "+");
     assert_eq!(h.state().import_text, "Colada\n\n[C]la\n");
+    // with the studio's row the button is below a phone's edge: the panel scrolls to it
+    let at = place(&h, "Colar texto");
+    h.input_mut().events.push(Event::PointerMoved(at));
+    h.input_mut().events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0., -400.), modifiers: Default::default() });
+    h.run_steps(30);
     tap(&mut h, "Adicionar à biblioteca");
     assert_eq!(h.state().lib.songs.len(), 2);
     assert!(h.state().import_text.is_empty());

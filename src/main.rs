@@ -38,6 +38,8 @@ fn main() -> eframe::Result<()> {
                 let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let rx = palco::studio_engine::start(PathBuf::from(&args[i + 1]), opts, cancel);
                 let t = std::time::Instant::now();
+                // a script must be able to tell that it failed
+                let mut code = 1;
                 while let Ok(m) = rx.recv() {
                     match m {
                         palco::studio_engine::Msg::Step(s, f) => eprint!("\r{:>3.0}% {s}            ", f * 100.0),
@@ -50,13 +52,14 @@ fn main() -> eframe::Result<()> {
                                     eprintln!("{:>6.1}–{:>6.1} {}", s.start, s.end, s.part.name());
                                 }
                                 println!("{}", palco::studio::chart(&a, "?", "", |p| p.name().to_string()));
+                                code = 0;
                             }
                             Err(e) => eprintln!("\nerro: {e}"),
                         },
                     }
                 }
-                palco::studio_engine::leave();
-                return Ok(());
+                palco::studio_engine::leave(code);
+                std::process::exit(code);
             }
             // files to open: double-clicked, "open with", or written after the name
             f if !f.starts_with("--") => {
@@ -120,7 +123,7 @@ fn main() -> eframe::Result<()> {
     let r = palco::run(options, palco::Launch { data_dir, export_dir: None, login_file: None, screenshot, open, files });
     #[cfg(feature = "studio")]
     if r.is_ok() {
-        palco::studio_engine::leave();
+        palco::studio_engine::leave(0);
     }
     r
 }
