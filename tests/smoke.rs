@@ -31,16 +31,21 @@ fn every_screen_draws(name: &str, size: [f32; 2], half: usize) {
     draw(name, size, &SCREENS.into_iter().skip(half).step_by(2).collect::<Vec<_>>());
 }
 
+static SHEETS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn draw(name: &str, size: [f32; 2], screens: &[&str]) {
     for open in screens.iter().copied() {
+        // the tests share one temporary folder, and these screens make the same PDF in it
+        let _one = open.starts_with("sheet").then(|| SHEETS.lock().unwrap_or_else(|e| e.into_inner()));
         let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: Some(open.to_string()), files: Vec::new() };
         let b = Harness::builder().with_size(vec2(size[0], size[1]));
         let mut h = renderer(b).build_eframe(|cc| PalcoApp::new(cc, launch));
         h.run_steps(10);
         let mut img = h.render().expect("drawn off-screen");
         // sheet music is prepared beside the screen: the page has to come, with its red chords
+        // (red, and not the orange of the app's own buttons)
         if open.starts_with("sheet") {
-            let drawn = |img: &image::RgbaImage| img.pixels().filter(|p| p.0[0] > 170 && p.0[1] < 140 && p.0[2] < 140).count() > 10;
+            let drawn = |img: &image::RgbaImage| img.pixels().filter(|p| p.0[0] > 170 && p.0[1] < 140 && p.0[1].abs_diff(p.0[2]) < 40).count() > 10;
             for _ in 0..100 {
                 if drawn(&img) {
                     break;
