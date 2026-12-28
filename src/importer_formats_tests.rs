@@ -183,6 +183,17 @@ fn opensong_verses_written_together() {
     assert_eq!(order.sections(), ["Verse 1", "Chorus", "Verse 2", "Chorus"]);
 }
 
+/// A number that begins the words is not the number of a verse.
+#[test]
+fn opensong_words_that_begin_with_a_number() {
+    let song = |l: &str| played(&one("x", &format!("<song><title>T</title><lyrics>[V]\n{l}\n</lyrics></song>")));
+    assert_eq!(song("10,000 reasons\n2 corações"), ["# Verse", "10,000 reasons", "2 corações"]);
+    assert_eq!(song("1 coração\n 3 vezes"), ["# Verse", "1 coração", "3 vezes"]);
+    assert_eq!(song("100 anos\n1.000 anos\n2.000 anos"), ["# Verse", "100 anos", "1.000 anos", "2.000 anos"]);
+    // verses written together, one with such a line
+    assert_eq!(song("1Um\n2Dois\n10,000 reasons"), ["# Verse 1", "Um", "10,000 reasons", "# Verse 2", "Dois", "10,000 reasons"]);
+}
+
 #[test]
 fn opensong_sets_name_files_not_titles() {
     let set = "<?xml version='1.0'?>\n<set name='Domingo &amp; Festa'><slide_groups><slide_group type=\"song\" name='Luz (D)' path='Louvor/'/><slide_group\n name=\"Tom&#39;s\" type=\"song\"/><slide_group name=\"Aviso\" type=\"custom\"/></slide_groups></set>";

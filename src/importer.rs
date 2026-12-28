@@ -34,7 +34,12 @@ pub struct Imported {
     pub files: Vec<(usize, String)>,
     /// scanned PDFs and images in a package: (file name, contents)
     pub sheets: Vec<(String, Vec<u8>)>,
+    /// there is a Palco backup in it, which is not songs to bring in but one to restore
+    pub backup: bool,
 }
+
+/// The library inside a Palco backup (see `app::backup`).
+pub const BACKUP_ENTRY: &str = "palco-biblioteca.json";
 
 impl Imported {
     fn append(&mut self, other: Imported) {
@@ -49,6 +54,7 @@ impl Imported {
         self.notes.extend(other.notes.into_iter().map(|(i, n)| (i + base, n)));
         self.files.extend(other.files.into_iter().map(|(i, n)| (i + base, n)));
         self.sheets.extend(other.sheets);
+        self.backup |= other.backup;
         self.set_keys.extend(other.set_keys.into_iter().map(|(s, i, k)| (s + set_base, i + base, k)));
     }
 
@@ -272,20 +278,35 @@ fn name_untitled(imp: &mut Imported, file: &str) {
 /// The songs and sets inside a ZIP package (SongbookPro, OpenSong backup, OnSong backup,
 /// a folder of song files).
 pub fn from_zip(bytes: &[u8]) -> Imported {
+    unzip(bytes, &mut (300 << 20), 2)
+}
+
+/// All of `f`, if it has at most `most` bytes and `left` (what may still be read from the
+/// whole package) allows it. What it really has counts, not what the ZIP says.
+fn read_some(f: &mut impl Read, most: u64, left: &mut u64) -> Option<Vec<u8>> {
+    let most = most.min(*left);
+    let mut data = Vec::new();
+    let read = f.take(most + 1).read_to_end(&mut data);
+    *left = left.saturating_sub(data.len() as u64);
+    (read.is_ok() && data.len() as u64 <= most).then_some(data)
+}
+
+/// `left`: how many bytes may still be unpacked, shared with the packages inside this one.
+/// `deep`: how many packages one inside another are still opened.
+fn unzip(bytes: &[u8], left: &mut u64, deep: u32) -> Imported {
     let mut imp = Imported::default();
     let Ok(mut z) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else { return imp };
+    if z.index_for_name(BACKUP_ENTRY).is_some() {
+        imp.backup = true;
+        return imp;
+    }
     // an OnSong backup: its library folder, with the songs and sets in OnSong.sqlite3
     let db_name = z.file_names().find(|n| n.rsplit('/').next().map(|f| f.eq_ignore_ascii_case("onsong.sqlite3")).unwrap_or(false) && !n.to_lowercase().contains("__macosx")).map(|s| s.to_string());
     if let Some(name) = db_name {
         let root = name[..name.len() - "onsong.sqlite3".len()].to_string();
         let mut read = |path: &str| -> Option<Vec<u8>> {
             let mut f = z.by_name(&format!("{root}{path}")).ok()?;
-            if f.size() > 200 << 20 {
-                return None;
-            }
-            let mut data = Vec::new();
-            f.by_ref().take(200 << 20).read_to_end(&mut data).ok()?;
-            Some(data)
+            read_some(&mut f, 200 << 20, left)
         };
         if let Some(db) = read("OnSong.sqlite3").or_else(|| read(&name[root.len()..])) {
             if let Some(got) = onsong_database(db, &mut read) {
@@ -295,7 +316,6 @@ pub fn from_zip(bytes: &[u8]) -> Imported {
             }
         }
     }
-    let mut total: u64 = 0;
     let mut sets_later = Vec::new();
     let mut pictures = Vec::new();
     // another app's library: its pictures are backgrounds, not music
@@ -310,15 +330,11 @@ pub fn from_zip(bytes: &[u8]) -> Imported {
         if low.contains("__macosx") || low.rsplit('/').next().map(|n| n.starts_with('.')).unwrap_or(true) {
             continue;
         }
-        // no more than 40 MB per file and 300 MB in all
-        if f.size() > 40 << 20 || total + f.size() > 300 << 20 {
+        // no more than 40 MB per file (one that says it has more is not even begun)
+        if f.size() > (40 << 20).min(*left) {
             continue;
         }
-        total += f.size();
-        let mut data = Vec::new();
-        if f.by_ref().take(40 << 20).read_to_end(&mut data).is_err() {
-            continue;
-        }
+        let Some(data) = read_some(&mut f, 40 << 20, left) else { continue };
         let file = low.rsplit('/').next().unwrap_or(&low).to_string();
         let ext = file.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
         if file == "datafile.txt" {
@@ -340,7 +356,9 @@ pub fn from_zip(bytes: &[u8]) -> Imported {
             continue;
         }
         if is_zip(&data) && ZIP_EXT.contains(&ext.as_str()) {
-            imp.append(from_zip(&data));
+            if deep > 0 {
+                imp.append(unzip(&data, left, deep - 1));
+            }
             continue;
         }
         let in_songs_folder = low.contains("songs/") || low.contains("sets/");
@@ -974,6 +992,37 @@ mod tests {
         assert_eq!(lib.song(ids[0]).unwrap().notes, "Entrar devagar");
         let set = lib.sets.iter().find(|s| s.name == "Concerto").unwrap();
         assert_eq!(set.keys.get(&ids[0]), Some(&2));
+    }
+
+    /// A ZIP of ZIPs cannot unpack more than one alone, nor go on for ever.
+    #[test]
+    fn packages_inside_packages_share_one_limit() {
+        let song = |t: &str| format!("{{t: {t}}}\n{}", "la la\n".repeat(2000));
+        let pack = |files: &[(&str, &[u8])]| {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for (n, data) in files {
+                z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(data).unwrap();
+            }
+            z.finish().unwrap().into_inner()
+        };
+        let one = |t: &str| pack(&[("a.cho", song(t).as_bytes())]);
+        let all = pack(&[("1.zip", &one("Um")), ("2.zip", &one("Dois")), ("3.zip", &one("Três"))]);
+        assert_eq!(from_zip(&all).songs.len(), 3);
+        // room for two of them (each about 12 KB, and its own ZIP)
+        let mut left = 30_000;
+        assert_eq!(unzip(&all, &mut left, 2).songs.len(), 2);
+        assert!(left < 6_000, "{left}");
+        // a file that says it is small is still counted by what it has
+        let mut lying = one("Um");
+        let at = lying.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        lying[at + 24..at + 28].copy_from_slice(&10u32.to_le_bytes());
+        let mut left = 5_000;
+        assert_eq!((unzip(&lying, &mut left, 2).songs.len(), left), (0, 0));
+        // two packages deep, and no more
+        let two = pack(&[("b.zip", &pack(&[("a.zip", &one("Um"))]))]);
+        assert_eq!(from_zip(&two).songs.len(), 1);
+        assert_eq!(from_zip(&pack(&[("c.zip", &two)])).songs.len(), 0);
     }
 
     /// `PALCO_SBP=backup.sbpbackup cargo test --lib real_songbookpro -- --ignored --nocapture`

@@ -160,11 +160,7 @@ impl PalcoApp {
     /// The file's own name, without what the phone's file picker put before it
     /// ("1798304788687-concerto.pdf" → "concerto.pdf").
     pub(super) fn picked_name(name: &str) -> &str {
-        let name = name.strip_prefix("palco-in-").unwrap_or(name);
-        match name.split_once('-') {
-            Some((d, rest)) if d.len() >= 12 && !rest.is_empty() && d.chars().all(|c| c.is_ascii_digit()) => rest,
-            _ => name,
-        }
+        crate::intake::own_name(name)
     }
 
     /// The set name offered for an import: the file's name ("Concerto_de_Natal.pdf" →
@@ -262,20 +258,6 @@ impl PalcoApp {
         self.lib.songs.iter().find(|s| s.text.trim() == text.trim()).map(|s| s.id)
     }
 
-    /// Is everything this file brings in the library already?
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub(super) fn all_here(&self, file: &Path) -> bool {
-        let Ok(bytes) = std::fs::read(file) else { return false };
-        let imp = crate::importer::from_bytes(file.file_name().and_then(|n| n.to_str()).unwrap_or(""), &bytes);
-        if imp.songs.is_empty() && crate::importer::is_pdf(&bytes) {
-            // a scan: the same file is some song's sheet music
-            let same = |p: &str| std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(p).is_ok_and(|b| b == bytes);
-            return self.lib.songs.iter().flat_map(|s| &s.files).any(|f| same(&f.path));
-        }
-        let here = |t: &String| self.lib.songs.iter().any(|s| s.text.trim() == t.trim());
-        !imp.songs.is_empty() && imp.sheets.is_empty() && imp.songs.iter().all(here)
-    }
-
     /// Files from outside: a recording opens in the Studio; songs, PDFs, images and
     /// packages come in as from "Importar".
     pub(super) fn bring_in(&mut self, files: &[PathBuf], now: f64) {
@@ -312,6 +294,7 @@ impl PalcoApp {
                 let mark = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
                 let tmp = std::env::temp_dir().join(format!("palco-in-{mark:019}-{}", p.file_name().and_then(|n| n.to_str()).unwrap_or("f")));
                 if std::fs::copy(p, &tmp).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
                     msgs.push(crate::tf!("Não consegui ler {}", p.display()));
                     continue;
                 }
@@ -334,12 +317,15 @@ impl PalcoApp {
                 PickFor::NewSongs => {
                     // a Palco backup (from Google Drive, Dropbox…): offered for restoring
                     if paths.len() == 1 && self.offer_restore(&src) {
-                        return if moved { drop(std::fs::remove_file(&src)) };
+                        let _ = std::fs::remove_file(&src);
+                        return;
                     }
                     let (ids, _) = self.import_file(&src, true, &mut msgs, &mut info);
                     new_songs.extend(ids);
                 }
             }
+            // our copy, still there when it could not be used
+            let _ = std::fs::remove_file(&src);
         }
         self.dirty = true;
         let one = (paths.len() == 1).then(|| paths[0].as_path());

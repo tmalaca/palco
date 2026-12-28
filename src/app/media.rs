@@ -460,45 +460,39 @@ impl PalcoApp {
     /// Bring one file in as new songs: a SongbookPro / OpenSong / OnSong package, a
     /// ChordPro file with one or more songs, an OpenSong set, a Palco package, or a PDF
     /// whose chord charts become songs in order (a PDF without readable chords, and an
-    /// image, become a song showing the file). `own`: `src` is our own copy and may be
-    /// moved or removed. Returns the new songs and sets; problems go to `errs`.
+    /// image, become a song showing the file). `own`: `src` is our own copy, removed once
+    /// read; else it is a file of the import folder, which stays there: of one that came in
+    /// before only what is new is taken. Returns the new songs and sets; problems go to `errs`.
     pub(super) fn import_file(&mut self, src: &Path, own: bool, errs: &mut Vec<String>, info: &mut Vec<String>) -> (Vec<u64>, usize) {
         let dir = self.files_dir();
-        // a file to attach must be ours to move
-        let attach_copy = |src: &Path| -> Option<PathBuf> {
-            if own {
-                return Some(src.to_path_buf());
-            }
-            let tmp = std::env::temp_dir().join(format!("palco-in-{}", src.file_name().and_then(|n| n.to_str()).unwrap_or("f")));
-            std::fs::copy(src, &tmp).ok().map(|_| tmp)
-        };
-        let as_sheet = |app: &mut Self, errs: &mut Vec<String>| -> (Vec<u64>, usize) {
-            match attach_copy(src).map(|p| app.lib.song_from_file(&p, &dir)) {
-                Some(Ok(id)) => (vec![id], 0),
-                Some(Err(e)) => {
-                    errs.push(e);
-                    (vec![], 0)
-                }
-                None => {
-                    errs.push(crate::tf!("Não consegui ler {}", src.display()));
-                    (vec![], 0)
-                }
-            }
-        };
-        if sheet::kind_of(src) == FileKind::Image {
-            return as_sheet(self, errs);
+        let read = std::fs::read(src);
+        if own {
+            let _ = std::fs::remove_file(src);
         }
-        let Ok(bytes) = std::fs::read(src) else {
+        let Ok(bytes) = read else {
             errs.push(crate::tf!("Não consegui ler {}", src.display()));
             return (vec![], 0);
         };
-        let done = |src: &Path| {
-            if own {
-                let _ = std::fs::remove_file(src);
+        // an untitled song takes the file's own name, not our copy's
+        let name = Self::picked_name(src.file_name().and_then(|n| n.to_str()).unwrap_or(""));
+        // sheet music: a song for each file
+        let as_sheets = |app: &mut Self, mut sheets: Vec<(String, Vec<u8>)>, errs: &mut Vec<String>| -> Vec<u64> {
+            sheets.retain(|(_, data)| own || !app.lib.has_file(data));
+            let mut ids = Vec::new();
+            for (name, data) in sheets {
+                match app.lib.song_from_bytes(&name, &data, &dir) {
+                    Ok(id) => ids.push(id),
+                    Err(e) => errs.push(e),
+                }
             }
+            ids
         };
+        if sheet::kind_of(src) == FileKind::Image {
+            return (as_sheets(self, vec![(name.to_string(), bytes)], errs), 0);
+        }
         let pdf = crate::importer::is_pdf(&bytes);
-        if !pdf && !crate::importer::is_zip(&bytes) {
+        let zip = crate::importer::is_zip(&bytes);
+        if !pdf && !zip {
             let t = crate::importer::decode_text(&bytes);
             if let Some(mut other) = crate::formats::read_bundle(&t) {
                 // a Palco set package: its songs (those missing) and the set. One of the same
@@ -515,51 +509,46 @@ impl PalcoApp {
                     self.songs_open = true;
                     self.panel = None;
                 }
-                done(src);
                 return (vec![], 1);
             }
             if t.trim().is_empty() || t.contains('\0') {
                 errs.push(tr("Ficheiro sem texto legível").into());
-                done(src);
                 return (vec![], 0);
             }
         }
-        let name = src.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        // an untitled song takes the file's own name, not our copy's
-        let mut imp = crate::importer::from_bytes(Self::picked_name(name), &bytes);
-        if pdf {
-            if imp.songs.is_empty() {
-                // a scan or music notation: keep it as sheet music
-                return as_sheet(self, errs);
+        let mut imp = crate::importer::from_bytes(name, &bytes);
+        // (one alone was offered for restoring; the copies Palco keeps by itself are JSON)
+        if imp.backup || (!pdf && !zip && super::backup::read_backup(&bytes).is_some()) {
+            errs.push(crate::tf!("{name} é uma cópia de segurança do Palco. Para a trazer de volta: Restaurar › de um ficheiro."));
+            if !imp.backup {
+                return (vec![], 0);
             }
-            let n = imp.songs.len();
-            let (ids, sets) = self.lib.add_imported(imp);
-            if n == 1 {
-                // one song: keep the original PDF with it too
-                if let Some(p) = attach_copy(src) {
-                    let _ = self.lib.attach(ids[0], &p, &dir);
-                }
-            } else {
-                done(src);
-            }
-            info.push(crate::tf!("{n} música(s) encontrada(s) no PDF"));
-            return (ids, sets);
-        }
-        done(src);
-        if imp.is_empty() {
+        } else if pdf && imp.songs.is_empty() {
+            // a scan or music notation: keep it as sheet music
+            return (as_sheets(self, vec![(name.to_string(), bytes)], errs), 0);
+        } else if imp.is_empty() {
             errs.push(tr("Nenhuma música encontrada no ficheiro").into());
-            return (vec![], 0);
         }
+        let found = imp.songs.len();
         // scans in a package: each a song with its sheet music, as when picked by themselves
         let sheets = std::mem::take(&mut imp.sheets);
-        let (mut ids, sets) = self.lib.add_imported(imp);
-        for (name, data) in sheets {
-            let tmp = std::env::temp_dir().join(format!("palco-in-{name}"));
-            match std::fs::write(&tmp, &data).map_err(|e| e.to_string()).and_then(|_| self.lib.song_from_file(&tmp, &dir)) {
-                Ok(id) => ids.push(id),
-                Err(e) => errs.push(e),
+        let (mut ids, sets) = if own {
+            self.lib.add_imported(imp)
+        } else {
+            let added = self.lib.add_missing(imp);
+            if added.notes > 0 && added.songs.is_empty() && added.sets == 0 {
+                info.push(crate::tf!("Notas novas em {n} música(s)", n = added.notes));
             }
+            (added.songs, added.sets)
+        };
+        if pdf && !ids.is_empty() {
+            if found == 1 {
+                // one song: keep the original PDF with it too
+                errs.extend(self.lib.attach_bytes(ids[0], name, &bytes, &dir).err());
+            }
+            info.push(crate::tf!("{n} música(s) encontrada(s) no PDF", n = found));
         }
+        ids.extend(as_sheets(self, sheets, errs));
         (ids, sets)
     }
 

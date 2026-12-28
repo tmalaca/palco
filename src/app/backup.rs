@@ -8,7 +8,7 @@ use super::*;
 use std::io::{Read, Write};
 
 pub const BACKUP_EXT: &str = "palcobackup";
-const LIB_ENTRY: &str = "palco-biblioteca.json";
+use crate::importer::BACKUP_ENTRY as LIB_ENTRY;
 
 /// The whole library (recycle bin too) and its attached files, without any password. Also
 /// how many files could not be read.
