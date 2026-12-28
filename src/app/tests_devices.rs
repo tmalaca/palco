@@ -602,3 +602,204 @@ fn a_large_library_goes_over_the_network() {
     println!("again: {:?}", t.elapsed());
     assert!(pc.a().lib.songs[7].text.ends_with("mais\n") && t.elapsed() < Duration::from_secs(20));
 }
+
+// ------------------------------------------------------------ band
+
+const SONG: &str = "Um\nKey: C\n\nVerso 1:\n[C]primeira linha\n[G]segunda\n\nRefrão:\n[F]terceira linha\n[C]quarta\n";
+
+fn follower(lead: &mut Device, songs: &[&str]) -> Device {
+    let mut d = device(songs);
+    d.a().conn.ports = lead.a().conn.ports;
+    d.a().panel = Some(Panel::Band);
+    d.a().conn.ip_text = "127.0.0.1".into();
+    // the first is the row's, if any; the button by the address is the only one here
+    d.press("Seguir");
+    assert_eq!(d.a().conn.role, 2);
+    d
+}
+
+fn draw_all(all: &mut [&mut Device], what: &str, done: impl Fn(&[&mut Device]) -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !done(all) {
+        assert!(Instant::now() < end, "never: {what}");
+        for d in all.iter_mut() {
+            d.h.run_steps(1);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn the_band_follows_the_leader() {
+    let mut lead = device(&[SONG, "Dois\nKey: D\n[D]lá\n"]);
+    lead.a().panel = Some(Panel::Band);
+    lead.press("Ser o líder (os outros seguem este)");
+    assert_eq!(lead.a().conn.role, 1);
+    // one has the song in another key, one the same, one does not have it
+    let mut same = follower(&mut lead, &["Outra\n", SONG]);
+    let mut in_d = follower(&mut lead, &["Outra\n", "Um\nKey: D\n[D]primeira linha\n"]);
+    let mut without = follower(&mut lead, &["Outra\n"]);
+    // the player is told, with the panel closed too
+    let told = std::cell::Cell::new(false);
+    draw_all(&mut [&mut lead, &mut same, &mut in_d, &mut without], "all are there", |d| {
+        told.set(told.get() || d[3].h.state().toast.as_ref().is_some_and(|t| t.0.contains("Um")));
+        let on = |i: usize| d[i].h.state().current_song().is_some_and(|s| s.text.starts_with("Um\n"));
+        d[0].h.state().conn.leader.as_ref().unwrap().followers() == 3 && told.get() && on(1) && on(2)
+    });
+    assert_eq!(without.texts(), ["Outra\n"]);
+    // the leader's key, page and section
+    lead.a().set_current_transpose(2);
+    lead.a().lib.settings.stage_mode = true;
+    same.a().lib.settings.stage_mode = true;
+    lead.a().panel = None;
+    lead.h.run_steps(3);
+    lead.a().turn_page(1, 1.0);
+    draw_all(&mut [&mut lead, &mut same, &mut in_d], "the key and the section", |d| {
+        let shift = |i: usize| { let a = d[i].h.state(); a.song_transpose(&a.current_song().unwrap()) };
+        shift(1) == 2 && shift(2) == 0 && d[1].h.state().page == 1
+    });
+    assert_eq!(same.a().selected_section, Some(1));
+    // and nothing of it stays in the follower's own songs
+    assert!(same.a().lib.songs.iter().all(|s| s.transpose == 0));
+    // a message, and one who comes late
+    lead.a().show_flash("Repetir o refrão".into(), 1.0);
+    let mut late = follower(&mut lead, &[]);
+    late.a().conn.take_songs = true;
+    draw_all(&mut [&mut lead, &mut same], "the message", |d| d[1].h.state().flash.as_ref().is_some_and(|f| f.0 == "Repetir o refrão"));
+    draw_all(&mut [&mut lead, &mut late], "the late one takes the song", |d| d[1].h.state().lib.songs.len() == 1);
+    // the next song
+    let two = lead.a().lib.songs[1].id;
+    lead.a().open_song(two, 2.0);
+    draw_all(&mut [&mut lead, &mut late], "the next song", |d| d[1].h.state().current_song().is_some_and(|s| s.text.starts_with("Dois")));
+    // the leader leaves: the followers know, and come back by themselves
+    lead.a().panel = Some(Panel::Band);
+    lead.press("Parar de liderar");
+    draw_all(&mut [&mut same], "it is said", |d| d[0].h.state().conn.status.contains("127.0.0.1"));
+    lead.press("Ser o líder (os outros seguem este)");
+    assert_eq!(lead.a().conn.role, 1, "at once");
+    draw_all(&mut [&mut lead, &mut same], "back, with a song this one does not have", |d| d[1].h.state().conn.status.contains("\"Dois\""));
+    same.press("Deixar de seguir");
+    assert_eq!(same.a().conn.role, 0);
+}
+
+/// The screens a musician uses to send a message, and "Control" in the sync screen.
+#[test]
+fn messages_go_from_every_button_to_the_band() {
+    let mut lead = device(&[SONG]);
+    lead.a().panel = Some(Panel::Sync);
+    lead.press("Controlar os outros a partir deste");
+    let mut other = follower(&mut lead, &[SONG]);
+    draw_all(&mut [&mut lead, &mut other], "joined", |d| d[1].h.state().conn.joined);
+    let arrives = |lead: &mut Device, other: &mut Device, m: &str| {
+        assert!(lead.a().panel.is_none() && lead.a().flash.as_ref().is_some_and(|f| f.0 == m), "{m}");
+        draw_all(&mut [lead, other], m, |d| d[1].h.state().flash.as_ref().is_some_and(|f| f.0 == m));
+    };
+    lead.a().panel = Some(Panel::Messages);
+    lead.press("Final");
+    arrives(&mut lead, &mut other, tr("Final"));
+    // another one at once, written
+    lead.a().panel = Some(Panel::Messages);
+    lead.a().message_text = "  Capo 2!  ".into();
+    lead.press("Enviar");
+    arrives(&mut lead, &mut other, "Capo 2!");
+    // and one of the recent ones
+    lead.a().panel = Some(Panel::Messages);
+    lead.a().flash = None;
+    lead.press_row("Recentes");
+    arrives(&mut lead, &mut other, "Capo 2!");
+    assert_eq!(lead.a().recent_messages, ["Capo 2!"]);
+    lead.a().panel = Some(Panel::Sync);
+    lead.press("Parar de controlar");
+    assert_eq!(lead.a().conn.role, 0);
+    // alone, the message is only here
+    lead.a().show_flash("Só aqui".into(), 1.0);
+    assert!(lead.a().conn.out_msg.as_ref().is_none_or(|m| m.1 != "Só aqui"));
+}
+
+/// An address may be a name ("teclas.local"), as in the sync screen.
+#[test]
+fn a_leader_is_found_by_name() {
+    let mut lead = device(&[SONG]);
+    lead.a().panel = Some(Panel::Band);
+    lead.press("Ser o líder (os outros seguem este)");
+    let mut d = device(&[SONG, "Outra\n"]);
+    d.a().conn.ports = lead.a().conn.ports;
+    d.a().panel = Some(Panel::Band);
+    d.a().conn.ip_text = " localhost ".into();
+    d.press("Seguir");
+    draw_all(&mut [&mut lead, &mut d], "joined", |d| d[1].h.state().conn.joined);
+    let (mut pc, mut tab) = pair(&["Um\n"], &[]);
+    tab.a().sync.addr_text = "localhost".into();
+    tab.press("Sincronizar");
+    meet(&mut pc, &mut tab);
+    assert_eq!(tab.texts(), ["Um\n"], "{}", tab.a().sync.status);
+}
+
+fn state(text: &str) -> connect::BandState {
+    connect::BandState { title: song::parse(text).meta.title, text: text.into(), ..Default::default() }
+}
+
+/// Clocks of tablets without internet are often wrong.
+#[test]
+fn a_message_shows_whatever_the_clocks_say() {
+    let mut d = device(&["Um\n"]);
+    let old = library::unix_now() - 3600;
+    let say = |m: &str, at: u64| connect::BandState { msg: Some((at, m.into())), ..state("Um\n") };
+    d.a().follow(say("antiga", old), 0.0);
+    assert!(d.a().flash.is_none(), "one from before joining");
+    d.a().follow(say("Final", old + 5), 0.0);
+    assert!(d.a().flash.as_ref().is_some_and(|f| f.0 == "Final"));
+    d.a().flash = None;
+    d.a().follow(say("Final", old + 5), 0.0);
+    assert!(d.a().flash.is_none(), "once");
+}
+
+#[test]
+fn a_leader_with_wild_numbers_breaks_nothing() {
+    for json in [r#"{"title":"Um","text":"Um\nlinha\n","page":18446744073709551615,"scroll":1e38,"half":true,"transpose":2147483647}"#, r#"{"title":"Um","text":"Um\nlinha\n","page":9,"scroll":-1e39,"transpose":-2147483648}"#] {
+        let Ok(st) = serde_json::from_str::<connect::BandState>(json) else { continue };
+        for mode in 0..4 {
+            let mut d = device(&["Um\nlinha\n"]);
+            let s = &mut d.a().lib.settings;
+            (s.page_mode, s.stage_mode) = (mode == 1, mode == 2);
+            d.a().sheet.active = mode == 3;
+            d.a().follow(st.clone(), 1.0);
+            d.h.run_steps(4);
+            assert!(d.a().scroll_offset.is_finite());
+            d.a().turn_page(1, 2.0);
+            d.a().turn_page(-1, 2.0);
+            d.h.run_steps(2);
+        }
+    }
+}
+
+/// The leader scrolls: each step must not read the whole library again.
+#[test]
+fn following_with_a_big_library_is_quick() {
+    let mut d = device(&[]);
+    let words = "[G]Uma linha com [D]palavras e [Em]acordes\n".repeat(40);
+    for n in 0..2000 {
+        d.a().lib.add_song(format!("Música {n}\n{words}"));
+    }
+    d.a().follow(state(&format!("Música 1999\nKey: D\n{words}")), 0.0);
+    let t = Instant::now();
+    for n in 0..20 {
+        d.a().follow(connect::BandState { scroll: n as f32 * 10.0, ..state(&format!("Música 1999\nKey: D\n{words}")) }, 0.0);
+    }
+    println!("a step: {:?}", t.elapsed() / 20);
+    assert!(t.elapsed() / 20 < Duration::from_millis(8), "{:?}", t.elapsed() / 20);
+}
+
+/// What is being written stays, whatever the leader opens.
+#[test]
+fn the_leader_does_not_take_the_editor_away() {
+    let mut d = device(&["Um\n", "Dois\n"]);
+    let id = d.a().lib.songs[0].id;
+    d.a().begin_edit(Some(id));
+    d.a().editor_text = "Um\nescrito agora\n".into();
+    d.a().follow(state("Dois\n"), 1.0);
+    d.h.run_steps(3);
+    assert!(d.a().panel == Some(Panel::Editor) && d.a().editor_text.contains("escrito agora"));
+    d.a().save_editor(2.0);
+    assert_eq!(d.texts(), ["Dois\n", "Um\nescrito agora\n"]);
+}

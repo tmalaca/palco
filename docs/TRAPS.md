@@ -26,4 +26,6 @@ Add a line whenever something non-obvious costs time.
 | A merge keeps an enum's new variant and drops the only line that builds it: tests pass, and only "never constructed" tells | Compile with the warnings on before resolving anything else, and read each one |
 | `egui_kittest` steps a quarter of a second a frame: a 0.24 s movement is over after two | Look at one frame (`run_steps(1)`), or call the function with the time |
 | Code only for Windows (`webwindow.rs`, parts of `ime.rs`) is not compiled on a Mac: a name lost in a merge shows only in CI | Push the branch early and read the `windows` job before the rest |
+| A port taken with `bind(0)` and let go for a test is sometimes given to an outgoing connection of another test before it is used again | Take one below the system's own range (`free_port` in `app/tests_devices.rs`) |
+| `set_read_timeout` answers "Invalid argument" on macOS once the other side has closed | Set it right after connecting |
 | Something that arrives late (a download, a file opened from outside) takes the screen from an editor with unsaved text | Save the draft first (`keep_draft` in `files.rs`), and navigate only if the panel that asked is still open |

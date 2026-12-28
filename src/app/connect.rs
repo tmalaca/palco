@@ -46,6 +46,10 @@ pub(crate) struct ConnState {
     pub last_sent: Option<BandState>,
     pub inbox: Option<Receiver<BandState>>,
     pub follower_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// the connection to the leader is there, and what it said has been shown
+    pub(super) leader_up: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) joined: bool,
+    pub(super) leader_addr: String,
     pub leaders: Found,
     /// computers offering to sync
     pub computers: Found,
@@ -260,6 +264,10 @@ impl PalcoApp {
             let last = self.conn.inbox.as_ref().and_then(|rx| rx.try_iter().take(32).last());
             if let Some(st) = last {
                 self.follow(st, now);
+            } else if self.conn.joined && !self.conn.leader_up.load(std::sync::atomic::Ordering::Relaxed) {
+                self.conn.joined = false;
+                self.conn.status = crate::tf!("O líder deixou de responder. A ligar outra vez a {}…", self.conn.leader_addr);
+                self.toast(self.conn.status.clone(), now);
             }
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
@@ -302,13 +310,16 @@ impl PalcoApp {
         }
     }
 
-    fn follow(&mut self, st: BandState, now: f64) {
-        self.conn.status = crate::tf!("A seguir {}", if st.from.is_empty() { tr("o líder") } else { &st.from });
+    pub(super) fn follow(&mut self, st: BandState, now: f64) {
+        let following = crate::tf!("A seguir {}", if st.from.is_empty() { tr("o líder") } else { &st.from });
+        let before = std::mem::replace(&mut self.conn.status, following);
+        // the clocks of two devices may not agree: the time only tells an old message on joining
+        let joined = std::mem::replace(&mut self.conn.joined, true);
         if let Some((at, m)) = &st.msg {
             // show each message once, and not an old one found on joining
             if *at != self.conn.seen_msg {
                 self.conn.seen_msg = *at;
-                if library::unix_now().abs_diff(*at) < 60 {
+                if joined || library::unix_now().abs_diff(*at) < 60 {
                     self.show_flash(m.chars().take(200).collect(), now);
                 }
             }
@@ -323,7 +334,7 @@ impl PalcoApp {
             .find(|s| s.text == st.text)
             .or_else(|| {
                 self.lib.songs.iter().find(|s| {
-                    let m = song::parse(&s.text).meta;
+                    let m = self.meta_of(s); // kept: this runs at each step of a scroll
                     m.title.eq_ignore_ascii_case(&st.title) && m.artist.eq_ignore_ascii_case(&st.artist)
                 })
             })
@@ -334,6 +345,7 @@ impl PalcoApp {
             Some(id) => id,
             None if self.conn.take_songs && self.conn.taken + cost > MAX_TAKEN => {
                 self.conn.status = tr("O líder já enviou muitas músicas novas. Para receber mais, deixe de seguir e volte a seguir.").into();
+                self.not_shown(&before, now);
                 return;
             }
             None if self.conn.take_songs => {
@@ -343,6 +355,7 @@ impl PalcoApp {
             }
             None => {
                 self.conn.status = crate::tf!("O líder está em \"{}\", que não existe neste aparelho", st.title);
+                self.not_shown(&before, now);
                 return;
             }
         };
@@ -351,10 +364,18 @@ impl PalcoApp {
             self.open_song(id, now);
         }
         self.conn.lead_key = Some((id, st.text, st.transpose));
-        self.page = st.page;
+        // numbers from the network: no song has this many pages
+        self.page = st.page.min(9_999);
         self.sheet.half = st.half;
         if (self.scroll_offset - st.scroll).abs() > 5.0 {
             self.scroll_to = Some(st.scroll);
+        }
+    }
+
+    /// The leader's song is not on screen: said once over the page, where the player looks.
+    fn not_shown(&mut self, before: &str, now: f64) {
+        if self.conn.status != before {
+            self.toast(self.conn.status.clone(), now);
         }
     }
 
@@ -810,7 +831,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(500));
         });
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let rx = start_follower(addr, stop.clone());
+        let rx = start_follower(addr, stop.clone(), Default::default());
         let got = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the message");
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         assert_eq!((got.title.as_str(), got.transpose), ("Uma", 3));

@@ -994,7 +994,9 @@ impl PalcoApp {
     pub(super) fn show_flash(&mut self, msg: String, now: f64) {
         if self.conn.role == 1 {
             // leader of the band: the followers show it too
-            self.conn.out_msg = Some((library::unix_now(), msg.clone()));
+            // (they tell one message from another by its second)
+            let last = self.conn.out_msg.as_ref().map_or(0, |m| m.0);
+            self.conn.out_msg = Some((library::unix_now().max(last + 1), msg.clone()));
         }
         let words = msg.split_whitespace().count().max(1) as f32;
         let dur = (words * self.lib.settings.flash_per_word).max(2.5);

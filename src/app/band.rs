@@ -1,6 +1,6 @@
 //! Leading, following and leaving the band (what is sent: `leader.rs`; what arrives: `follower.rs`).
 
-use super::connect::{BEACON_PORT, LINK_PORT};
+use super::connect::BEACON_PORT;
 use super::follower::start_follower;
 use super::leader::Leader;
 use super::*;
@@ -11,7 +11,7 @@ impl PalcoApp {
     pub(super) fn band_lead(&mut self, now: f64) {
         self.band_stop();
         let name = if self.lib.settings.band_name.is_empty() { "Palco".to_string() } else { self.lib.settings.band_name.clone() };
-        match Leader::start(name, LINK_PORT, BEACON_PORT) {
+        match Leader::start(name, self.conn.ports.band, BEACON_PORT) {
             Ok(leader) => {
                 self.conn.role = 1;
                 self.conn.leader = Some(leader);
@@ -26,7 +26,10 @@ impl PalcoApp {
         self.band_stop();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.conn.taken = 0;
-        self.conn.inbox = Some(start_follower(addr.clone(), stop.clone()));
+        self.conn.leader_up = Default::default();
+        self.conn.joined = false;
+        self.conn.leader_addr = addr.clone();
+        self.conn.inbox = Some(start_follower(super::nets::with_port(&addr, self.conn.ports.band), stop.clone(), self.conn.leader_up.clone()));
         self.conn.follower_stop = Some(stop);
         self.conn.role = 2;
         self.conn.status = crate::tf!("A ligar a {addr}…");

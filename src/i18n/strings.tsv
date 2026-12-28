@@ -1060,3 +1060,4 @@ o servidor está com problemas ({code}): tente mais tarde	the server has a probl
 o servidor recusou ({code})	the server refused ({code})	le serveur a refusé ({code})	el servidor lo rechazó ({code})
 o endereço não é válido: deve começar por https://	the address is not valid: it should start with https://	l'adresse n'est pas valide : elle doit commencer par https://	la dirección no es válida: debe empezar por https://
 A pasta não existia no servidor e foi criada.	The folder was not on the server and was created.	Le dossier n'existait pas sur le serveur et a été créé.	La carpeta no existía en el servidor y se creó.
+O líder deixou de responder. A ligar outra vez a {}…	The leader stopped answering. Connecting again to {}…	Le meneur ne répond plus. Nouvelle connexion à {}…	El líder dejó de responder. Conectando otra vez a {}…
