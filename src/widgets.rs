@@ -388,10 +388,14 @@ pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize, width: f32
     // the light slides to the option chosen
     let at = crate::motion::follow(ui.ctx(), track.id, *selected as f32);
     ui.painter().rect_filled(seg(at), CornerRadius::same(8), PRESSED);
+    // one size for all, so that the longest one fits its own part
+    let size = if seg_w < 80.0 { 13.0 } else { 14.0 };
+    let widest = options.iter().map(|o| ui.painter().layout_no_wrap(o.to_string(), bold(size), Color32::WHITE).size().x).fold(1.0, f32::max);
+    let size = (size * ((seg_w - 12.0) / widest).min(1.0)).max(9.0);
     for (i, opt) in options.iter().enumerate() {
         let r = seg(i as f32);
         let resp = ui.interact(r, ui.id().with(("seg", opt, i)), Sense::click());
-        let size = if seg_w < 80.0 { 13.0 } else { 14.0 };
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, *selected == i, *opt));
         if *selected == i {
             bold_text(ui.painter(), r.center(), Align2::CENTER_CENTER, opt, size, Color32::WHITE);
         } else {
@@ -566,6 +570,7 @@ pub fn menu_row(ui: &mut Ui, label: &str, value: &str) -> egui::Response {
     // a long label takes a second line
     let g = ui.painter().layout(label.to_string(), FontId::proportional(16.0), MENUBAR_FG, (w - vg.size().x - 34.0).max(w * 0.4));
     let (r, resp) = ui.allocate_exact_size(vec2(w, (g.size().y + 16.0).max(44.0)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     button_light(ui, r, &resp, false);
     let p = ui.painter();
     p.galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, MENUBAR_FG);
@@ -584,6 +589,7 @@ pub fn toggle_row(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
     // a long label takes a second line
     let g = ui.painter().layout(label.to_string(), FontId::proportional(16.0), MENUBAR_FG, w - 76.0);
     let (r, resp) = ui.allocate_exact_size(vec2(w, (g.size().y + 16.0).max(44.0)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *value, label));
     let on = crate::motion::follow(ui.ctx(), resp.id.with("knob"), if *value { 1.0 } else { 0.0 });
     let p = ui.painter();
     p.galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, MENUBAR_FG);
@@ -672,7 +678,11 @@ pub fn modal_frame(ctx: &egui::Context, title: &str, content: impl FnOnce(&mut U
         let mut child = ui.new_child(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
         ScrollArea::vertical().id_salt(("modal_scroll", title)).auto_shrink([false, false]).show(&mut child, |ui| {
             ui.set_width(body.width() - 8.0);
+            // a slider leaves room for its value and its name
+            ui.spacing_mut().slider_width = (body.width() * 0.4).min(200.0);
             content(ui);
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(Id::new("modal_over"), ui.min_rect().right() - body.right()));
             ui.add_space(30.0);
         });
         ui.allocate_rect(rect, Sense::hover());

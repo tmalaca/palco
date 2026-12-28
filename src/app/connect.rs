@@ -359,7 +359,7 @@ impl PalcoApp {
 
     pub(super) fn band_panel(&mut self, ui: &mut Ui, now: f64) {
         ui.label(RichText::new(tr("Os aparelhos da banda, na mesma rede WiFi, mostram a mesma música e a mesma página que o líder.")).color(DARK_LABEL));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr("Nome deste aparelho"));
             if ui.add(egui::TextEdit::singleline(&mut self.lib.settings.band_name).margin(FIELD_MARGIN).hint_text(tr("ex.: Teclas")).desired_width(160.0)).changed() {
                 self.dirty = true;
@@ -383,7 +383,7 @@ impl PalcoApp {
                 if leaders.is_empty() {
                     ui.label(RichText::new(tr("À procura de líderes na rede…")).size(12.0).color(DARK_LABEL));
                 }
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.conn.ip_text).margin(FIELD_MARGIN).hint_text(tr("ou o endereço do líder (ex.: 192.168.1.20)")).desired_width(260.0));
                     if ui.button(tr("Seguir")).clicked() && !self.conn.ip_text.trim().is_empty() {
                         let value=self.conn.ip_text.trim();
@@ -438,7 +438,7 @@ impl PalcoApp {
     // ------------------------------------------------------------ MIDI
 
     pub(super) fn midi_start(&mut self) {
-        if self.conn.midi_started {
+        if self.conn.midi_started || self.shot_mode {
             return;
         }
         self.conn.midi_started = true;
@@ -567,7 +567,7 @@ impl PalcoApp {
         group_label(ui, tr("Virar páginas com MIDI"));
         card(ui, |ui| {
             for (label, which, val) in [(tr("Avançar"), 1u8, self.lib.settings.midi_next), (tr("Recuar"), 2u8, self.lib.settings.midi_prev)] {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(format!("{label}: {}", val.map(trigger_name).unwrap_or_else(|| "—".into())));
                     let learning = self.conn.midi_learn == which;
                     if ui.button(if learning { tr("Carregue no pedal ou tecla…") } else { tr("Aprender") }).clicked() {
@@ -581,7 +581,7 @@ impl PalcoApp {
         });
         group_label(ui, tr("Mensagens ao abrir a música"));
         card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Canal"));
                 let mut c = self.lib.settings.midi_channel as i32;
                 if ui.add(egui::DragValue::new(&mut c).range(1..=16)).changed() {

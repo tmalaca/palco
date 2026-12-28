@@ -8,7 +8,10 @@ use palco::{app::PalcoApp, library::Library, Launch};
 use std::path::{Path, PathBuf};
 
 /// No screen here may use the microphone, MIDI or the network.
-const SCREENS: [&str; 43] = [
+const SCREENS: [&str; 74] = [
+    "share", "playback", "pedals", "organizer", "messages", "tuner", "tunerguitar", "diagrams", "cavaquinho", "tones", "flow",
+    "restore", "web", "drawing", "files", "usage", "projector", "band", "midi", "lyricsonly", "chordsonly", "sectioncolors",
+    "solfege", "fitpage", "practice", "welcome", "folderpick", "bandset", "sheet", "sheethalf", "styletext",
     "import", "lyricsadd", "webrefused", "tab", "tabpages",
     "importsets", "editorinline",
     "keypick","editordrag","setpick","about","home","check","live","rehearse","sync","language",
@@ -45,6 +48,17 @@ fn draw(name: &str, size: [f32; 2], screens: &[&str]) {
 #[test]
 fn the_studio_draws_its_parts_and_chords() {
     draw("tablet", [1280.0, 800.0], &["studio", "studioparts", "studiochords"]);
+}
+
+/// The narrowest phones (`no_panel_is_wider_than_a_narrow_phone` measures them in each language).
+#[test]
+fn screens_on_a_narrow_phone_1() {
+    every_screen_draws("narrow", [360.0, 640.0], 0);
+}
+
+#[test]
+fn screens_on_a_narrow_phone_2() {
+    every_screen_draws("narrow", [360.0, 640.0], 1);
 }
 
 #[test]

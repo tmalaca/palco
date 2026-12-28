@@ -31,6 +31,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>70301</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Palco finds the band and your other devices on this Wi-Fi network.</string>
 <key>NSMicrophoneUsageDescription</key><string>Palco uses your microphone for tuning and rehearsal recordings.</string>
 </dict></plist>
 PLIST

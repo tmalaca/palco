@@ -92,7 +92,7 @@ impl PalcoApp {
         }
         let (mut use_i, mut del) = (None, None);
         for (i, (name, _)) in self.lib.profiles.iter().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(name).size(18.0));
                 if ui.button(tr("Usar")).clicked() {
                     use_i = Some(i);

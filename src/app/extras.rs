@@ -398,7 +398,7 @@ impl PalcoApp {
         });
         group_label(ui, tr("Ordem"));
         ui.add(egui::TextEdit::singleline(&mut self.flow_text).margin(FIELD_MARGIN).font(FontId::proportional(18.0)).desired_width(f32::INFINITY).hint_text(tr("Ex.: V1 R V2 R P R")));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button(tr("Apagar último")).clicked() {
                 let mut v: Vec<&str> = self.flow_text.split_whitespace().collect();
                 v.pop();
@@ -773,7 +773,7 @@ impl PalcoApp {
         group_label(ui, tr("Procurar cifras"));
         let mut go = false;
         ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.web_query).hint_text(tr("Título da música (e artista)")).margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 124.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut self.web_query).hint_text(tr("Título da música (e artista)")).margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 132.0));
             // On a computer the panel opens ready to type.
             let untouched = self.web_query.is_empty() && self.web_url.is_empty() && self.web_hits.is_empty() && !busy;
             if untouched && !cfg!(any(target_os = "android", target_os = "ios")) && ui.memory(|m| m.focused().is_none()) {
@@ -805,7 +805,7 @@ impl PalcoApp {
         }
         group_label(ui, tr("Ou cole o endereço de uma página"));
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.web_url).hint_text("https://…").margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 124.0));
+            ui.add(egui::TextEdit::singleline(&mut self.web_url).hint_text("https://…").margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 132.0));
             if ui.add_enabled(!busy && !self.web_url.trim().is_empty(), egui::Button::new(tr("Importar")).min_size(vec2(100.0, 36.0))).clicked() {
                 self.web_fetch(self.web_url.trim().to_string(), String::new(), String::new(), false);
             }

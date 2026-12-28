@@ -522,7 +522,7 @@ impl PalcoApp {
                 FileKind::Audio => tr("Áudio"),
                 FileKind::Other => tr("Ficheiro"),
             };
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(kind).color(APP_COLOR).strong());
                 ui.label(&f.name);
                 // recordings don't travel: here it is only a mention of the computer's
@@ -579,7 +579,7 @@ impl PalcoApp {
             let mut del = None;
             if let Some(s) = self.lib.song_mut(song.id) {
                 for (i, b) in s.bookmarks.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(crate::tf!("pág. {}", b.page + 1));
                         changed |= ui.add(egui::TextEdit::singleline(&mut b.name).margin(FIELD_MARGIN).desired_width(180.0)).changed();
                         if ui.small_button("×").clicked() {
@@ -595,7 +595,7 @@ impl PalcoApp {
                     ui.label(RichText::new(tr("Na partitura, use \"Marcadores…\" > \"Marcar esta página\".")).size(12.0).color(DARK_LABEL));
                 }
                 if !s.links.is_empty() {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(crate::tf!("{} ligação(ões) entre sítios da partitura", s.links.len()));
                         if ui.small_button(tr("Apagar ligações")).clicked() {
                             s.links.clear();
@@ -791,7 +791,7 @@ impl PalcoApp {
         group_label(ui, tr("Links (YouTube, gravações, sites)"));
         let (mut open, mut remove) = (None, None);
         for (i, u) in song.urls.iter().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let short: String = u.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").chars().take(48).collect();
                 if ui.link(short).clicked() {
                     open = Some(u.clone());
@@ -802,7 +802,7 @@ impl PalcoApp {
             });
         }
         let mut add = None;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let r = ui.add(egui::TextEdit::singleline(&mut self.link_input).margin(FIELD_MARGIN).hint_text(tr("Colar um endereço (https://…)")).desired_width(300.0));
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui.button(tr("Juntar")).clicked() || enter) && !self.link_input.trim().is_empty() {
@@ -966,7 +966,7 @@ impl PalcoApp {
                 .current_song()
                 .and_then(|s| song::parse(&s.text).meta.key.map(|k| song::transpose_key(&k, self.song_transpose(&s), self.lib.settings.enharmonic)))
                 .unwrap_or_else(|| "G".into());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if primary_button(ui, if on { tr("■ Parar pad") } else { tr("▶ Pad") }, if on { SECONDARY } else { APP_COLOR }) && self.ensure_player(now) {
                     self.update_pad(!on);
                 }
@@ -992,7 +992,7 @@ impl PalcoApp {
                 }
                 Some(r) => {
                     let (secs, level) = (r.seconds(), r.level());
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(crate::tf!("A gravar {}", song::format_duration(secs as u32))).size(18.0).strong().color(Color32::from_rgb(0xE0, 0x40, 0x40)));
                         let (bar, _) = ui.allocate_exact_size(vec2(160.0, 10.0), Sense::hover());
                         ui.painter().rect_filled(bar, CornerRadius::same(5), Color32::from_gray(60));
@@ -1010,7 +1010,7 @@ impl PalcoApp {
         card(ui, |ui| {
             let on = self.player.as_ref().map(|p| p.drums_on()).unwrap_or(false);
             let (bpm, style) = self.drum_setup();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if primary_button(ui, if on { tr("■ Parar bateria") } else { tr("▶ Bateria") }, if on { SECONDARY } else { APP_COLOR }) && self.ensure_player(now) {
                     self.update_drums(!on);
                 }

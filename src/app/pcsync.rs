@@ -304,7 +304,7 @@ impl PalcoApp {
         ui.label(RichText::new(tr("O computador e o tablet ficam com as mesmas músicas, alinhamentos e anexos, pela rede WiFi ou pelo cabo USB (sem nuvem). O que muda de um lado passa para o outro; o que se apaga vai para a reciclagem. As gravações de áudio ficam só no computador.")).color(DARK_LABEL));
         ui.label(RichText::new(tr("A ligação não é cifrada: use uma rede Wi-Fi de confiança.")).size(12.0).color(APP_COLOR));
         let hint = if cfg!(any(target_os = "android", target_os = "ios")) { tr("Tablet") } else { tr("Computador") };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr("Nome deste aparelho"));
             if ui.add(egui::TextEdit::singleline(&mut self.lib.settings.band_name).hint_text(hint).desired_width(160.0)).changed() {
                 self.dirty = true;
@@ -328,7 +328,7 @@ impl PalcoApp {
         if self.sync.server.is_some() {
             let code = self.lib.settings.lan_code.clone();
             card(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(crate::tf!("Código: {code}")).size(26.0).strong().color(APP_COLOR));
                     if ui.button(tr("Mudar o código")).clicked() {
                         self.sync_change_code();
@@ -362,7 +362,7 @@ impl PalcoApp {
             });
         }
         let busy = self.sync.visit.is_some();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr("Código do computador"));
             ui.add(egui::TextEdit::singleline(&mut self.sync.code_text).hint_text("000000").desired_width(80.0));
         });
@@ -376,7 +376,7 @@ impl PalcoApp {
             if found.is_empty() {
                 ui.label(RichText::new(tr("À procura de computadores na rede… (no computador, ligue a opção de cima)")).size(12.0).color(DARK_LABEL));
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.sync.addr_text).hint_text(tr("ou o endereço (ex.: 192.168.1.20)")).desired_width(240.0));
                 if ui.button(tr("Sincronizar")).clicked() && !self.sync.addr_text.trim().is_empty() {
                     pick = Some(self.sync.addr_text.trim().to_string());

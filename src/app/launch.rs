@@ -369,6 +369,10 @@ impl PalcoApp {
                 app.panel = Some(Panel::Style);
                 app.style_tab = 1;
             }
+            Some("styletext") => {
+                app.panel = Some(Panel::Style);
+                app.style_tab = 2;
+            }
             Some("organizer") => app.panel = Some(Panel::Organizer),
             Some("messages") => app.panel = Some(Panel::Messages),
             Some("tuner") => app.panel = Some(Panel::Tuner),

@@ -186,7 +186,7 @@ impl PalcoApp {
         group_label(ui, tr("Metrónomo"));
         card(ui, |ui| {
             let (lo, hi) = (self.lib.settings.min_bpm, self.lib.settings.max_bpm);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add(egui::Button::new(RichText::new("−").size(24.0)).min_size(vec2(52.0, 44.0))).clicked() {
                     self.metro.bpm = (self.metro.bpm - 1.0).max(lo);
                 }
@@ -197,7 +197,7 @@ impl PalcoApp {
                 ui.label(RichText::new("BPM").color(DARK_LABEL));
             });
             ui.add(egui::Slider::new(&mut self.metro.bpm, lo..=hi).step_by(1.0).show_value(false));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add(egui::Button::new(tr("Marcar o ritmo")).min_size(vec2(130.0, 40.0))).clicked() {
                     self.metro.taps.retain(|t| now - *t < 2.5);
                     self.metro.taps.push(now);
@@ -214,7 +214,7 @@ impl PalcoApp {
                     self.toggle_metronome(now);
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Compasso"));
                 for n in [2u32, 3, 4, 6] {
                     let label = if n == 6 { "6/8".to_string() } else { format!("{n}/4") };
@@ -224,7 +224,7 @@ impl PalcoApp {
                 }
             });
             let (beat, on) = self.metro_state(now).unwrap_or((u32::MAX, false));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for b in 0..self.metro.beats_per_bar {
                     let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
                     let lit = on && b == beat;
@@ -240,7 +240,7 @@ impl PalcoApp {
                     ui.painter().circle_filled(r.center(), 8.0, c);
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut self.sound_on, tr("Som"));
                 ui.add(egui::Slider::new(&mut self.metro_gain, 0.0..=crate::audio::MIX_MAX_GAIN).text(tr("Volume")).show_value(false));
             });
@@ -267,7 +267,7 @@ impl PalcoApp {
 
         group_label(ui, tr("Rolagem automática"));
         card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Duração"));
                 if ui.button("−5 s").clicked() {
                     self.auto.duration = self.auto.duration.saturating_sub(5).max(5);
@@ -277,7 +277,7 @@ impl PalcoApp {
                     self.auto.duration += 5;
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let running = self.auto.running;
                 if primary_button(ui, if running { tr("■ Parar") } else { tr("▶ Iniciar") }, if running { SECONDARY } else { APP_COLOR }) {
                     if running {
@@ -301,7 +301,7 @@ impl PalcoApp {
             }
             let mut v = self.lib.settings.autoscroll_auto_start;
             let label = AUTO_START.iter().find(|a| a.1 == v).map(|a| tr(a.0)).unwrap_or(tr("Desligado"));
-            ui.horizontal(|ui| {
+            ui.vertical(|ui| {
                 ui.label(tr("Rolar sempre ao abrir"));
                 egui::ComboBox::from_id_salt("auto_start").selected_text(label).show_ui(ui, |ui| {
                     for (l, val) in AUTO_START {
@@ -464,7 +464,7 @@ impl PalcoApp {
         }
         let mut t = self.lib.settings.metronome_timeout;
         let opts = [(tr("Nunca"), 0u32), ("1 min", 60), ("2 min", 120), ("5 min", 300), ("10 min", 600)];
-        ui.horizontal(|ui| {
+        ui.vertical(|ui| {
             ui.label(tr("O metrónomo pára sozinho"));
             let cur = opts.iter().find(|o| o.1 == t).map(|o| o.0).unwrap_or(tr("Nunca"));
             egui::ComboBox::from_id_salt("metro_timeout").selected_text(cur).show_ui(ui, |ui| {
@@ -598,7 +598,7 @@ impl PalcoApp {
             2 => {
                 let st = &mut self.lib.settings;
                 group_label(ui, tr("Tamanho do texto"));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.add(egui::Button::new(RichText::new("A−").size(15.0)).min_size(vec2(48.0, 40.0))).clicked() {
                         st.font_scale = (st.font_scale - 0.1).max(0.6);
                     }
@@ -669,14 +669,14 @@ impl PalcoApp {
         let orig = meta.key.clone().unwrap_or_else(|| "?".into());
         let now_key = meta.key.as_deref().map(|k| song::transpose_key(k, semis, pref)).unwrap_or_else(|| "?".into());
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(RichText::new("−").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
+            if ui.add(egui::Button::new(RichText::new("−").size(20.0)).min_size(vec2(56.0, 46.0))).clicked() {
                 self.change_transpose(-1);
             }
             ui.vertical(|ui| {
                 ui.label(RichText::new(now_key).size(30.0).strong().color(APP_COLOR));
                 ui.label(RichText::new(crate::tf!("original {orig} · {:+} meios-tons", semis)).size(12.0).color(DARK_LABEL));
             });
-            if ui.add(egui::Button::new(RichText::new("+").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
+            if ui.add(egui::Button::new(RichText::new("+").size(20.0)).min_size(vec2(56.0, 46.0))).clicked() {
                 self.change_transpose(1);
             }
         });
