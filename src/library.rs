@@ -858,6 +858,11 @@ impl Library {
         Some(self.sets.len() - 1)
     }
 
+    /// Semitones a set shows a song moved by.
+    pub fn set_shift(&self, set: &SongSet, song: &Song) -> i32 {
+        if self.settings.perform_transposition { set.keys.get(&song.id).copied().unwrap_or(song.transpose) } else { 0 }
+    }
+
     /// Plain-text overview of a set (SongbookPro "Set Overview" / "Share Set").
     pub fn set_overview(&self, index: usize) -> String {
         let Some(set) = self.sets.get(index) else { return String::new() };
@@ -869,7 +874,7 @@ impl Library {
         for (i, id) in set.songs.iter().enumerate() {
             let Some(s) = self.song(*id) else { continue };
             let m = song::parse(&s.text).meta;
-            let shift = set.keys.get(id).copied().unwrap_or(s.transpose);
+            let shift = self.set_shift(set, s);
             let key = m.key.as_deref().map(|k| song::transpose_key(k, shift, self.settings.enharmonic)).unwrap_or_default();
             let mut line = format!("{}. {}", i + 1, m.title);
             if !m.artist.is_empty() && m.artist != PLACEHOLDER_ARTIST {

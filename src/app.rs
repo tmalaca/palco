@@ -563,12 +563,17 @@ impl PalcoApp {
         self.dirty = true;
     }
 
+    /// The transposition on the screen: none while it is switched off, unless the key is
+    /// the band leader's.
+    pub(crate) fn shown_transpose(&self, song: &Song) -> i32 {
+        let led = self.conn.lead_key.as_ref().is_some_and(|k| k.0 == song.id);
+        if self.s().perform_transposition || led { self.song_transpose(song) } else { 0 }
+    }
+
     /// Semitones to shift the chords on screen, and the capo in use.
     fn display_shift(&self, song: &Song, meta: &Meta) -> (i32, i32) {
         let s = self.s();
-        let led = self.conn.lead_key.as_ref().is_some_and(|k| k.0 == song.id);
-        let mut shift = if s.perform_transposition || led { self.song_transpose(song) } else { 0 };
-        shift += s.instrument;
+        let mut shift = self.shown_transpose(song) + s.instrument;
         let capo = meta.capo.unwrap_or(0);
         let mut capo_used = 0;
         if s.capo_enabled && capo > 0 {

@@ -1157,7 +1157,7 @@ impl PalcoApp {
                     .enumerate()
                     .filter_map(|(i, id)| {
                         let song = self.lib.song(*id)?;
-                        Some(crate::pdfout::PrintSong { text: song.text.clone(), shift: s.keys.get(id).copied().unwrap_or(song.transpose), number: Some(i + 1), sheets: Self::sheets_of(song) })
+                        Some(crate::pdfout::PrintSong { text: song.text.clone(), shift: self.lib.set_shift(s, song), number: Some(i + 1), sheets: Self::sheets_of(song) })
                     })
                     .collect();
                 (s.name.clone(), songs)
@@ -1165,7 +1165,7 @@ impl PalcoApp {
             None => match self.current_song() {
                 Some(s) => {
                     let title = song::parse(&s.text).meta.title;
-                    let shift = self.song_transpose(&s);
+                    let shift = self.shown_transpose(&s);
                     (title, vec![crate::pdfout::PrintSong { text: s.text.clone(), shift, number: None, sheets: Self::sheets_of(&s) }])
                 }
                 None => (String::new(), Vec::new()),
@@ -1266,9 +1266,9 @@ impl PalcoApp {
         }
     }
 
-    /// The song's text to send or save, in the key it is played in now.
+    /// The song's text to send or save, in the key it is on the screen.
     pub(super) fn shared_text(&self, song: &Song) -> String {
-        match self.song_transpose(song) {
+        match self.shown_transpose(song) {
             0 => song.text.clone(),
             shift => song::transpose_text(&song.text, shift, self.lib.settings.enharmonic),
         }

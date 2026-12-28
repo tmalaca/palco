@@ -921,3 +921,29 @@ fn details_without_a_colon_or_in_meta_change_where_they_are() {
     h.state_mut().edit_meta("Keywords", "");
     assert_eq!(text_of(&h), "{title: Amor}\n\n[G]la\n");
 }
+
+#[test]
+fn what_is_sent_is_in_the_key_on_the_screen() {
+    let mut h = app();
+    let id = open(&mut h, "Amor\nAna\nKey: G\n\n[G]la\n");
+    crate::i18n::set_language(crate::i18n::PORTUGUESE);
+    let a = h.state_mut();
+    a.lib.song_mut(id).unwrap().transpose = 2;
+    let si = a.lib.push_set("Baile", false, vec![id]);
+    let sent = |a: &PalcoApp| a.shared_text(&a.current_song().unwrap());
+    let printed = |a: &PalcoApp, set| String::from_utf8_lossy(&std::fs::read(a.make_pdf(set).unwrap().1).unwrap()).into_owned();
+    let dir = std::env::temp_dir().join(format!("palco-key-{}", crate::sync::new_uid()));
+    a.files_dir = Some(dir.clone());
+    assert!(sent(a).contains("[A]la"), "{}", sent(a));
+    assert!(printed(a, None).contains("Tom: A"), "{}", printed(a, None));
+    a.lib.settings.perform_transposition = false;
+    assert_eq!(sent(a), "Amor\nAna\nKey: G\n\n[G]la\n");
+    for set in [None, Some(si)] {
+        let pdf = printed(a, set);
+        assert!(pdf.contains("Tom: G") && !pdf.contains("Tom: A") && !pdf.contains("\\(A\\)"), "{pdf}");
+    }
+    // led by the band, the leader's key is on the screen whatever the switch says
+    a.conn.lead_key = Some((id, a.lib.song(id).unwrap().text.clone(), 5));
+    assert!(sent(a).contains("[C]la"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

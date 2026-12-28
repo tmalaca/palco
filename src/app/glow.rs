@@ -7,9 +7,7 @@ use crate::light::{gel, ink, Rgb};
 impl PalcoApp {
     /// The colour of the song's light, in the key it is played in now.
     pub(super) fn song_light(&self, song: &Song, meta: &Meta) -> Rgb {
-        let led = self.conn.lead_key.as_ref().is_some_and(|k| k.0 == song.id);
-        let shift = if self.s().perform_transposition || led { self.song_transpose(song) } else { 0 };
-        let key = meta.key.as_deref().map(|k| song::transpose_key(k, shift, Enharmonic::Auto));
+        let key = meta.key.as_deref().map(|k| song::transpose_key(k, self.shown_transpose(song), Enharmonic::Auto));
         gel(key.as_deref())
     }
 
