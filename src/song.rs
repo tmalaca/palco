@@ -1,6 +1,8 @@
 //! Song text model: parsing the OnSong / ChordPro text format, chords,
 //! transposition, capo and chord display styles.
 
+pub use crate::chordpro::to_chordpro;
+use crate::chordpro::{directive, part_label};
 use crate::i18n::tr;
 use crate::tab::{is_tab_line, only_chords, Tab};
 use serde::{Deserialize, Serialize};
@@ -158,7 +160,7 @@ impl Parsed {
     }
 }
 
-const META_KEYS: &[&str] = &[
+pub(crate) const META_KEYS: &[&str] = &[
     "key", "tempo", "time", "capo", "duration", "artist", "author", "title", "copyright", "ccli",
     "flow", "book", "keywords", "topic", "number", "order", "album", "year", "subtitle", "at",
     "midi", "midi-index", "transpose", "pitch", "length", "tags", "etiquetas",
@@ -202,7 +204,8 @@ fn apply_meta(meta: &mut Meta, k: &str, v: &str) -> bool {
         "key" => meta.key = if v.is_empty() { None } else { Some(v.to_string()) },
         "tempo" => meta.tempo = first_number(v).filter(|t| *t > 0.0),
         "time" => meta.time = parse_time_sig(v),
-        "capo" => meta.capo = v.parse().ok(),
+        // "2", "3rd fret", "2ª casa"
+        "capo" => meta.capo = v.split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok()),
         "duration" | "length" => meta.duration = parse_duration(v),
         "artist" | "author" | "subtitle" | "st" => {
             if meta.artist.is_empty() {
@@ -234,7 +237,9 @@ fn capitalize(s: &str) -> String {
 pub(crate) fn meta_line(line: &str) -> Option<(String, String)> {
     let (k, v) = line.split_once(':')?;
     let kl = k.trim().to_lowercase();
-    if META_KEYS.contains(&kl.as_str()) && !line.contains('[') {
+    // OnSong also writes "Key: [G]"
+    let v = if kl == "key" { v.trim().trim_matches(['[', ']']) } else { v };
+    if META_KEYS.contains(&kl.as_str()) && !k.contains('[') && !v.contains('[') {
         Some((kl, v.to_string()))
     } else {
         None
@@ -298,6 +303,12 @@ pub fn parse(text: &str) -> Parsed {
     let mut in_header = true;
     // {title: …}: the artist comes in braces too, and is not the first line of the song
     let title_in_braces = text.lines().map(|l| l.trim_start().to_lowercase()).any(|l| l.starts_with("{title:") || l.starts_with("{t:"));
+    // ChordPro: "#" lines are notes to whoever edits the file
+    let chordpro = text.lines().any(|l| l.trim_start().starts_with('{'));
+    // the artist when there is no {artist}
+    let mut subtitle = String::new();
+    // inside {start_of_tab}: Some(true) once the staff has begun
+    let mut staff: Option<bool> = None;
 
     let mut lines = text.lines().peekable();
     // chords read from the line right above a staff
@@ -305,8 +316,12 @@ pub fn parse(text: &str) -> Parsed {
     while let Some(raw) = lines.next() {
         let line = raw.trim_end();
         let trimmed = line.trim();
+        if chordpro && line.starts_with('#') {
+            continue;
+        }
 
         if is_tab_line(line) {
+            staff = staff.map(|_| true);
             in_header = false;
             match blocks.last_mut() {
                 Some(Block::Tab(t)) if above.is_empty() && !t.ends_before(line) => t.lines.push(line.to_string()),
@@ -314,7 +329,7 @@ pub fn parse(text: &str) -> Parsed {
             }
             continue;
         }
-        if lines.peek().is_some_and(|n| is_tab_line(n)) {
+        if lines.peek().is_some_and(|n| is_tab_line(n) || ["{sot", "{start_of_tab"].iter().any(|d| n.trim_start().starts_with(d))) {
             // ("[Solo]" over a staff is its heading)
             if let Some(c) = only_chords(line).filter(|_| section_heading(trimmed, false).is_none()) {
                 above = c;
@@ -322,37 +337,73 @@ pub fn parse(text: &str) -> Parsed {
             }
         }
 
+        // a staff written in another way ("|--3--|", a drum part): as it is too
+        if let Some(begun) = staff.filter(|_| !trimmed.is_empty() && !trimmed.starts_with('{')) {
+            let more = lines.peek().is_some_and(|n| !n.trim().is_empty() && !n.trim().starts_with('{'));
+            if let Some(c) = only_chords(line).filter(|_| more) {
+                above = c;
+                staff = Some(false);
+                continue;
+            }
+            match blocks.last_mut() {
+                Some(Block::Tab(t)) if begun && above.is_empty() => t.lines.push(line.to_string()),
+                _ => blocks.push(Block::Tab(Tab { chords: std::mem::take(&mut above), lines: vec![line.to_string()] })),
+            }
+            staff = Some(true);
+            continue;
+        }
+
         // ChordPro directive
         if trimmed.starts_with('{') && trimmed.ends_with('}') {
-            let inner = &trimmed[1..trimmed.len() - 1];
-            let (k, v) = inner.split_once(':').unwrap_or((inner, ""));
-            let k = k.trim().to_lowercase();
-            match k.as_str() {
-                "c" | "comment" | "ci" | "comment_italic" | "cb" | "comment_box" => match section_heading(v, false) {
-                    // {c: Chorus} is how many ChordPro files mark a section
-                    Some(name) => {
-                        in_header = false;
-                        blocks.push(Block::Section(name));
-                        continue;
+            let (k, v) = directive(&trimmed[1..trimmed.len() - 1]);
+            let part = match k.as_str() {
+                // {c: Chorus} is how many ChordPro files mark a section
+                "c" | "comment" | "ci" | "comment_italic" | "cb" | "comment_box" | "highlight" => {
+                    let name = section_heading(v, false);
+                    if name.is_none() {
+                        blocks.push(Block::Comment(v.to_string()));
+                        in_header &= meta.title.is_empty();
                     }
-                    None => blocks.push(Block::Comment(v.trim().to_string())),
-                },
-                "soc" | "start_of_chorus" => {
-                    blocks.push(Block::Section(if v.trim().is_empty() { "Chorus".into() } else { v.trim().into() }))
+                    name
                 }
-                "sov" | "start_of_verse" => {
-                    blocks.push(Block::Section(if v.trim().is_empty() { "Verse".into() } else { v.trim().into() }))
+                // {chorus}: the chorus is sung again here
+                "soc" | "start_of_chorus" | "chorus" => Some(part_label(v, "Chorus")),
+                "sov" | "start_of_verse" => Some(part_label(v, "Verse")),
+                "sob" | "start_of_bridge" => Some(part_label(v, "Bridge")),
+                "sot" | "start_of_tab" | "sog" | "start_of_grid" => {
+                    staff = matches!(k.as_str(), "sot" | "start_of_tab").then_some(false);
+                    Some(part_label(v, "")).filter(|n| !n.is_empty())
                 }
-                "sob" | "start_of_bridge" => {
-                    blocks.push(Block::Section(if v.trim().is_empty() { "Bridge".into() } else { v.trim().into() }))
+                "eot" | "end_of_tab" => {
+                    staff = None;
+                    None
                 }
-                "eoc" | "end_of_chorus" | "eov" | "end_of_verse" | "eob" | "end_of_bridge" => {}
-                "sot" | "start_of_tab" | "eot" | "end_of_tab" => {}
-                _ => {
+                "meta" => {
+                    let (k, v) = directive(v);
                     apply_meta(&mut meta, &k, v);
+                    None
                 }
+                "subtitle" | "st" => {
+                    if subtitle.is_empty() {
+                        subtitle = v.to_string();
+                    }
+                    None
+                }
+                "start_of_textblock" | "start_of_abc" | "start_of_ly" | "start_of_svg" | "start_of_highlight" => None,
+                _ => match k.strip_prefix("start_of_") {
+                    Some(own) => Some(part_label(v, &capitalize(&own.replace('_', " ")))),
+                    None => {
+                        if !k.starts_with("end_of_") && !["eoc", "eov", "eob", "eog"].contains(&k.as_str()) {
+                            apply_meta(&mut meta, &k, v);
+                        }
+                        None
+                    }
+                },
+            };
+            if let Some(name) = part {
+                in_header = false;
+                blocks.push(Block::Section(name));
             }
-            in_header = in_header && !matches!(k.as_str(), "soc" | "sov" | "sob" | "start_of_chorus");
             continue;
         }
 
@@ -389,7 +440,8 @@ pub fn parse(text: &str) -> Parsed {
         }
 
         if in_header && header_lines < 2 && !trimmed.contains('[') {
-            let name = if header_lines == 0 && meta.title.is_empty() { Some(&mut meta.title) } else { Some(&mut meta.artist).filter(|a| a.is_empty() && !title_in_braces) };
+            let artist_missing = meta.artist.is_empty() && subtitle.is_empty() && !title_in_braces;
+            let name = if header_lines == 0 && meta.title.is_empty() { Some(&mut meta.title) } else { Some(&mut meta.artist).filter(|_| artist_missing) };
             if let Some(name) = name {
                 *name = trimmed.to_string();
                 header_lines += 1;
@@ -404,6 +456,11 @@ pub fn parse(text: &str) -> Parsed {
     }
     while matches!(blocks.first(), Some(Block::Blank)) {
         blocks.remove(0);
+    }
+    if meta.artist.is_empty() {
+        meta.artist = subtitle;
+    } else if !subtitle.is_empty() && subtitle != meta.artist {
+        meta.extra.push(("Subtitle".into(), subtitle));
     }
     if meta.title.is_empty() {
         meta.title = tr("Sem título").into();
@@ -782,11 +839,12 @@ pub fn transpose_text(text: &str, shift: i32, pref: Enharmonic) -> String {
                 continue;
             }
         }
-        if t.starts_with("{key:") || t.starts_with("{k:") {
-            let v = t.trim_start_matches('{').trim_end_matches('}');
-            let (_, v) = v.split_once(':').unwrap_or(("", ""));
-            out.push_str(&format!("{{key: {}}}\n", transpose_key(v.trim(), shift, pref)));
-            continue;
+        if let Some((k, v)) = t.strip_prefix('{').and_then(|t| t.strip_suffix('}')).map(directive) {
+            let v = if k == "meta" { Some(directive(v)).filter(|(k, _)| k == "key").map(|(_, v)| v) } else { (k == "key").then_some(v) };
+            if let Some(v) = v {
+                out.push_str(&format!("{{key: {}}}\n", transpose_key(v, shift, pref)));
+                continue;
+            }
         }
         let mut res = String::new();
         let mut rest = line;
@@ -820,46 +878,6 @@ pub fn is_chord_line(line: &str) -> bool {
         })
 }
 
-/// Export as ChordPro.
-pub fn to_chordpro(text: &str) -> String {
-    let p = parse(text);
-    let mut out = format!("{{title: {}}}\n", p.meta.title);
-    if !p.meta.artist.is_empty() {
-        out += &format!("{{artist: {}}}\n", p.meta.artist);
-    }
-    if let Some(k) = &p.meta.key {
-        out += &format!("{{key: {k}}}\n");
-    }
-    if let Some(t) = p.meta.tempo {
-        out += &format!("{{tempo: {t}}}\n");
-    }
-    if let Some((a, b)) = p.meta.time {
-        out += &format!("{{time: {a}/{b}}}\n");
-    }
-    if let Some(c) = p.meta.capo {
-        out += &format!("{{capo: {c}}}\n");
-    }
-    out.push('\n');
-    for b in &p.blocks {
-        match b {
-            Block::Section(s) => out += &format!("{{comment: {s}}}\n"),
-            Block::Comment(s) => out += &format!("{{comment: {s}}}\n"),
-            Block::Blank => out.push('\n'),
-            Block::Tab(t) => out += &t.to_chordpro(),
-            Block::Line(l) => {
-                for (c, t) in &l.segs {
-                    if let Some(c) = c {
-                        out += &format!("[{c}]");
-                    }
-                    out += t;
-                }
-                out.push('\n');
-            }
-        }
-    }
-    out
-}
-
 /// Lyrics only.
 pub fn to_plain_lyrics(text: &str) -> String {
     let p = parse(text);
@@ -870,6 +888,8 @@ pub fn to_plain_lyrics(text: &str) -> String {
             Block::Comment(s) => out += &format!("({s})\n"),
             Block::Blank => out.push('\n'),
             Block::Tab(_) => {}
+            // "x4" beside chords is about the chords
+            Block::Line(l) if l.only_marks() => {}
             Block::Line(l) => {
                 let t: String = l.segs.iter().map(|(_, t)| t.as_str()).collect();
                 if !t.trim().is_empty() {

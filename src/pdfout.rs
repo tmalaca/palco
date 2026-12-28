@@ -4,6 +4,7 @@
 //! Portuguese letters (ç, ã, é...) come out right. Chords sit above the lyric
 //! in a fixed-width font so they line up with the syllable, as on screen.
 
+use crate::importer::CP1252;
 use crate::song::{self, Block, Enharmonic};
 
 const W: f32 = 595.0; // A4 in points
@@ -11,15 +12,26 @@ const H: f32 = 842.0;
 const M: f32 = 48.0;
 
 /// One song ready to print: its text with the key it is played in.
+#[derive(Default)]
 pub struct PrintSong {
     pub text: String,
     pub shift: i32,
     pub number: Option<usize>,
+    /// sheet music shown in place of the text (PDFs and images)
+    pub sheets: Vec<std::path::PathBuf>,
+}
+
+/// A picture that fills one page.
+struct Picture {
+    page: usize,
+    jpeg: Vec<u8>,
+    size: [usize; 2],
 }
 
 /// Page content being built.
 struct Doc {
     pages: Vec<String>,
+    pictures: Vec<Picture>,
     cur: String,
     y: f32,
     page_no: usize,
@@ -28,7 +40,7 @@ struct Doc {
 
 impl Doc {
     fn new(footer: &str) -> Self {
-        let mut d = Doc { pages: Vec::new(), cur: String::new(), y: H - M, page_no: 0, footer: footer.to_string() };
+        let mut d = Doc { pages: Vec::new(), pictures: Vec::new(), cur: String::new(), y: H - M, page_no: 0, footer: footer.to_string() };
         d.start_page();
         d
     }
@@ -67,6 +79,13 @@ impl Doc {
         self.cur += &format!("{:.3} {:.3} {:.3} rg {x:.2} {y:.2} {w:.2} {h:.2} re f\n", rgb.0, rgb.1, rgb.2);
     }
 
+    /// A line as long as it comes: what does not fit goes on in the next ones.
+    fn lines_at(&mut self, font: u8, size: f32, s: &str, rgb: (f32, f32, f32)) {
+        for l in wrapped(s, size) {
+            self.line_at(font, size, &l, rgb);
+        }
+    }
+
     fn line_at(&mut self, font: u8, size: f32, s: &str, rgb: (f32, f32, f32)) {
         self.need(size * 1.25);
         self.y -= size * 1.25;
@@ -80,18 +99,10 @@ fn escape(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
         let b: u32 = match c {
-            '€' => 0x80,
-            '‘' => 0x91,
-            '’' => 0x92,
-            '“' => 0x93,
-            '”' => 0x94,
-            '•' => 0x95,
-            '–' => 0x96,
-            '—' => 0x97,
-            '…' => 0x85,
             '♭' => 'b' as u32,
             '♯' => '#' as u32,
             c if (c as u32) < 256 => c as u32,
+            c if CP1252.contains(&c) => 0x80 + CP1252.iter().position(|x| *x == c).unwrap_or(0) as u32,
             _ => '?' as u32,
         };
         match b {
@@ -105,8 +116,59 @@ fn escape(s: &str) -> String {
     out
 }
 
+/// `s` cut between words to fit the page in a Helvetica of `size` (its letters are,
+/// one with another, a little over half as wide as they are tall).
+fn wrapped(s: &str, size: f32) -> Vec<String> {
+    let max = ((W - 2.0 * M) / (size * 0.56)) as usize;
+    let mut out = vec![String::new()];
+    for w in s.split_whitespace() {
+        let last = out.last_mut().unwrap();
+        if !last.is_empty() && chars(last) + 1 + chars(w) > max {
+            out.push(w.to_string());
+        } else {
+            if !last.is_empty() {
+                last.push(' ');
+            }
+            last.push_str(w);
+        }
+    }
+    out
+}
+
 fn chars(s: &str) -> usize {
     s.chars().count()
+}
+
+/// The pages of a song that is sheet music, each as wide and tall as the paper allows.
+/// Returns false when none can be read.
+fn sheets_into(doc: &mut Doc, ps: &PrintSong) -> bool {
+    let mut any = false;
+    for path in &ps.sheets {
+        for page in 0..crate::sheet::page_count(path) {
+            // (150 dots per inch)
+            let Ok(img) = crate::sheet::render(path, page, 1240, false, false) else { continue };
+            let rgb: Vec<u8> = img.pixels.iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
+            let mut jpeg = Vec::new();
+            let made = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85).encode(&rgb, img.size[0] as u32, img.size[1] as u32, image::ExtendedColorType::Rgb8);
+            if made.is_err() {
+                continue;
+            }
+            if any {
+                doc.new_page();
+            } else if let Some(n) = ps.number {
+                doc.line_at(2, 12.0, &format!("{n}. {}", song::parse(&ps.text).meta.title), (0.0, 0.0, 0.0));
+                doc.y -= 6.0;
+            }
+            any = true;
+            let (w, h) = (img.size[0] as f32, img.size[1] as f32);
+            let (left, bottom) = (24.0, 36.0);
+            let top = if doc.y < H - M { doc.y } else { H - 24.0 };
+            let k = ((W - 2.0 * left) / w).min((top - bottom) / h);
+            doc.cur += &format!("q {:.2} 0 0 {:.2} {:.2} {:.2} cm /Im Do Q\n", w * k, h * k, (W - w * k) / 2.0, top - h * k);
+            doc.pictures.push(Picture { page: doc.pages.len(), jpeg, size: img.size });
+        }
+    }
+    any
 }
 
 /// Write one song into the document.
@@ -119,9 +181,9 @@ fn song_into(doc: &mut Doc, ps: &PrintSong, pref: Enharmonic) {
         None => m.title.clone(),
     };
     doc.need(60.0);
-    doc.line_at(2, 20.0, &title, (0.0, 0.0, 0.0));
+    doc.lines_at(2, 20.0, &title, (0.0, 0.0, 0.0));
     if !m.artist.is_empty() {
-        doc.line_at(1, 12.0, &m.artist, (0.3, 0.3, 0.3));
+        doc.lines_at(1, 12.0, &m.artist, (0.3, 0.3, 0.3));
     }
     let mut info = Vec::new();
     if let Some(k) = &m.key {
@@ -155,10 +217,12 @@ fn song_into(doc: &mut Doc, ps: &PrintSong, pref: Enharmonic) {
                 doc.line_at(2, 12.0, &format!("{name}:"), (0.0, 0.0, 0.0));
             }
             Block::Comment(c) => {
-                doc.need(size * 1.8);
-                let y = doc.y - size * 1.3;
-                doc.rect(M - 3.0, y - 3.0, (chars(c) as f32 * 5.6 + 8.0).min(W - 2.0 * M + 6.0), size + 5.0, (1.0, 0.94, 0.55));
-                doc.line_at(5, 10.5, c, (0.1, 0.1, 0.1));
+                for c in wrapped(c, 10.5) {
+                    doc.need(size * 1.8);
+                    let y = doc.y - size * 1.3;
+                    doc.rect(M - 3.0, y - 3.0, (chars(&c) as f32 * 5.6 + 8.0).min(W - 2.0 * M + 6.0), size + 5.0, (1.0, 0.94, 0.55));
+                    doc.line_at(5, 10.5, &c, (0.1, 0.1, 0.1));
+                }
             }
             Block::Blank => doc.y -= size * 0.6,
             Block::Tab(t) => {
@@ -209,13 +273,13 @@ fn song_into(doc: &mut Doc, ps: &PrintSong, pref: Enharmonic) {
                     chord = words.collect::<Vec<_>>().join("  ");
                     lyric.clear();
                 }
-                // long lines wrap at the last space that fits
+                // long lines wrap at the last space that fits and is not under the middle of a chord
                 let mut ch: Vec<char> = chord.chars().collect();
                 let mut ly: Vec<char> = lyric.trim_end().chars().collect();
                 loop {
                     let n = ch.len().max(ly.len());
                     let by = if ly.is_empty() { &ch } else { &ly };
-                    let cut = if n <= max { n } else { by[..max.min(by.len())].iter().rposition(|c| *c == ' ').filter(|p| *p > max / 3).unwrap_or(max) };
+                    let cut = if n <= max { n } else { (max / 3 + 1..max.min(by.len())).rev().find(|&p| by[p] == ' ' && !(ch.get(p - 1).is_some_and(|c| *c != ' ') && ch.get(p).is_some_and(|c| *c != ' '))).unwrap_or(max) };
                     let (c1, c2) = ch.split_at(cut.min(ch.len()));
                     let (l1, l2) = ly.split_at(cut.min(ly.len()));
                     let (c1, l1): (String, String) = (c1.iter().collect(), l1.iter().collect());
@@ -230,8 +294,11 @@ fn song_into(doc: &mut Doc, ps: &PrintSong, pref: Enharmonic) {
                     if c2.is_empty() && l2.is_empty() {
                         break;
                     }
-                    ch = c2;
-                    ly = l2.into_iter().skip_while(|c| *c == ' ').collect();
+                    // both rows move left together, or the chords would leave their letters
+                    let empty = |l: &[char]| if l.is_empty() { usize::MAX } else { l.iter().take_while(|c| **c == ' ').count() };
+                    let skip = empty(&c2).min(empty(&l2));
+                    ch = c2.into_iter().skip(skip).collect();
+                    ly = l2.into_iter().skip(skip).collect();
                 }
             }
         }
@@ -246,10 +313,10 @@ pub fn songs_pdf(title: &str, songs: &[PrintSong], cover: Option<&str>, pref: En
     if let Some(c) = cover {
         for (i, line) in c.lines().enumerate() {
             if i == 0 {
-                doc.line_at(2, 22.0, line, (0.0, 0.0, 0.0));
+                doc.lines_at(2, 22.0, line, (0.0, 0.0, 0.0));
                 doc.y -= 10.0;
             } else {
-                doc.line_at(1, 13.0, line, (0.0, 0.0, 0.0));
+                doc.lines_at(1, 13.0, line, (0.0, 0.0, 0.0));
             }
         }
         first = false;
@@ -259,16 +326,18 @@ pub fn songs_pdf(title: &str, songs: &[PrintSong], cover: Option<&str>, pref: En
             doc.new_page();
         }
         first = false;
-        song_into(&mut doc, s, pref);
+        if !sheets_into(&mut doc, s) {
+            song_into(&mut doc, s, pref);
+        }
     }
     doc.finish_page();
-    assemble(&doc.pages)
+    assemble(&doc.pages, &doc.pictures)
 }
 
-fn assemble(pages: &[String]) -> Vec<u8> {
+fn assemble(pages: &[String], pictures: &[Picture]) -> Vec<u8> {
     let fonts = ["Helvetica", "Helvetica-Bold", "Courier", "Courier-Bold", "Helvetica-Oblique"];
     let mut objs: Vec<Vec<u8>> = Vec::new();
-    // 1 catalog, 2 pages, 3..=7 fonts, then page/content pairs
+    // 1 catalog, 2 pages, 3..=7 fonts, then page/content pairs, then the pictures
     let n = pages.len();
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 8 + i * 2)).collect();
     objs.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
@@ -276,13 +345,18 @@ fn assemble(pages: &[String]) -> Vec<u8> {
     for f in fonts {
         objs.push(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{f} /Encoding /WinAnsiEncoding >>").into_bytes());
     }
-    let res = "/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R >> >>";
     for (i, c) in pages.iter().enumerate() {
+        let im = pictures.iter().position(|p| p.page == i).map(|k| format!(" /XObject << /Im {} 0 R >>", 8 + n * 2 + k)).unwrap_or_default();
+        let res = format!("/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R >>{im} >>");
         objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {W} {H}] {res} /Contents {} 0 R >>", 9 + i * 2).into_bytes());
         let mut s = format!("<< /Length {} >>\nstream\n", c.len()).into_bytes();
         s.extend_from_slice(c.as_bytes());
         s.extend_from_slice(b"\nendstream");
         objs.push(s);
+    }
+    for p in pictures {
+        let head = format!("<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", p.size[0], p.size[1], p.jpeg.len());
+        objs.push([head.as_bytes(), &p.jpeg, b"\nendstream"].concat());
     }
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
@@ -310,7 +384,7 @@ mod tests {
     #[test]
     fn makes_a_pdf_that_reads_back() {
         crate::i18n::set_language(crate::i18n::PORTUGUESE);
-        let pdf = songs_pdf("Teste", &[PrintSong { text: SONG.into(), shift: 2, number: Some(1) }], Some("Concerto\n1. Canção da Manhã (A)"), Enharmonic::Auto);
+        let pdf = songs_pdf("Teste", &[PrintSong { text: SONG.into(), shift: 2, number: Some(1), ..Default::default() }], Some("Concerto\n1. Canção da Manhã (A)"), Enharmonic::Auto);
         assert!(pdf.starts_with(b"%PDF-1.4"));
         let text = String::from_utf8_lossy(&pdf);
         // WinAnsi: ç = \347, ã = \343
@@ -348,7 +422,7 @@ mod tests {
         let marks = |l: &str| song::parse_line(l).only_marks();
         assert!(marks("[Am] [F] [G] x2 [Am]") && marks("| [C] | [G] |") && marks("[C] (3x)"));
         assert!(!marks("[Am] [F]") && !marks("[Am]Olá x2") && !marks("x2"));
-        let song = PrintSong { text: "{title: T}\n[Am] [F] [G] x2 [Am]\n".into(), shift: 0, number: None };
+        let song = PrintSong { text: "{title: T}\n[Am] [F] [G] x2 [Am]\n".into(), shift: 0, number: None, ..Default::default() };
         let pdf = String::from_utf8_lossy(&songs_pdf("T", &[song], None, Enharmonic::Auto)).into_owned();
         assert!(pdf.contains("(Am  F  G  x2  Am)"));
     }
@@ -356,7 +430,7 @@ mod tests {
     #[test]
     fn long_lines_wrap() {
         let long = format!("T\n\n[C]{}\n", "palavra ".repeat(40));
-        let pdf = songs_pdf("x", &[PrintSong { text: long, shift: 0, number: None }], None, Enharmonic::Auto);
+        let pdf = songs_pdf("x", &[PrintSong { text: long, shift: 0, number: None, ..Default::default() }], None, Enharmonic::Auto);
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.matches("/F3 11.0 Tf").count() >= 3);
     }

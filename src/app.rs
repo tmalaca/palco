@@ -40,6 +40,8 @@ use turning::Autoscroll;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_import;
+#[cfg(test)]
 mod tests_layout;
 #[cfg(test)]
 mod tests_library;

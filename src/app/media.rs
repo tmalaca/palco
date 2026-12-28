@@ -456,13 +456,20 @@ impl PalcoApp {
         let pdf = crate::importer::is_pdf(&bytes);
         if !pdf && !crate::importer::is_zip(&bytes) {
             let t = crate::importer::decode_text(&bytes);
-            if let Some(other) = crate::formats::read_bundle(&t) {
-                // a Palco set package: its songs (those missing) and the set
+            if let Some(mut other) = crate::formats::read_bundle(&t) {
+                // a Palco set package: its songs (those missing) and the set. One of the same
+                // name with other songs or keys (last week's "Domingo") stays, beside the new
+                let name = &other.sets[0].name;
+                let here = |s: &&crate::library::SongSet| s.folder == other.sets[0].folder && (s.name == *name || s.name.starts_with(&format!("{name} (")));
+                let same = self.lib.sets.iter().filter(here).find(|s| crate::formats::same_set(&self.lib, s, &other, &other.sets[0]));
+                other.sets[0].name = same.map_or_else(|| self.lib.free_set_name(name, None), |s| s.name.clone());
                 let n = super::connect::merge_libraries(&mut self.lib, &other, &dir);
                 info.push(crate::tf!("Pacote \"{}\": {n} novo(s)", other.sets[0].name));
                 if let Some(i) = self.lib.sets.iter().position(|s| s.name == other.sets[0].name) {
                     self.songs_tab = if self.lib.sets[i].folder { 3 } else { 1 };
                     self.set_view = Some(i);
+                    self.songs_open = true;
+                    self.panel = None;
                 }
                 done(src);
                 return (vec![], 1);
@@ -475,7 +482,7 @@ impl PalcoApp {
         }
         let name = src.file_name().and_then(|n| n.to_str()).unwrap_or("");
         // an untitled song takes the file's own name, not our copy's
-        let imp = crate::importer::from_bytes(Self::picked_name(name), &bytes);
+        let mut imp = crate::importer::from_bytes(Self::picked_name(name), &bytes);
         if pdf {
             if imp.songs.is_empty() {
                 // a scan or music notation: keep it as sheet music
@@ -499,7 +506,17 @@ impl PalcoApp {
             errs.push(tr("Nenhuma música encontrada no ficheiro").into());
             return (vec![], 0);
         }
-        self.lib.add_imported(imp)
+        // scans in a package: each a song with its sheet music, as when picked by themselves
+        let sheets = std::mem::take(&mut imp.sheets);
+        let (mut ids, sets) = self.lib.add_imported(imp);
+        for (name, data) in sheets {
+            let tmp = std::env::temp_dir().join(format!("palco-in-{name}"));
+            match std::fs::write(&tmp, &data).map_err(|e| e.to_string()).and_then(|_| self.lib.song_from_file(&tmp, &dir)) {
+                Ok(id) => ids.push(id),
+                Err(e) => errs.push(e),
+            }
+        }
+        (ids, sets)
     }
 
     // ------------------------------------------------------------ attachments panel
@@ -1063,7 +1080,7 @@ impl PalcoApp {
                     .enumerate()
                     .filter_map(|(i, id)| {
                         let song = self.lib.song(*id)?;
-                        Some(crate::pdfout::PrintSong { text: song.text.clone(), shift: s.keys.get(id).copied().unwrap_or(song.transpose), number: Some(i + 1) })
+                        Some(crate::pdfout::PrintSong { text: song.text.clone(), shift: s.keys.get(id).copied().unwrap_or(song.transpose), number: Some(i + 1), sheets: Self::sheets_of(song) })
                     })
                     .collect();
                 (s.name.clone(), songs)
@@ -1072,11 +1089,17 @@ impl PalcoApp {
                 Some(s) => {
                     let title = song::parse(&s.text).meta.title;
                     let shift = self.song_transpose(&s);
-                    (title, vec![crate::pdfout::PrintSong { text: s.text.clone(), shift, number: None }])
+                    (title, vec![crate::pdfout::PrintSong { text: s.text.clone(), shift, number: None, sheets: Self::sheets_of(&s) }])
                 }
                 None => (String::new(), Vec::new()),
             },
         }
+    }
+
+    /// The files a song shows in place of its text.
+    fn sheets_of(song: &Song) -> Vec<PathBuf> {
+        let shown = song.files.iter().filter(|f| Self::has_sheet(song) && matches!(f.kind, FileKind::Pdf | FileKind::Image));
+        shown.map(|f| PathBuf::from(&f.path)).collect()
     }
 
     /// Make the PDF; returns its path in the app's folder.
@@ -1086,7 +1109,12 @@ impl PalcoApp {
             return None;
         }
         let cover = set.map(|i| self.lib.set_overview(i));
-        let bytes = crate::pdfout::songs_pdf(&title, &songs, cover.as_deref(), self.lib.settings.enharmonic);
+        // sheet music that is one PDF goes as it is
+        let as_it_is = match songs.as_slice() {
+            [s] if cover.is_none() && s.sheets.len() == 1 && sheet::kind_of(&s.sheets[0]) == FileKind::Pdf => std::fs::read(&s.sheets[0]).ok(),
+            _ => None,
+        };
+        let bytes = as_it_is.unwrap_or_else(|| crate::pdfout::songs_pdf(&title, &songs, cover.as_deref(), self.lib.settings.enharmonic));
         let dir = self.files_dir().join("pdf");
         std::fs::create_dir_all(&dir).ok()?;
         let path = dir.join(format!("{}.pdf", library::safe_file_name(&title)));
@@ -1096,7 +1124,9 @@ impl PalcoApp {
 
     /// "Guardar PDF" (SongbookPro "Print or save this song as a pdf").
     pub(super) fn save_pdf(&mut self, set: Option<usize>, now: f64) {
-        let Some((title, path)) = self.make_pdf(set) else { return };
+        let Some((title, path)) = self.make_pdf(set) else {
+            return self.toast(tr("Não foi guardado"), now);
+        };
         let name = format!("{}.pdf", library::safe_file_name(&title));
         self.save_as(path, &name, "application/pdf", now);
     }
@@ -1115,7 +1145,9 @@ impl PalcoApp {
 
     /// The song as one PNG picture (to send in a message).
     pub(super) fn save_png(&mut self, now: f64) {
-        let Some((title, pdf)) = self.make_pdf(None) else { return };
+        let Some((title, pdf)) = self.make_pdf(None) else {
+            return self.toast(tr("Não foi guardado"), now);
+        };
         let name = format!("{}.png", library::safe_file_name(&title));
         let png = pdf.with_extension("png");
         if let Err(e) = sheet::pdf_to_png(&pdf, &png, 1240) {
@@ -1128,7 +1160,9 @@ impl PalcoApp {
     /// "Imprimir": the system print screen (Android); on a computer the PDF opens in the
     /// usual PDF program, ready to print. When that fails it is saved instead.
     pub(super) fn print_pdf(&mut self, set: Option<usize>, now: f64) {
-        let Some((title, path)) = self.make_pdf(set) else { return };
+        let Some((title, path)) = self.make_pdf(set) else {
+            return self.toast(tr("Não foi guardado"), now);
+        };
         if self.shot_mode {
             return self.save_pdf(set, now);
         }
@@ -1155,6 +1189,14 @@ impl PalcoApp {
         }
     }
 
+    /// The song's text to send or save, in the key it is played in now.
+    pub(super) fn shared_text(&self, song: &Song) -> String {
+        match self.song_transpose(song) {
+            0 => song.text.clone(),
+            shift => song::transpose_text(&song.text, shift, self.lib.settings.enharmonic),
+        }
+    }
+
     /// Print, PDF and share buttons for the current song (Share panel).
     pub(super) fn share_extras(&mut self, ui: &mut Ui, now: f64) {
         let Some(song) = self.current_song() else { return };
@@ -1169,8 +1211,7 @@ impl PalcoApp {
             self.save_png(now);
         }
         if menu_row(ui, tr("Enviar letra e acordes (WhatsApp, e-mail…)"), "").clicked() {
-            let shift = self.song_transpose(&song);
-            let text = if shift != 0 { song::transpose_text(&song.text, shift, self.lib.settings.enharmonic) } else { song.text.clone() };
+            let text = self.shared_text(&song);
             let title = song::parse(&song.text).meta.title;
             self.share_text(ui, &title, song::to_chordpro(&text), now);
         }

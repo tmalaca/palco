@@ -6,6 +6,7 @@ mod above;
 pub mod anim;
 pub mod app;
 pub mod audio;
+pub mod chordpro;
 pub mod chords;
 pub mod cloud;
 pub mod ime;

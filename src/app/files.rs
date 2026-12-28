@@ -262,6 +262,20 @@ impl PalcoApp {
         self.lib.songs.iter().find(|s| s.text.trim() == text.trim()).map(|s| s.id)
     }
 
+    /// Is everything this file brings in the library already?
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn all_here(&self, file: &Path) -> bool {
+        let Ok(bytes) = std::fs::read(file) else { return false };
+        let imp = crate::importer::from_bytes(file.file_name().and_then(|n| n.to_str()).unwrap_or(""), &bytes);
+        if imp.songs.is_empty() && crate::importer::is_pdf(&bytes) {
+            // a scan: the same file is some song's sheet music
+            let same = |p: &str| std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(p).is_ok_and(|b| b == bytes);
+            return self.lib.songs.iter().flat_map(|s| &s.files).any(|f| same(&f.path));
+        }
+        let here = |t: &String| self.lib.songs.iter().any(|s| s.text.trim() == t.trim());
+        !imp.songs.is_empty() && imp.sheets.is_empty() && imp.songs.iter().all(here)
+    }
+
     /// Files from outside: a recording opens in the Studio; songs, PDFs, images and
     /// packages come in as from "Importar".
     pub(super) fn bring_in(&mut self, files: &[PathBuf], now: f64) {

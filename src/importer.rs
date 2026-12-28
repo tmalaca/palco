@@ -30,6 +30,10 @@ pub struct Imported {
     pub notes: Vec<(usize, String)>,
     /// (set index, song index, semitones) a song is played transposed by in that set
     pub set_keys: Vec<(usize, usize, i32)>,
+    /// (song index, the name of its file in a package), as OpenSong's sets call it
+    pub files: Vec<(usize, String)>,
+    /// scanned PDFs and images in a package: (file name, contents)
+    pub sheets: Vec<(String, Vec<u8>)>,
 }
 
 impl Imported {
@@ -43,11 +47,13 @@ impl Imported {
         self.sets_by_title.extend(other.sets_by_title);
         self.shifts.extend(other.shifts.into_iter().map(|(i, k)| (i + base, k)));
         self.notes.extend(other.notes.into_iter().map(|(i, n)| (i + base, n)));
+        self.files.extend(other.files.into_iter().map(|(i, n)| (i + base, n)));
+        self.sheets.extend(other.sheets);
         self.set_keys.extend(other.set_keys.into_iter().map(|(s, i, k)| (s + set_base, i + base, k)));
     }
 
     pub fn is_empty(&self) -> bool {
-        self.songs.is_empty() && self.sets.is_empty() && self.sets_by_title.is_empty()
+        self.songs.is_empty() && self.sets.is_empty() && self.sets_by_title.is_empty() && self.sheets.is_empty()
     }
 }
 
@@ -64,18 +70,67 @@ pub fn is_pdf(bytes: &[u8]) -> bool {
     bytes.len() > 4 && bytes[..1024.min(bytes.len())].windows(5).any(|w| w == b"%PDF-")
 }
 
-/// Text from bytes: UTF-8 (with or without BOM), UTF-16 with BOM, else Latin-1.
+/// What Windows-1252 has from 0x80 to 0x9F, where Latin-1 has no letters ('\0': nothing).
+pub(crate) const CP1252: [char; 32] = [
+    '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
+];
+
+/// Text from an older Windows program or site (Windows-1252, which holds Latin-1).
+pub(crate) fn windows_text(b: &[u8]) -> String {
+    b.iter()
+        .map(|&c| match c {
+            0x80..=0x9F if CP1252[c as usize - 0x80] != '\0' => CP1252[c as usize - 0x80],
+            c => c as char,
+        })
+        .collect()
+}
+
+/// Text from bytes: UTF-8 or UTF-16 (with or without BOM), else Windows-1252. Lines end
+/// in "\n" and accents are part of their letters, however the file was made.
 pub fn decode_text(b: &[u8]) -> String {
-    if b.starts_with(&[0xFF, 0xFE]) || b.starts_with(&[0xFE, 0xFF]) {
-        let le = b[0] == 0xFF;
-        let units: Vec<u16> = b[2..].as_chunks::<2>().0.iter().map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
-        return String::from_utf16_lossy(&units);
+    let utf16 = |b: &[u8], le: bool| -> String {
+        let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| if le { u16::from_le_bytes(*c) } else { u16::from_be_bytes(*c) }).collect();
+        String::from_utf16_lossy(&units)
+    };
+    // UTF-16 without a mark: every other byte of common letters is 0
+    let head = &b[..b.len().min(400) & !1];
+    let zeros = |at: usize| head.iter().skip(at).step_by(2).filter(|c| **c == 0).count() * 10 >= head.len() * 4;
+    let t = match b {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        _ if head.len() >= 4 && zeros(1) != zeros(0) => utf16(b, zeros(1)),
+        _ => {
+            let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b);
+            std::str::from_utf8(b).map(str::to_string).unwrap_or_else(|_| windows_text(b))
+        }
+    };
+    whole_letters(&t.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// "e" and an accent after it (as a Mac writes them, in file names too) as one "é": apart,
+/// they are not drawn together nor found by the search.
+pub(crate) fn whole_letters(t: &str) -> String {
+    const MARKS: [(char, &str, &str); 7] = [
+        ('\u{300}', "aeiouAEIOU", "àèìòùÀÈÌÒÙ"),
+        ('\u{301}', "aeiouyAEIOUY", "áéíóúýÁÉÍÓÚÝ"),
+        ('\u{302}', "aeiouAEIOU", "âêîôûÂÊÎÔÛ"),
+        ('\u{303}', "anoANO", "ãñõÃÑÕ"),
+        ('\u{308}', "aeiouyAEIOUY", "äëïöüÿÄËÏÖÜŸ"),
+        ('\u{327}', "cC", "çÇ"),
+        ('\u{30a}', "aA", "åÅ"),
+    ];
+    let mut out = String::with_capacity(t.len());
+    for c in t.chars() {
+        let whole = MARKS.iter().find(|m| m.0 == c).and_then(|(_, from, to)| to.chars().nth(from.chars().position(|b| out.ends_with(b))?));
+        match whole {
+            Some(w) => {
+                out.pop();
+                out.push(w);
+            }
+            None => out.push(c),
+        }
     }
-    let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b);
-    match std::str::from_utf8(b) {
-        Ok(s) => s.to_string(),
-        Err(_) => b.iter().map(|&c| c as char).collect(),
-    }
+    out
 }
 
 /// ChordPro files can hold several songs, separated by `{new_song}` or `{ns}`.
@@ -84,12 +139,12 @@ pub fn split_chordpro(t: &str) -> Vec<String> {
     for line in t.lines() {
         let l = line.trim().to_lowercase();
         let l = l.replace(' ', "");
-        if l == "{new_song}" || l == "{ns}" {
+        if l == "{ns}" || l.starts_with("{ns:") || l.starts_with("{new_song") {
             out.push(String::new());
             continue;
         }
         // a second {title:} also starts a new song
-        if (l.starts_with("{title:") || l.starts_with("{t:")) && out.last().map(|s| has_title(s)).unwrap_or(false) {
+        if names_title(&l) && out.last().map(|s| has_title(s)).unwrap_or(false) {
             out.push(String::new());
         }
         let last = out.last_mut().unwrap();
@@ -100,10 +155,37 @@ pub fn split_chordpro(t: &str) -> Vec<String> {
 }
 
 fn has_title(s: &str) -> bool {
-    s.lines().any(|l| {
-        let l = l.trim().to_lowercase().replace(' ', "");
-        l.starts_with("{title:") || l.starts_with("{t:")
-    })
+    s.lines().any(|l| names_title(&l.trim().to_lowercase().replace(' ', "")))
+}
+
+/// `l`: a line in small letters without its spaces.
+fn names_title(l: &str) -> bool {
+    ["{title:", "{t:", "{meta:title"].iter().any(|t| l.starts_with(t))
+}
+
+/// `{transpose: 2}` before the music: how many semitones the whole song is shown higher.
+/// It is taken out of the text, or it would count twice once the song is sent on.
+fn take_transpose(t: &mut String) -> i32 {
+    let mut shift = 0;
+    let mut music = false;
+    let mut kept = String::with_capacity(t.len());
+    for l in t.lines() {
+        let line = l.trim();
+        let said = line.strip_prefix('{').and_then(|x| x.strip_suffix('}')).map(crate::chordpro::directive);
+        music |= said.is_none() && !line.is_empty() && !line.starts_with('#');
+        if let Some((_, v)) = said.filter(|(k, _)| k == "transpose" && !music) {
+            if let Ok(n) = v.trim_start_matches('+').trim_end_matches(['s', 'f']).parse::<i32>() {
+                shift = n % 12;
+                continue;
+            }
+        }
+        kept += l;
+        kept.push('\n');
+    }
+    if shift != 0 {
+        *t = kept;
+    }
+    shift
 }
 
 /// A text file: an OpenSong set or song, or one or more ChordPro / OnSong songs.
@@ -124,10 +206,38 @@ pub fn from_text(t: &str) -> Imported {
         imp.songs.push(crate::formats::import_text(t));
         return imp;
     }
-    for s in split_chordpro(t) {
+    for mut s in split_chordpro(t) {
+        let shift = take_transpose(&mut s);
+        if shift != 0 {
+            imp.shifts.push((imp.songs.len(), shift));
+        }
         imp.songs.push(crate::formats::import_text(&s));
     }
     imp
+}
+
+/// What was pasted: several songs may have a line of dashes between them. `convert`:
+/// chords written over the words go into them.
+pub fn pasted_songs(text: &str, convert: bool) -> Vec<Imported> {
+    let text = whole_letters(&text.replace("\r\n", "\n").replace('\r', "\n"));
+    if crate::formats::is_opensong(&text) {
+        return vec![from_text(&text)];
+    }
+    let mut songs = vec![String::new()];
+    for l in text.lines() {
+        if l.trim().len() >= 3 && l.trim().chars().all(|c| c == '-') {
+            songs.push(String::new());
+        } else if let Some(s) = songs.last_mut() {
+            *s += l;
+            s.push('\n');
+        }
+    }
+    songs.retain(|s| !s.trim().is_empty());
+    let read = |t: String| match convert {
+        false => Imported { songs: vec![t.trim_matches('\n').to_string() + "\n"], ..Default::default() },
+        true => from_text(&crate::overlyrics::convert_chords_over_lyrics(&crate::overlyrics::headings_apart(&t))),
+    };
+    songs.into_iter().map(read).collect()
 }
 
 /// Any file picked to import (by its bytes). PDFs give their chord charts (none when
@@ -152,7 +262,7 @@ fn name_untitled(imp: &mut Imported, file: &str) {
     }
     let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
     let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(base);
-    let title = stem.replace(['_', '{', '}'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = whole_letters(stem).replace(['_', '{', '}'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
     // a name with no letters ("1000023") says nothing
     if title.chars().any(char::is_alphabetic) {
         text.insert_str(0, &format!("{{title: {title}}}\n"));
@@ -187,6 +297,9 @@ pub fn from_zip(bytes: &[u8]) -> Imported {
     }
     let mut total: u64 = 0;
     let mut sets_later = Vec::new();
+    let mut pictures = Vec::new();
+    // another app's library: its pictures are backgrounds, not music
+    let library = z.file_names().map(str::to_lowercase).any(|n| n.split('/').any(|f| ["sets", "backgrounds", "datafile.txt"].contains(&f)));
     for i in 0..z.len() {
         let Ok(mut f) = z.by_index(i) else { continue };
         if f.is_dir() {
@@ -215,7 +328,15 @@ pub fn from_zip(bytes: &[u8]) -> Imported {
             continue;
         }
         if ext == "pdf" {
-            imp.songs.extend(crate::pdftext::songs_from_pdf(&data));
+            let songs = crate::pdftext::songs_from_pdf(&data);
+            if songs.is_empty() {
+                imp.sheets.push((name.rsplit(['/', '\\']).next().unwrap_or(&name).to_string(), data));
+            }
+            imp.songs.extend(songs);
+            continue;
+        }
+        if !library && crate::sheet::EXT_SHEETS.contains(&ext.as_str()) {
+            pictures.push((name.rsplit(['/', '\\']).next().unwrap_or(&name).to_string(), data));
             continue;
         }
         if is_zip(&data) && ZIP_EXT.contains(&ext.as_str()) {
@@ -225,6 +346,9 @@ pub fn from_zip(bytes: &[u8]) -> Imported {
         let in_songs_folder = low.contains("songs/") || low.contains("sets/");
         if TEXT_EXT.contains(&ext.as_str()) || (ext.is_empty() && in_songs_folder) || (!file.contains('.') && in_songs_folder) {
             let t = decode_text(&data);
+            if t.contains('\0') || t.trim().is_empty() {
+                continue;
+            }
             if ext.is_empty() && !crate::formats::is_opensong(&t) && opensong_set(&t).is_none() {
                 continue;
             }
@@ -236,10 +360,14 @@ pub fn from_zip(bytes: &[u8]) -> Imported {
             if !got.sets_by_title.is_empty() {
                 sets_later.extend(got.sets_by_title);
             } else {
+                if got.songs.len() == 1 {
+                    got.files.push((0, name.rsplit('/').next().unwrap_or(&name).to_string()));
+                }
                 imp.append(got);
             }
         }
     }
+    imp.sheets.extend(pictures);
     imp.sets_by_title.extend(sets_later);
     imp
 }
@@ -712,14 +840,16 @@ pub fn onsong_database(mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec
 // ------------------------------------------------------------ OpenSong sets
 
 fn attr(tag: &str, name: &str) -> Option<String> {
-    let pat = format!("{name}=\"");
-    let i = tag.find(&pat)? + pat.len();
-    let j = tag[i..].find('"')? + i;
-    Some(unescape_xml(&tag[i..j]))
-}
-
-fn unescape_xml(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    let mut from = 0;
+    loop {
+        let i = from + tag[from..].find(name)?;
+        from = i + name.len();
+        let Some(v) = tag[from..].trim_start().strip_prefix('=').map(str::trim_start) else { continue };
+        let quote = v.chars().next().filter(|q| ['"', '\''].contains(q));
+        if let (Some(q), true) = (quote, tag[..i].ends_with(char::is_whitespace)) {
+            return Some(crate::formats::unescape(v[1..].split(q).next()?));
+        }
+    }
 }
 
 /// An OpenSong set file: its name and the titles of its songs, in order.
@@ -743,11 +873,15 @@ pub fn opensong_set(t: &str) -> Option<(String, Vec<String>)> {
 }
 
 #[cfg(test)]
+#[path = "importer_formats_tests.rs"]
+mod formats_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
 
-    fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+    pub(super) fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
         let mut buf = std::io::Cursor::new(Vec::new());
         {
             let mut z = zip::ZipWriter::new(&mut buf);
@@ -844,7 +978,7 @@ mod tests {
 
     /// `PALCO_SBP=backup.sbpbackup cargo test --lib real_songbookpro -- --ignored --nocapture`
     /// An OnSong library database like the app's own (2026.4 schema, the columns used).
-    fn onsong_db() -> Vec<u8> {
+    pub(super) fn onsong_db() -> Vec<u8> {
         let mut c = rusqlite::Connection::open_in_memory().unwrap();
         c.execute_batch(
             "CREATE TABLE Song (ID TEXT PRIMARY KEY, title TEXT, byline TEXT, content TEXT, key TEXT, transposedKey TEXT,

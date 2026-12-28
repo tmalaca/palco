@@ -6,7 +6,7 @@ use crate::tab::is_tab_line;
 
 /// "(Em" -> "(" and "Em": round brackets and bar lines stuck to a chord go on
 /// their own, or the chord would not be read (nor change key). "A7(4)" is whole.
-fn marks_apart(start: usize, w: &str) -> Vec<(usize, String)> {
+pub(crate) fn marks_apart(start: usize, w: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut at = start;
     let mut mid = w;
@@ -80,6 +80,30 @@ pub fn is_noted_chord_line(line: &str) -> bool {
     chords_and_notes(line).is_some()
 }
 
+/// "[Intro] E A" -> "[Intro]" on its own line, then the chords. A line that
+/// starts with a chord ("[E]Lembra…") stays as it is.
+pub(crate) fn headings_apart(text: &str) -> String {
+    let mut body = String::new();
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with('[') {
+            if let Some(end) = t.find(']') {
+                let rest = t[end + 1..].trim();
+                if !rest.is_empty() && parse_chord(&t[1..end]).is_none() {
+                    body.push_str(&t[..=end]);
+                    body.push('\n');
+                    body.push_str(rest);
+                    body.push('\n');
+                    continue;
+                }
+            }
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+    body
+}
+
 /// Convert "chords on the line above the lyrics" into inline [chords].
 pub fn convert_chords_over_lyrics(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
@@ -92,7 +116,7 @@ pub fn convert_chords_over_lyrics(text: &str) -> String {
             i += 1;
         } else if let Some((bare, notes)) = chords_and_notes(l).filter(|_| !l.contains('[')) {
             let next = lines.get(i + 1).copied().unwrap_or("");
-            let lyric_next = !next.trim().is_empty() && !is_noted_chord_line(next) && !is_section_label(next) && !next.contains('[') && !is_tab_line(next);
+            let lyric_next = !next.trim().is_empty() && !is_noted_chord_line(next) && !is_section_label(next) && !next.contains('[') && !next.trim_start().starts_with('{') && !is_tab_line(next);
             // chord positions in chars
             let mut chords: Vec<(usize, String)> = Vec::new();
             let chars: Vec<char> = bare.chars().collect();

@@ -635,6 +635,10 @@ impl PalcoApp {
                             }
                         }
                         found += 1;
+                        // the files stay in the folder: those that came in before are not doubled
+                        if self.all_here(&p) {
+                            continue;
+                        }
                         let (ids, n) = self.import_file(&p, false, &mut errs, &mut info);
                         songs.extend(ids);
                         sets += n;
@@ -646,6 +650,8 @@ impl PalcoApp {
                 }
                 if found == 0 {
                     self.toast(tr("Nenhum ficheiro encontrado na pasta"), now);
+                } else if songs.is_empty() && sets == 0 && errs.is_empty() {
+                    self.toast(tr("Tudo o que está na pasta já estava na biblioteca"), now);
                 } else {
                     self.after_import(&songs, sets_from, None, errs, info, now);
                 }
