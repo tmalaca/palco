@@ -103,7 +103,9 @@ jobs:
             for try in $(seq 15); do
               sleep 2
               # the system's own start screen is a picture too
-              if adb shell dumpsys window windows | grep -q "Splash Screen"; then continue; fi
+              windows=$(adb shell dumpsys window)
+              if grep -q "Splash Screen.*com.tmalaca.palco" <<< "$windows"; then continue; fi
+              if ! grep -q 'mCurrentFocus=.*com\.tmalaca\.palco/' <<< "$windows"; then continue; fi
               adb exec-out screencap -p > "$1"
               if [ "$(stat -c %s "$1")" -gt 60000 ]; then echo "$1 drawn on try $try"; return; fi
             done
@@ -112,6 +114,18 @@ jobs:
           adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
           drawn android.png
           adb shell pidof com.tmalaca.palco
+          # Reproduce the configuration change that used to hang NativeActivity.onDestroy.
+          adb shell cmd overlay enable com.android.internal.display.cutout.emulation.corner
+          sleep 4
+          drawn overlay.png
+          adb shell cmd overlay disable com.android.internal.display.cutout.emulation.corner
+          sleep 4
+          drawn restored.png
+          for n in 1 2 3 4 5; do
+            adb shell am force-stop com.tmalaca.palco
+            adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
+            drawn "restart-$n.png"
+          done
           adb shell am force-stop com.tmalaca.palco
           adb shell am start -W -a android.intent.action.VIEW -d palco://join/192.168.10.3 com.tmalaca.palco
           drawn invitation.png
@@ -122,6 +136,9 @@ jobs:
           name: android-test
           path: |
             android.png
+            overlay.png
+            restored.png
+            restart-*.png
             invitation.png
             emulator.log
             logcat.txt
