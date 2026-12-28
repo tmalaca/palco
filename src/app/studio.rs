@@ -57,6 +57,9 @@ pub(crate) struct StudioState {
     /// where the parts were drawn, for the tests to drag them
     #[cfg(test)]
     band_at: Option<Rect>,
+    /// tests have no sound: what `studio_play` was asked instead
+    #[cfg(test)]
+    asked_play: Vec<Option<f32>>,
     selection: Option<(f32, f32)>,
     /// the name being typed for a new kind of part
     new_part: String,
@@ -82,6 +85,34 @@ pub(crate) struct StudioState {
     /// the chart being checked before it is created: the person drags the
     /// chords onto the right syllables
     placing: Option<String>,
+    /// the check left with "Voltar": the chart it began with, and as the person left it
+    placed: Option<(String, String)>,
+}
+
+impl StudioState {
+    /// Stop the analysis. Its answer is not waited for: the engine only looks
+    /// between two steps, and may even finish.
+    fn stop_job(&mut self) {
+        if let Some(c) = self.cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.job = None;
+        self.drop_band();
+    }
+
+    /// The recording without the voice is a big temporary file of the engine's.
+    fn drop_band(&mut self) {
+        if let Some(band) = self.band_file.take() {
+            let _ = std::fs::remove_file(band);
+        }
+    }
+
+    fn stop_link(&mut self) {
+        if let Some(c) = self.link_cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.link_job = None;
+    }
 }
 
 /// How far the Studio's timeline zooms in (× the whole song).
@@ -146,6 +177,12 @@ fn part_color(p: Part) -> Color32 {
 /// Title and artist from a file name like "Artist - Title.mp3".
 fn names_from_file(p: &Path) -> (String, String) {
     let stem = clean_video_title(&p.file_stem().and_then(|s| s.to_str()).unwrap_or("").replace('_', " "));
+    // the track number of a CD: "01 Title", "3. Title", "07 - Artist - Title"
+    let digits = stem.chars().take_while(char::is_ascii_digit).count();
+    let rest = &stem[digits..];
+    let after = rest.trim_start_matches(['.', ')', '-', '–', ' ']);
+    let marked = [".", ")", " - ", " – ", "-"].iter().any(|m| rest.starts_with(m)) || (stem.starts_with('0') && rest.starts_with(' '));
+    let stem = if (1..=3).contains(&digits) && marked && !after.is_empty() { after } else { stem.as_str() };
     match stem.split_once(" - ").or_else(|| stem.split_once(" – ")) {
         Some((a, t)) => (t.trim().to_string(), a.trim().to_string()),
         None => (stem.trim().to_string(), String::new()),
@@ -188,7 +225,9 @@ pub fn clean_video_title(t: &str) -> String {
 /// Lay the right lyrics over the words heard and find the parts again.
 fn use_lyrics(a: &mut Analysis, heard: &[studio::Word], lyrics: &str) {
     // the lyrics laid on what was heard, each syllable where the voice sings it
-    a.words = if lyrics.trim().is_empty() { heard.to_vec() } else { studio::fit_lyrics_on(heard, lyrics, &a.onsets) };
+    // (pasted from a chart or a lyrics site: no chords, "[Verse 1: Name]" is a part)
+    let lyrics = crate::lyrics::tidy(&crate::lyrics::words_only(lyrics));
+    a.words = if lyrics.trim().is_empty() { heard.to_vec() } else { studio::fit_lyrics_on(heard, &lyrics, &a.onsets) };
     studio::settle_on_voice(&mut a.words, &a.onsets);
     let (secs, found) = studio::find_sections(a);
     a.sections = secs;
@@ -277,9 +316,12 @@ impl PalcoApp {
         st.path = Some(p);
         st.result = None;
         st.placing = None;
+        st.placed = None;
         st.error = None;
+        st.note = None;
         st.selection = None;
         st.chorus_answered = false;
+        st.drop_band();
         // lyrics found in an earlier video belong to that video
         if st.lyrics_from_video || st.lyrics_web.is_some() {
             st.lyrics.clear();
@@ -336,6 +378,10 @@ impl PalcoApp {
 
     fn studio_start(&mut self, now: f64) {
         let Some(path) = self.studio.path.clone() else { return };
+        // another recording still on its way would take this one's place
+        self.studio.stop_link();
+        self.studio.picker = None;
+        self.studio.drop_band();
         let cancel = Arc::new(AtomicBool::new(false));
         let band_out = self.studio.keep_band.then(|| std::env::temp_dir().join(format!("palco-sem-voz-{}.wav", library::unix_now())));
         let lang = LANGS[self.studio.lang].0;
@@ -352,6 +398,8 @@ impl PalcoApp {
     /// The finished analysis shown for review (also used by checks).
     pub(super) fn studio_show(&mut self, mut a: Analysis) {
         self.studio.placing = None;
+        self.studio.placed = None;
+        self.studio.note = None;
         self.studio.heard = a.words.clone();
         self.studio.lyrics_used = false;
         if !self.studio.lyrics.trim().is_empty() {
@@ -475,7 +523,10 @@ impl PalcoApp {
         // a file dropped on the window
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         if let Some(p) = dropped.into_iter().find(|p| crate::sheet::kind_of(p) == crate::sheet::FileKind::Audio) {
-            if self.studio.job.is_none() {
+            if self.studio.job.is_some() || self.studio.result.is_some() {
+                self.toast(tr("O ficheiro abre quando fechar o Estúdio. Crie antes a música, se a quiser guardar."), now);
+                self.to_open.push(p);
+            } else {
                 self.open_studio(Some(p));
             }
         }
@@ -495,6 +546,11 @@ impl PalcoApp {
 
     fn studio_play(&mut self, from: Option<f32>) {
         let Some(path) = self.studio.path.clone() else { return };
+        #[cfg(test)]
+        self.studio.asked_play.push(from);
+        if cfg!(test) {
+            return;
+        }
         if self.studio.player.is_none() {
             match crate::player::Player::open() {
                 Ok(mut p) => {
@@ -535,9 +591,7 @@ impl PalcoApp {
         for (src, name) in whole.into_iter().chain(band) {
             problem = self.lib.attach_copy(id, &src, &name, &dir).err().or(problem);
         }
-        if let Some(band) = self.studio.band_file.take() {
-            let _ = std::fs::remove_file(band); // the engine's own temporary file
-        }
+        self.studio.drop_band();
         self.dirty = true;
         self.studio_stop_sound();
         self.studio = StudioState::default();
@@ -558,8 +612,8 @@ impl PalcoApp {
                 ui.label(RichText::new(tr("de uma gravação a uma música com letra e acordes")).size(14.0).color(DARK_LABEL));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(egui::Button::new(RichText::new(tr("Fechar")).size(15.0)).min_size(vec2(90.0, 34.0))).clicked() {
-                        if let Some(c) = &self.studio.cancel {
-                            c.store(true, std::sync::atomic::Ordering::Relaxed);
+                        if self.studio.job.is_some() {
+                            self.studio.stop_job();
                         }
                         self.studio_stop_sound();
                         self.studio.open = false;
@@ -601,9 +655,7 @@ impl PalcoApp {
                 ui.horizontal(|ui| {
                     ui.add(egui::ProgressBar::new(self.studio.link_progress).desired_width(420.0).show_percentage());
                     if ui.button(tr("Cancelar")).clicked() {
-                        if let Some(c) = &self.studio.link_cancel {
-                            c.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
+                        self.studio.stop_link();
                     }
                 });
             } else {
@@ -659,9 +711,10 @@ impl PalcoApp {
                     if self.studio.download.is_some() {
                         ui.add(egui::ProgressBar::new(self.studio.dl_progress).show_percentage());
                         if ui.button(tr("Cancelar")).clicked() {
-                            if let Some(c) = &self.studio.dl_cancel {
+                            if let Some(c) = self.studio.dl_cancel.take() {
                                 c.store(true, std::sync::atomic::Ordering::Relaxed);
                             }
+                            self.studio.download = None;
                         }
                     } else if primary_button(ui, &crate::tf!("Descarregar modelos ({mb} MB)"), APP_COLOR) {
                         let c = Arc::new(AtomicBool::new(false));
@@ -709,9 +762,7 @@ impl PalcoApp {
                 None => {}
             }
             if ui.button(tr("Cancelar")).clicked() {
-                if let Some(c) = &self.studio.cancel {
-                    c.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
+                self.studio.stop_job();
             }
         });
     }
@@ -923,7 +974,11 @@ impl PalcoApp {
         });
         if done {
             self.studio_create(now, text);
-        } else if !back {
+        } else if back {
+            if let Some(p) = &mut self.studio.placed {
+                p.1 = text;
+            }
+        } else {
             self.studio.placing = Some(text);
         }
     }
@@ -1225,13 +1280,28 @@ impl PalcoApp {
                     keep = false;
                 } else {
                     self.studio_stop_sound();
-                    self.studio.placing = Some(text.clone());
-                    self.studio.place_hist.clear();
+                    // the chords put by hand before are still there, if the chart is the same
+                    // (the title may have been corrected meanwhile)
+                    let split = |t: &str| {
+                        let l: Vec<&str> = t.split('\n').collect();
+                        let n = crate::formats::body_start(t);
+                        (l[..n].join("\n"), l[n..].join("\n"))
+                    };
+                    match self.studio.placed.as_ref().filter(|p| split(&p.0).1 == split(&text).1) {
+                        Some(p) => self.studio.placing = Some(format!("{}\n{}", split(&text).0, split(&p.1).1)),
+                        None => {
+                            self.studio.placing = Some(text.clone());
+                            self.studio.placed = Some((text.clone(), text.clone()));
+                            self.studio.place_hist.clear();
+                        }
+                    }
                 }
             }
             if ui.add(egui::Button::new(tr("Analisar outra gravação")).min_size(vec2(170.0, 34.0))).clicked() {
                 self.studio_stop_sound();
-                self.studio.path = None;
+                self.studio.drop_band();
+                let (lang, keep_band) = (self.studio.lang, self.studio.keep_band);
+                self.studio = StudioState { open: true, lang, keep_band, ..Default::default() };
                 keep = false;
             }
             ui.label(RichText::new(tr("Depois pode corrigir a letra e os acordes no editor, como em qualquer música.")).size(12.0).color(DARK_LABEL));
@@ -1253,6 +1323,10 @@ impl PalcoApp {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_studio.rs"]
+mod tests_studio;
 
 #[cfg(test)]
 mod tests {
@@ -1335,5 +1409,18 @@ mod tests {
         assert_eq!(names_from_file(Path::new("Artista - Canção (Videoclip Oficial).m4a")), ("Canção".into(), "Artista".into()));
         assert_eq!(names_from_file(Path::new("Banda - Tema [Lyric Video] (Ao Vivo).mp3")), ("Tema (Ao Vivo)".into(), "Banda".into()));
         assert_eq!(names_from_file(Path::new("Video Killed the Radio Star.mp3")).0, "Video Killed the Radio Star");
+    }
+
+    #[test]
+    fn a_track_number_is_not_the_artist() {
+        let names = |f: &str| names_from_file(Path::new(f));
+        assert_eq!(names("01 - Canção.mp3"), ("Canção".into(), String::new()));
+        assert_eq!(names("07 - Banda - Tema.mp3"), ("Tema".into(), "Banda".into()));
+        assert_eq!(names("03. Tema.mp3").0, "Tema");
+        assert_eq!(names("02 Tema.mp3").0, "Tema");
+        // numbers that are the name
+        assert_eq!(names("99 Luftballons.mp3").0, "99 Luftballons");
+        assert_eq!(names("Banda - 1979.mp3"), ("1979".into(), "Banda".into()));
+        assert_eq!(names("1979.mp3").0, "1979");
     }
 }

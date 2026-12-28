@@ -148,8 +148,12 @@ fn flat_key(key: (usize, bool)) -> bool {
 }
 
 pub fn note_name(root: usize, key: (usize, bool)) -> &'static str {
+    let major = if key.1 { (key.0 + 3) % 12 } else { key.0 };
     if flat_key(key) {
         FLATS[root % 12]
+    } else if matches!((major, root % 12), (4 | 11, 3) | (11, 10)) {
+        // notes of the scales of E and B themselves, not borrowed ones
+        ["D#", "A#"][(root % 12) / 10]
     } else {
         SHARPS[root % 12]
     }
@@ -2551,10 +2555,9 @@ pub fn chord_run(chords: &[String]) -> String {
 /// its lines and the chords placed before the word they fall on.
 pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> String) -> String {
     let mut out = String::new();
-    out += &format!("{}\n", if title.trim().is_empty() { "?" } else { title.trim() });
-    if !artist.trim().is_empty() {
-        out += &format!("{}\n", artist.trim());
-    }
+    // (a title such as "Tema [Ao vivo]" is written so that it is read as one)
+    out += crate::lyrics::song_text(if title.trim().is_empty() { "?" } else { title }, artist, "").trim_end();
+    out.push('\n');
     if !a.chords.is_empty() {
         out += &format!("Key: {}\n", key_name(a.key));
     }
@@ -2589,7 +2592,8 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
     // last line (or the last part) is not written again
     let mut last_chord: Option<String> = None;
     for (si, sec) in a.sections.iter().enumerate() {
-        out += &format!("\n{}:\n", titles[si]);
+        // a name with brackets would read as a chord
+        out += &format!("\n{}:\n", titles[si].replace(['[', '{'], "(").replace([']', '}'], ")").trim_end_matches(':'));
         // chords sounding in this part (the one already sounding at its start too)
         let mut chords: Vec<(f32, String)> = a
             .chords
@@ -2746,7 +2750,16 @@ pub fn chart(a: &Analysis, title: &str, artist: &str, name: impl Fn(Part) -> Str
                 line += &text[from..];
                 line.push(' ');
             }
-            out += line.trim_end();
+            // words that alone on a line would read as the name of a part ("Coro",
+            // "Final") show their chord again, or lose the colon that makes them one
+            let mut line = line.trim_end().to_string();
+            if crate::song::section_heading(&line, false).is_some() || crate::song::is_section_label(&line) {
+                match &last_chord {
+                    Some(c) => line = format!("[{c}]{line}"),
+                    None => line = line.trim_end_matches(':').to_string(),
+                }
+            }
+            out += &line;
             out.push('\n');
         }
         if !trailing.is_empty() {
@@ -3244,6 +3257,35 @@ mod tests {
         };
         let t = chart(&a, "x", "", |p| p.name().to_string());
         assert!(t.contains("Verso:\n[G]Um dia eu vou\nOutro dia eu fi[D]co\n"), "{t}");
+    }
+
+    #[test]
+    fn a_sung_word_is_not_taken_for_the_name_of_a_part() {
+        let w = |t: &str, a: f32| Word { text: t.into(), start: a, end: a + 0.5, brk: 1 };
+        let a = Analysis {
+            duration: 6.0,
+            tempo: 120.0,
+            meter: 4,
+            chords: vec![ChordSpan { start: 0.0, end: 6.0, root: 0, minor: false }],
+            words: vec![w("Canto", 1.0), w("Final", 3.0), w("Digo:", 5.0)],
+            sections: vec![Section { start: 0.0, end: 6.0, part: Part::Verse }],
+            ..Default::default()
+        };
+        let t = chart(&a, "x", "", |p| p.name().to_string());
+        assert_eq!(crate::song::parse(&t).sections(), ["Verso"], "{t}");
+    }
+
+    #[test]
+    fn chords_are_written_as_the_key_writes_them() {
+        let name = |root, minor, key| chord_name(&ChordSpan { start: 0.0, end: 1.0, root, minor }, key);
+        // B major: B C#m D#m E F# G#m
+        assert_eq!(name(3, true, (11, false)), "D#m");
+        assert_eq!(name(3, true, (8, true)), "D#m");
+        // the major chord on V of G#m, and VII of E
+        assert_eq!(name(3, false, (8, true)), "D#");
+        // borrowed chords of C, G, D and A stay as musicians write them
+        assert_eq!((name(10, false, (0, false)), name(3, false, (0, false))), ("Bb".into(), "Eb".into()));
+        assert_eq!(name(10, false, (5, false)), "Bb");
     }
 
     #[test]
