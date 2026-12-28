@@ -109,7 +109,7 @@ impl PalcoApp {
         });
         if done {
             if panel == Panel::Editor {
-                self.save_editor(now);
+                self.keep_draft(now);
             }
             if panel == Panel::ImportSets && self.panel == Some(panel) {
                 self.keep_ticked_sets(now);
@@ -339,13 +339,22 @@ impl PalcoApp {
         let Some(song) = self.lib.song_mut(id) else { return };
         let mut lines: Vec<String> = song.text.lines().map(|l| l.to_string()).collect();
         let lname = name.to_lowercase();
-        let found = lines
-            .iter()
-            .position(|l| !l.contains('[') && l.split_once(':').map(|(k, _)| k.trim().to_lowercase() == lname).unwrap_or(false));
+        // also as ChordPro writes it: "{tempo: 90}"
+        let named = |l: &String| !l.contains('[') && l.trim_start().trim_start_matches('{').split_once(':').is_some_and(|(k, _)| k.trim().to_lowercase() == lname);
+        let found = lines.iter().position(named);
+        // the value is this one, not this one and those of other lines
+        if let Some(i) = found {
+            let mut n = 0;
+            lines.retain(|l| {
+                n += 1;
+                n <= i + 1 || !named(l)
+            });
+        }
         match found {
             Some(i) if value.is_empty() => {
                 lines.remove(i);
             }
+            Some(i) if lines[i].trim_start().starts_with('{') => lines[i] = format!("{{{lname}: {value}}}"),
             Some(i) => lines[i] = format!("{name}: {value}"),
             None if !value.is_empty() => {
                 let mut at = 0;
@@ -433,6 +442,7 @@ impl PalcoApp {
         if menu_row(ui, tr("Duplicar música atual"), "").clicked() {
             if let Some(id) = self.current.and_then(|c| self.lib.duplicate_song(c)) {
                 self.dirty = true;
+                self.pause_set();
                 self.open_song(id, now);
                 self.toast(tr("Música duplicada"), now);
             }
@@ -867,7 +877,7 @@ impl PalcoApp {
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.button("+").clicked() || enter) && !self.tag_input.trim().is_empty() {
                     for t in self.tag_input.split(',').map(str::trim).filter(|t| !t.is_empty()) {
-                        if !tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                        if !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
                             tags.push(t.to_string());
                         }
                     }
@@ -876,7 +886,7 @@ impl PalcoApp {
                 }
             });
             // other tags already used in the library, one tap to add
-            let others: Vec<String> = self.lib.groups().tags.into_iter().map(|t| t.0).filter(|t| !tags.iter().any(|x| x.eq_ignore_ascii_case(t))).collect();
+            let others: Vec<String> = self.lib.groups().tags.into_iter().map(|t| t.0).filter(|t| !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase())).collect();
             if !others.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(tr("Usadas:")).size(12.0).color(DARK_LABEL));
@@ -898,6 +908,7 @@ impl PalcoApp {
                 if ui.button(tr("Duplicar esta música")).clicked() {
                     if let Some(nid) = self.lib.duplicate_song(song.id) {
                         self.dirty = true;
+                        self.pause_set();
                         self.open_song(nid, now);
                         self.toast(tr("Cópia criada e aberta"), now);
                     }
@@ -1062,13 +1073,7 @@ impl PalcoApp {
                 .add(egui::Button::new(RichText::new(tr("Apagar")).color(Color32::WHITE)).fill(Color32::from_rgb(0xD0, 0x30, 0x30)).min_size(vec2(110.0, 38.0)))
                 .clicked()
             {
-                self.lib.delete_song(id);
-                if self.current == Some(id) {
-                    self.current = None;
-                    if let Some(first) = self.sorted_ids().first().map(|a| a.0) {
-                        self.open_song(first, now);
-                    }
-                }
+                self.remove_song(id, now);
                 self.dirty = true;
                 self.panel = None;
                 self.toast(tr("Música enviada para a reciclagem"), now);

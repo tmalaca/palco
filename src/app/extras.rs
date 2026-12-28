@@ -248,19 +248,16 @@ impl PalcoApp {
         for (i, item) in self.lib.trash.iter().enumerate() {
             let m = song::parse(&item.song.text).meta;
             card(ui, |ui| {
+                ui.label(RichText::new(&m.title).size(16.0).strong());
+                ui.label(RichText::new(crate::tf!("Apagada em {}", format_date_time(item.deleted))).size(12.0).color(DARK_LABEL));
                 ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(&m.title).size(16.0).strong());
-                        ui.label(RichText::new(crate::tf!("Apagada em {}", format_date_time(item.deleted))).size(12.0).color(DARK_LABEL));
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(tr("Apagar de vez")).clicked() {
-                            purge = Some(i);
-                        }
-                        if ui.add(egui::Button::new(RichText::new(tr("Restaurar")).color(Color32::BLACK)).fill(APP_COLOR)).clicked() {
-                            restore = Some(i);
-                        }
-                    });
+                    if ui.add(egui::Button::new(RichText::new(tr("Restaurar")).color(Color32::BLACK)).fill(APP_COLOR)).clicked() {
+                        restore = Some(i);
+                    }
+                    let id = Id::new(("purge", item.deleted, &item.song.uid));
+                    if asks_first(ui, id, tr("Apagar de vez"), tr("Apagar?"), |ui, t| ui.button(t)) {
+                        purge = Some(i);
+                    }
                 });
             });
         }
@@ -277,7 +274,8 @@ impl PalcoApp {
             self.dirty = true;
         }
         ui.add_space(8.0);
-        if ui.add(egui::Button::new(RichText::new(tr("Esvaziar reciclagem")).color(Color32::WHITE)).fill(Color32::from_rgb(0xD0, 0x30, 0x30))).clicked() {
+        let red = |ui: &mut Ui, t: &str| ui.add(egui::Button::new(RichText::new(t).color(Color32::WHITE)).fill(Color32::from_rgb(0xD0, 0x30, 0x30)));
+        if asks_first(ui, Id::new("empty-bin"), tr("Esvaziar reciclagem"), tr("Tem a certeza? Apagar"), red) {
             self.lib.trash.clear();
             self.dirty = true;
             self.toast(tr("Reciclagem vazia"), now);
@@ -304,8 +302,8 @@ impl PalcoApp {
                     day = d;
                 }
                 let time = format_date_time(h.at)[11..].to_string();
-                let extra = h.set.as_deref().map(|s| format!("{time} · {s}")).unwrap_or(time);
-                if menu_row(ui, &h.title, &extra).clicked() {
+                let what = h.set.as_deref().map_or(h.title.clone(), |s| format!("{}\n{s}", h.title));
+                if menu_row(ui, &what, &time).clicked() {
                     open = Some(h.song);
                 }
             }
@@ -334,13 +332,9 @@ impl PalcoApp {
                 ui.ctx().copy_text(t);
                 self.toast(tr("Relatório copiado"), now);
             }
-            let label = if self.confirm_clear_history { tr("Tem a certeza? Apagar") } else { tr("Limpar histórico") };
-            if ui.button(label).clicked() {
-                if self.confirm_clear_history {
-                    self.lib.history.clear();
-                    self.dirty = true;
-                }
-                self.confirm_clear_history = !self.confirm_clear_history;
+            if asks_first(ui, Id::new("clear-history"), tr("Limpar histórico"), tr("Tem a certeza? Apagar"), |ui, t| ui.button(t)) {
+                self.lib.history.clear();
+                self.dirty = true;
             }
         });
         if let Some(id) = open {
@@ -550,8 +544,8 @@ impl PalcoApp {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
                 let start = self.export_dir.clone().unwrap_or_default();
-                // "zip": older versions on Android saved the backup as ".palcobackup.zip"
-                if let Some(p) = rfd::FileDialog::new().set_directory(start).add_filter("Palco", &[super::backup::BACKUP_EXT, "zip"]).pick_file() {
+                // "json": the copies Palco keeps by itself. "zip": older versions on Android saved the backup as ".palcobackup.zip"
+                if let Some(p) = rfd::FileDialog::new().set_directory(start).add_filter("Palco", &[super::backup::BACKUP_EXT, "zip", "json"]).pick_file() {
                     if !self.offer_restore(&p) {
                         self.toast(tr("Não foi possível ler a cópia"), now);
                     }

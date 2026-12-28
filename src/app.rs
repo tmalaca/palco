@@ -8,6 +8,7 @@ mod bars;
 mod chordmove;
 mod connect;
 mod desk;
+mod draft;
 mod editor;
 mod extras;
 mod files;
@@ -40,6 +41,8 @@ use turning::Autoscroll;
 mod tests;
 #[cfg(test)]
 mod tests_layout;
+#[cfg(test)]
+mod tests_library;
 
 use crate::i18n::tr;
 use crate::library::{self, ChordPosition, Library, SongSet, SortBy};
@@ -241,7 +244,7 @@ pub struct PalcoApp {
     tone_gain: f32,
     tone_error: Option<String>,
     history_tab: usize,
-    confirm_clear_history: bool,
+    draft_kept: draft::Kept,
     flow_song: Option<u64>,
     flow_text: String,
     drawing: bool,
@@ -407,18 +410,6 @@ impl PalcoApp {
         }
     }
 
-    /// After a set was reordered, keep the song being played selected.
-    fn follow_set_pos(&mut self, si: usize, old: &[u64]) {
-        if self.active_set != Some(si) {
-            return;
-        }
-        if let Some(id) = old.get(self.set_pos) {
-            if let Some(p) = self.lib.sets[si].songs.iter().position(|x| x == id) {
-                self.set_pos = p;
-            }
-        }
-    }
-
     fn toast(&mut self, msg: impl Into<String>, now: f64) {
         self.toast = Some((msg.into(), now + 2.5));
     }
@@ -487,7 +478,7 @@ impl PalcoApp {
         let mut v: Vec<(u64, Meta, bool)> = self.lib.songs.iter().map(|s| (s.id, self.meta_of(s), s.favorite)).collect();
         match self.s().sort_by {
             SortBy::Title => v.sort_by_key(|a| self.lib.sort_title(&a.1.title)),
-            SortBy::Artist => v.sort_by_key(|a| (a.1.artist.to_lowercase(), self.lib.sort_title(&a.1.title))),
+            SortBy::Artist => v.sort_by_key(|a| (crate::concert::fold(&a.1.artist), self.lib.sort_title(&a.1.title))),
             SortBy::Key => v.sort_by_key(|a| (a.1.key.clone().unwrap_or_default(), self.lib.sort_title(&a.1.title))),
         }
         v
@@ -501,7 +492,9 @@ impl PalcoApp {
                 if set.songs.is_empty() {
                     return;
                 }
-                let np = (self.set_pos as i32 + dir).clamp(0, set.songs.len() as i32 - 1) as usize;
+                // the song open was taken out of the set: the next one is already in its place
+                let gone = dir > 0 && self.current.is_some_and(|c| !set.songs.contains(&c));
+                let np = (self.set_pos as i32 + if gone { 0 } else { dir }).clamp(0, set.songs.len() as i32 - 1) as usize;
                 if np != self.set_pos || self.current != Some(set.songs[np]) {
                     self.set_pos = np;
                     let id = set.songs[np];

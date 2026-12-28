@@ -57,11 +57,18 @@ impl PalcoApp {
                 ui.add_space(10.0);
                 for (i, name) in crate::i18n::LANGUAGES.iter().enumerate() {
                     if ui.add(egui::Button::new(RichText::new(*name).size(18.0)).min_size(vec2(260.0, 46.0))).clicked() {
+                        let all = |l: &Library| crate::sync::versions(l).into_maps();
+                        let untouched = all(&self.lib) == all(&Library::seeded()) && self.lib.trash.is_empty() && self.lib.profiles.is_empty();
                         self.lib.settings.language = i;
                         self.lib.settings.language_chosen = true;
                         crate::i18n::set_language(i);
                         self.ask_language = false;
                         self.dirty = true;
+                        // the examples were written before there was a language
+                        if untouched {
+                            let settings = std::mem::take(&mut self.lib.settings);
+                            self.lib = Library { settings, ..Library::seeded() };
+                        }
                     }
                     ui.add_space(4.0);
                 }
@@ -217,7 +224,7 @@ impl PalcoApp {
             tone_gain: 0.5,
             tone_error: None,
             history_tab: 0,
-            confirm_clear_history: false,
+            draft_kept: Default::default(),
             flow_song: None,
             flow_text: String::new(),
             drawing: false,
@@ -235,6 +242,7 @@ impl PalcoApp {
             web_preview: String::new(),
             web_one_tap: false,
         };
+        app.recover_draft();
         let first = app.lib.last_song.filter(|id| app.lib.song(*id).is_some()).or(app.lib.songs.first().map(|s| s.id));
         if let Some(id) = first {
             app.open_song(id, 0.0);
@@ -330,11 +338,15 @@ impl PalcoApp {
             }
             Some("files") => app.panel = Some(Panel::Attachments),
             Some("band") => app.panel = Some(Panel::Band),
-            Some("replace") => {
+            // something to show in the pictures; the person's library is only looked at
+            Some("replace") if shot => {
                 app.panel = Some(Panel::Replace);
                 app.tools.find = "grace".into();
                 app.tools.with = "graça".into();
             }
+            Some("replace") => app.panel = Some(Panel::Replace),
+            Some("profiles") if !shot => app.panel = Some(Panel::Profiles),
+            Some("usage") if !shot => app.panel = Some(Panel::Usage),
             Some("profiles") => {
                 app.panel = Some(Panel::Profiles);
                 app.lib.save_profile("Voz");
@@ -451,7 +463,7 @@ impl PalcoApp {
                 app.studio_lyrics_shown(p.get(1).unwrap_or(&""), p.get(2).unwrap_or(&""));
             }
             // a chart with tablature, scrolling and in pages
-            Some(o @ ("tab" | "tabpages")) => {
+            Some(o @ ("tab" | "tabpages")) if shot => {
                 let staff = "e|--0---3---0---2---3---2---0-------|\nB|----1---1---3---3---3---3---1--3--|\nG|------0-------2-----------2-------|\nD|----------------------------------|\nA|--3-------3-----------------------|\nE|----------------------------------|\n";
                 let text = format!("Noite de verão\nBanda Exemplo\nKey: C\n\nIntro:\n[C]            [G]\n{staff}\n[Am] [F] x2\n\nVerso 1:\n[C]Uma noite de [G]verão sobre a cidade\n[Am]e a guitarra à es[F]pera\n\nSolo:\n[C]            [G]\n{staff}");
                 let id = app.lib.add_song(text);

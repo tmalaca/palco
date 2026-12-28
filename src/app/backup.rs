@@ -48,8 +48,14 @@ pub fn backup_zip(lib: &Library) -> Result<(Vec<u8>, usize), String> {
     Ok((buf.into_inner(), missing.len()))
 }
 
-/// Is this a Palco backup? Then its library (attached files not yet unpacked).
+/// Is this a Palco backup? Then its library (attached files not yet unpacked). Also the
+/// copies Palco keeps by itself, which are only the library ("palco-antes-de-restaurar.json").
 pub fn read_backup(bytes: &[u8]) -> Option<Library> {
+    if !crate::importer::is_zip(bytes) {
+        let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        // any other JSON would be read as an empty library
+        return (v["songs"].is_array() && v["sets"].is_array() && v["settings"].is_object()).then(|| serde_json::from_value(v).ok()).flatten();
+    }
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let mut f = z.by_name(LIB_ENTRY).ok()?;
     let mut t = String::new();
@@ -60,6 +66,9 @@ pub fn read_backup(bytes: &[u8]) -> Option<Library> {
 /// Unpack the backup's attached files into `files_dir`. A file that is already there under
 /// that name stays: file names are unique, so it is the same one.
 pub fn unpack_files(bytes: &[u8], files_dir: &Path) -> std::io::Result<()> {
+    if !crate::importer::is_zip(bytes) {
+        return Ok(()); // only the library
+    }
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(std::io::Error::other)?;
     std::fs::create_dir_all(files_dir)?;
     for i in 0..z.len() {
@@ -135,9 +144,6 @@ impl PalcoApp {
     /// A picked file that is a Palco backup: show it in Restore (nothing changes yet).
     pub(super) fn offer_restore(&mut self, path: &Path) -> bool {
         let Ok(bytes) = std::fs::read(path) else { return false };
-        if !crate::importer::is_zip(&bytes) {
-            return false;
-        }
         let Some(lib) = read_backup(&bytes) else { return false };
         let when = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| library::format_date_time(d.as_secs())).unwrap_or_default();
         let name = Self::picked_name(path.file_name().and_then(|n| n.to_str()).unwrap_or("")).to_string();
