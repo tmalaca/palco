@@ -302,7 +302,10 @@ fn a_file_taken_away_keeps_the_marks_of_the_others() {
     h.state_mut().panel = Some(Panel::Attachments);
     h.run_steps(3);
     let first = h.get_all_by_label(tr("Tirar")).next().unwrap().raw_bounds().unwrap();
-    press(&mut h, pos2((first.x0 + first.x1) as f32 / 2.0, (first.y0 + first.y1) as f32 / 2.0));
+    let at = pos2((first.x0 + first.x1) as f32 / 2.0, (first.y0 + first.y1) as f32 / 2.0);
+    press(&mut h, at);
+    assert_eq!(h.state().lib.song(id).unwrap().files.len(), 2, "the file goes from the disk too: it asks first");
+    press(&mut h, at);
     let s = h.state().lib.song(id).unwrap();
     assert_eq!(s.files.len(), 1);
     assert_eq!(s.bookmarks.iter().map(|b| (b.name.as_str(), b.page)).collect::<Vec<_>>(), [("b2", 1)]);

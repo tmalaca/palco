@@ -440,8 +440,13 @@ pub fn parse(text: &str) -> Parsed {
         }
 
         if in_header && header_lines < 2 && !trimmed.contains('[') {
-            let artist_missing = meta.artist.is_empty() && subtitle.is_empty() && !title_in_braces;
-            let name = if header_lines == 0 && meta.title.is_empty() { Some(&mut meta.title) } else { Some(&mut meta.artist).filter(|_| artist_missing) };
+            let name = if header_lines == 0 && meta.title.is_empty() {
+                Some(&mut meta.title)
+            } else if meta.artist.is_empty() && subtitle.is_empty() && !title_in_braces {
+                Some(&mut meta.artist)
+            } else {
+                None
+            };
             if let Some(name) = name {
                 *name = trimmed.to_string();
                 header_lines += 1;

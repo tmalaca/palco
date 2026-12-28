@@ -308,7 +308,9 @@ impl PalcoApp {
             let src = if moved {
                 p.clone()
             } else {
-                let tmp = std::env::temp_dir().join(format!("palco-in-{}", p.file_name().and_then(|n| n.to_str()).unwrap_or("f")));
+                // a name of its own, so that two files called the same do not meet (`picked_name` takes the number off)
+                let mark = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+                let tmp = std::env::temp_dir().join(format!("palco-in-{mark:019}-{}", p.file_name().and_then(|n| n.to_str()).unwrap_or("f")));
                 if std::fs::copy(p, &tmp).is_err() {
                     msgs.push(crate::tf!("Não consegui ler {}", p.display()));
                     continue;

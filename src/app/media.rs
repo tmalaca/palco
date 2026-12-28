@@ -590,7 +590,7 @@ impl PalcoApp {
                 // recordings don't travel: here it is only a mention of the computer's
                 if f.kind == FileKind::Audio && !crate::sync::KEEPS_AUDIO && !Path::new(&f.path).is_file() {
                     ui.label(RichText::new(tr("(fica só no computador)")).color(DARK_LABEL));
-                } else if ui.small_button(tr("Tirar")).clicked() {
+                } else if asks_first(ui, Id::new(("take-off", song.id, &f.path)), tr("Tirar"), tr("Apagar?"), |ui, t| ui.small_button(t)) {
                     remove = Some(i);
                 }
                 // the round bar plays one recording: this one instead
