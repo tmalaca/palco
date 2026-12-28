@@ -28,6 +28,7 @@ mod nets;
 mod panels;
 mod pcsync;
 mod present;
+mod printing;
 mod saving;
 mod setpick;
 mod songs;
@@ -323,6 +324,8 @@ pub struct PalcoApp {
     picking: Option<(files::PickFor, std::sync::mpsc::Receiver<Vec<PathBuf>>)>,
     /// computer: the "save as" window that is open (None in the answer: closed without saving)
     saving: Option<std::sync::mpsc::Receiver<Option<Result<PathBuf, String>>>>,
+    /// a PDF or picture being made to save or print
+    printing: Option<printing::Printing>,
     /// Files to open: double-clicked, or given to a second Palco (see single.rs).
     to_open: Vec<PathBuf>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

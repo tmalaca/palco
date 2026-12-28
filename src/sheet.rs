@@ -56,14 +56,13 @@ pub fn page_size(path: &Path, page: usize) -> Option<(f32, f32)> {
     }
 }
 
-/// Draw one page about `width` pixels wide.
 /// All pages of a PDF, one under the other, as one PNG file (OpenSong "Export image").
 pub fn pdf_to_png(pdf: &Path, png: &Path, width: u32) -> Result<(), String> {
-    let n = page_count(pdf);
-    if n == 0 {
+    let sheet = Sheet::open(pdf)?;
+    if sheet.pages() == 0 {
         return Err(tr("PDF sem páginas").into());
     }
-    let pages: Vec<ColorImage> = (0..n).map(|i| render(pdf, i, width, false, false)).collect::<Result<_, _>>()?;
+    let pages: Vec<ColorImage> = (0..sheet.pages()).map(|i| sheet.draw(i, width)).collect::<Result<_, _>>()?;
     let w = pages.iter().map(|p| p.size[0]).max().unwrap_or(width as usize);
     let h: usize = pages.iter().map(|p| p.size[1]).sum();
     let mut out = image::RgbaImage::from_pixel(w as u32, h as u32, image::Rgba([255, 255, 255, 255]));
@@ -83,17 +82,46 @@ pub fn pdf_to_png(pdf: &Path, png: &Path, width: u32) -> Result<(), String> {
     out.save_with_format(png, image::ImageFormat::Png).map_err(|e| e.to_string())
 }
 
-pub fn render(path: &Path, page: usize, width: u32, crop: bool, invert: bool) -> Result<ColorImage, String> {
-    let mut img = match kind_of(path) {
-        FileKind::Pdf => render_pdf(path, page, width)?,
-        FileKind::Image => {
-            let im = image::open(path).map_err(|e| e.to_string())?;
-            let im = if im.width() > width.max(64) * 2 { im.resize(width.max(64) * 2, u32::MAX, image::imageops::FilterType::Triangle) } else { im };
-            let rgba = im.to_rgba8();
-            ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
+/// A file of sheet music, read once however many of its pages are drawn.
+pub enum Sheet {
+    Pdf(hayro::hayro_syntax::Pdf),
+    Image(image::DynamicImage),
+}
+
+impl Sheet {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        match kind_of(path) {
+            FileKind::Pdf => {
+                let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+                Ok(Sheet::Pdf(hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| tr("PDF ilegível").to_string())?))
+            }
+            FileKind::Image => Ok(Sheet::Image(image::open(path).map_err(|e| e.to_string())?)),
+            _ => Err(tr("não é uma partitura").into()),
         }
-        _ => return Err(tr("não é uma partitura").into()),
-    };
+    }
+
+    pub fn pages(&self) -> usize {
+        match self {
+            Sheet::Pdf(pdf) => pdf.pages().len(),
+            Sheet::Image(_) => 1,
+        }
+    }
+
+    /// Draw one page about `width` pixels wide.
+    pub fn draw(&self, page: usize, width: u32) -> Result<ColorImage, String> {
+        match self {
+            Sheet::Pdf(pdf) => draw_pdf(pdf, page, width),
+            Sheet::Image(im) => {
+                let most = width.max(64) * 2;
+                let rgba = if im.width() > most { im.resize(most, u32::MAX, image::imageops::FilterType::Triangle).to_rgba8() } else { im.to_rgba8() };
+                Ok(ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
+            }
+        }
+    }
+}
+
+pub fn render(path: &Path, page: usize, width: u32, crop: bool, invert: bool) -> Result<ColorImage, String> {
+    let mut img = Sheet::open(path)?.draw(page, width)?;
     if crop {
         img = auto_crop(&img);
     }
@@ -106,12 +134,10 @@ pub fn render(path: &Path, page: usize, width: u32, crop: bool, invert: bool) ->
     Ok(img)
 }
 
-fn render_pdf(path: &Path, page: usize, width: u32) -> Result<ColorImage, String> {
+fn draw_pdf(pdf: &hayro::hayro_syntax::Pdf, page: usize, width: u32) -> Result<ColorImage, String> {
     use hayro::hayro_interpret::InterpreterSettings;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings};
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let pdf = hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| tr("PDF ilegível").to_string())?;
     let pages = pdf.pages();
     let p = pages.get(page).ok_or(tr("página inexistente"))?;
     let (pw, ph) = p.render_dimensions();

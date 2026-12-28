@@ -1080,3 +1080,7 @@ Toque ou clique para ecrã inteiro	Tap or click for full screen	Touchez ou cliqu
 Enviar as mensagens MIDI das músicas	Send the songs' MIDI messages	Envoyer les messages MIDI des chansons	Enviar los mensajes MIDI de las canciones
 Incluir mensagens de sistema (SysEx)	Include system messages (SysEx)	Inclure les messages système (SysEx)	Incluir mensajes de sistema (SysEx)
 Esta música tem mensagens MIDI. Para as enviar, ligue-as em Utilitários › MIDI.	This song has MIDI messages. To send them, turn them on in Utilities › MIDI.	Cette chanson a des messages MIDI. Pour les envoyer, activez-les dans Utilitaires › MIDI.	Esta canción tiene mensajes MIDI. Para enviarlos, actívelos en Utilidades › MIDI.
+O PDF ficou incompleto.	The PDF is incomplete.	Le PDF est incomplet.	El PDF quedó incompleto.
+Ficheiros de partitura em falta ou ilegíveis: {}	Sheet music files missing or unreadable: {}	Fichiers de partition manquants ou illisibles : {}	Archivos de partitura que faltan o no se pueden leer: {}
+Páginas que não foi possível desenhar: {}	Pages that could not be drawn: {}	Pages impossibles à dessiner : {}	Páginas que no se pudieron dibujar: {}
+Páginas a mais: {} (o máximo são {} páginas de partitura)	Pages too many: {} (the most is {} pages of sheet music)	Pages en trop : {} (le maximum est de {} pages de partition)	Páginas de más: {} (el máximo son {} páginas de partitura)

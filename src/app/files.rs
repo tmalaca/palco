@@ -60,6 +60,7 @@ impl PalcoApp {
 
     /// Answers from the system's file screens.
     pub(super) fn poll_files(&mut self, ctx: &egui::Context, now: f64) {
+        self.printing_tick(ctx, now);
         if let Some((purpose, rx)) = self.picking.take() {
             match rx.try_recv() {
                 Ok(paths) if !paths.is_empty() => self.handle_picked(purpose, &paths, false, now),

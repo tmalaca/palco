@@ -139,20 +139,41 @@ fn chars(s: &str) -> usize {
     s.chars().count()
 }
 
-/// The pages of a song that is sheet music, each as wide and tall as the paper allows.
-/// Returns false when none can be read.
-fn sheets_into(doc: &mut Doc, ps: &PrintSong) -> bool {
+/// Pages of sheet music in one document, at most: each is a picture kept in memory.
+pub const MOST_SHEETS: usize = 200;
+
+/// Sheet music that is not in the document.
+#[derive(Default, Debug, PartialEq)]
+pub struct LeftOut {
+    /// files that are missing or cannot be read
+    pub files: usize,
+    /// pages that cannot be drawn
+    pub pages: usize,
+    /// pages after `MOST_SHEETS`
+    pub over: usize,
+}
+
+/// The pages of a song that is sheet music, each as wide and tall as the paper allows, up
+/// to `room` in all. Returns false when there is none.
+fn sheets_into(doc: &mut Doc, ps: &PrintSong, room: &mut usize, left: &mut LeftOut) -> bool {
     let mut any = false;
     for path in &ps.sheets {
-        for page in 0..crate::sheet::page_count(path) {
-            // (150 dots per inch)
-            let Ok(img) = crate::sheet::render(path, page, 1240, false, false) else { continue };
-            let rgb: Vec<u8> = img.pixels.iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
-            let mut jpeg = Vec::new();
-            let made = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85).encode(&rgb, img.size[0] as u32, img.size[1] as u32, image::ExtendedColorType::Rgb8);
-            if made.is_err() {
-                continue;
+        let Some(sheet) = crate::sheet::Sheet::open(path).ok().filter(|s| s.pages() > 0) else {
+            left.files += 1;
+            continue;
+        };
+        for page in 0..sheet.pages() {
+            if *room == 0 {
+                left.over += sheet.pages() - page;
+                break;
             }
+            // (150 dots per inch)
+            let drawn = sheet.draw(page, 1240).and_then(|img| Ok((jpeg(&img)?, img.size)));
+            let Ok((jpeg, size)) = drawn else {
+                left.pages += 1;
+                continue;
+            };
+            *room -= 1;
             if any {
                 doc.new_page();
             } else if let Some(n) = ps.number {
@@ -160,15 +181,22 @@ fn sheets_into(doc: &mut Doc, ps: &PrintSong) -> bool {
                 doc.y -= 6.0;
             }
             any = true;
-            let (w, h) = (img.size[0] as f32, img.size[1] as f32);
+            let (w, h) = (size[0] as f32, size[1] as f32);
             let (left, bottom) = (24.0, 36.0);
             let top = if doc.y < H - M { doc.y } else { H - 24.0 };
             let k = ((W - 2.0 * left) / w).min((top - bottom) / h);
             doc.cur += &format!("q {:.2} 0 0 {:.2} {:.2} {:.2} cm /Im Do Q\n", w * k, h * k, (W - w * k) / 2.0, top - h * k);
-            doc.pictures.push(Picture { page: doc.pages.len(), jpeg, size: img.size });
+            doc.pictures.push(Picture { page: doc.pages.len(), jpeg, size });
         }
     }
     any
+}
+
+fn jpeg(img: &eframe::egui::ColorImage) -> Result<Vec<u8>, String> {
+    let rgb: Vec<u8> = img.pixels.iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode(&rgb, img.size[0] as u32, img.size[1] as u32, image::ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 /// Write one song into the document.
@@ -308,6 +336,12 @@ fn song_into(doc: &mut Doc, ps: &PrintSong, pref: Enharmonic) {
 /// A PDF with these songs, each starting on a new page; with `cover`, a
 /// first page with the list (the set overview).
 pub fn songs_pdf(title: &str, songs: &[PrintSong], cover: Option<&str>, pref: Enharmonic) -> Vec<u8> {
+    songs_pdf_up_to(MOST_SHEETS, title, songs, cover, pref).0
+}
+
+/// The same with room for so many pages of sheet music, and what was left out.
+pub fn songs_pdf_up_to(mut room: usize, title: &str, songs: &[PrintSong], cover: Option<&str>, pref: Enharmonic) -> (Vec<u8>, LeftOut) {
+    let mut left = LeftOut::default();
     let mut doc = Doc::new(title);
     let mut first = true;
     if let Some(c) = cover {
@@ -326,12 +360,12 @@ pub fn songs_pdf(title: &str, songs: &[PrintSong], cover: Option<&str>, pref: En
             doc.new_page();
         }
         first = false;
-        if !sheets_into(&mut doc, s) {
+        if !sheets_into(&mut doc, s, &mut room, &mut left) {
             song_into(&mut doc, s, pref);
         }
     }
     doc.finish_page();
-    assemble(&doc.pages, &doc.pictures)
+    (assemble(&doc.pages, &doc.pictures), left)
 }
 
 fn assemble(pages: &[String], pictures: &[Picture]) -> Vec<u8> {
@@ -415,6 +449,25 @@ mod tests {
         assert_eq!(pic.width(), 300);
         assert!(pic.height() > 2 * 400, "{}", pic.height());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sheet_music_left_out_is_counted() {
+        let dir = std::env::temp_dir().join(format!("palco-left-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, data: &[u8]| {
+            std::fs::write(dir.join(name), data).unwrap();
+            dir.join(name)
+        };
+        let page = || PrintSong { text: SONG.into(), ..Default::default() };
+        let three = file("three.pdf", &songs_pdf("x", &[page(), page(), page()], None, Enharmonic::Auto));
+        let scan = |sheets| PrintSong { sheets, ..page() };
+        let songs = [scan(vec![three.clone(), dir.join("gone.png"), file("bad.pdf", b"no")]), scan(vec![three]), page()];
+        let (pdf, left) = songs_pdf_up_to(4, "x", &songs, None, Enharmonic::Auto);
+        assert_eq!(left, LeftOut { files: 2, pages: 0, over: 2 });
+        assert_eq!(crate::sheet::page_count(&file("out.pdf", &pdf)), 5);
+        assert_eq!(songs_pdf_up_to(6, "x", &songs, None, Enharmonic::Auto).1.over, 0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

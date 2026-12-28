@@ -1,8 +1,9 @@
 //! Sheet music (PDF/images) shown as pages, attached files, backing tracks
-//! and pads, PDF export, printing and sharing.
+//! and pads, and sharing.
 
 use super::files::PickFor;
 use super::panels::primary_button;
+use super::printing::Use;
 use super::*;
 use crate::player::Player;
 use crate::sheet::{self, FileKind};
@@ -1147,67 +1148,6 @@ impl PalcoApp {
 
     // ------------------------------------------------------------ PDF, print, share
 
-    /// Songs of the current song or a set, as printed.
-    fn print_songs(&self, set: Option<usize>) -> (String, Vec<crate::pdfout::PrintSong>) {
-        match set.and_then(|i| self.lib.sets.get(i)) {
-            Some(s) => {
-                let songs = s
-                    .songs
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, id)| {
-                        let song = self.lib.song(*id)?;
-                        Some(crate::pdfout::PrintSong { text: song.text.clone(), shift: self.lib.set_shift(s, song), number: Some(i + 1), sheets: Self::sheets_of(song) })
-                    })
-                    .collect();
-                (s.name.clone(), songs)
-            }
-            None => match self.current_song() {
-                Some(s) => {
-                    let title = song::parse(&s.text).meta.title;
-                    let shift = self.shown_transpose(&s);
-                    (title, vec![crate::pdfout::PrintSong { text: s.text.clone(), shift, number: None, sheets: Self::sheets_of(&s) }])
-                }
-                None => (String::new(), Vec::new()),
-            },
-        }
-    }
-
-    /// The files a song shows in place of its text.
-    fn sheets_of(song: &Song) -> Vec<PathBuf> {
-        let shown = song.files.iter().filter(|f| Self::has_sheet(song) && matches!(f.kind, FileKind::Pdf | FileKind::Image));
-        shown.map(|f| PathBuf::from(&f.path)).collect()
-    }
-
-    /// Make the PDF; returns its path in the app's folder.
-    pub(super) fn make_pdf(&self, set: Option<usize>) -> Option<(String, PathBuf)> {
-        let (title, songs) = self.print_songs(set);
-        if songs.is_empty() {
-            return None;
-        }
-        let cover = set.map(|i| self.lib.set_overview(i));
-        // sheet music that is one PDF goes as it is
-        let as_it_is = match songs.as_slice() {
-            [s] if cover.is_none() && s.sheets.len() == 1 && sheet::kind_of(&s.sheets[0]) == FileKind::Pdf => std::fs::read(&s.sheets[0]).ok(),
-            _ => None,
-        };
-        let bytes = as_it_is.unwrap_or_else(|| crate::pdfout::songs_pdf(&title, &songs, cover.as_deref(), self.lib.settings.enharmonic));
-        let dir = self.files_dir().join("pdf");
-        std::fs::create_dir_all(&dir).ok()?;
-        let path = dir.join(format!("{}.pdf", library::safe_file_name(&title)));
-        std::fs::write(&path, bytes).ok()?;
-        Some((title, path))
-    }
-
-    /// "Guardar PDF" (SongbookPro "Print or save this song as a pdf").
-    pub(super) fn save_pdf(&mut self, set: Option<usize>, now: f64) {
-        let Some((title, path)) = self.make_pdf(set) else {
-            return self.toast(tr("Não foi guardado"), now);
-        };
-        let name = format!("{}.pdf", library::safe_file_name(&title));
-        self.save_as(path, &name, "application/pdf", now);
-    }
-
     /// Set package: the set and its songs in one .palco file (OpenSong "Set bundle").
     pub(super) fn save_bundle(&mut self, si: usize, now: f64) {
         let Some(text) = crate::formats::make_bundle(&self.lib, si) else { return };
@@ -1218,44 +1158,6 @@ impl PalcoApp {
             return;
         }
         self.save_as(tmp, &name, "application/octet-stream", now);
-    }
-
-    /// The song as one PNG picture (to send in a message).
-    pub(super) fn save_png(&mut self, now: f64) {
-        let Some((title, pdf)) = self.make_pdf(None) else {
-            return self.toast(tr("Não foi guardado"), now);
-        };
-        let name = format!("{}.png", library::safe_file_name(&title));
-        let png = pdf.with_extension("png");
-        if let Err(e) = sheet::pdf_to_png(&pdf, &png, 1240) {
-            self.toast(crate::tf!("Não foi possível criar a imagem: {e}"), now);
-            return;
-        }
-        self.save_as(png, &name, "image/png", now);
-    }
-
-    /// "Imprimir": the system print screen (Android); on a computer the PDF opens in the
-    /// usual PDF program, ready to print. When that fails it is saved instead.
-    pub(super) fn print_pdf(&mut self, set: Option<usize>, now: f64) {
-        let Some((title, path)) = self.make_pdf(set) else {
-            return self.toast(tr("Não foi guardado"), now);
-        };
-        if self.shot_mode {
-            return self.save_pdf(set, now);
-        }
-        // on a computer the PDF program may keep the file busy: a new copy each time
-        let shown = if cfg!(target_os = "android") {
-            path
-        } else {
-            self.next_token += 1;
-            let copy = path.with_file_name(format!("{} ({}).pdf", library::safe_file_name(&title), self.next_token));
-            if std::fs::copy(&path, &copy).is_ok() { copy } else { path }
-        };
-        if !crate::ime::print(&shown.to_string_lossy(), &title) {
-            self.save_pdf(set, now);
-        } else if cfg!(not(target_os = "android")) {
-            self.toast(tr("O PDF abriu noutro programa: imprima a partir daí"), now);
-        }
     }
 
     /// Share text with another app (Android) or copy it (computer).
@@ -1279,13 +1181,13 @@ impl PalcoApp {
         let Some(song) = self.current_song() else { return };
         group_label(ui, tr("PDF, imprimir e enviar"));
         if menu_row(ui, tr("Guardar como PDF"), "").clicked() {
-            self.save_pdf(None, now);
+            self.print(None, Use::Save, now);
         }
         if menu_row(ui, tr("Imprimir"), "").clicked() {
-            self.print_pdf(None, now);
+            self.print(None, Use::Print, now);
         }
         if menu_row(ui, tr("Guardar como imagem (PNG)"), "").clicked() {
-            self.save_png(now);
+            self.print(None, Use::Picture, now);
         }
         if menu_row(ui, tr("Enviar letra e acordes (WhatsApp, e-mail…)"), "").clicked() {
             let text = self.shared_text(&song);
@@ -1295,10 +1197,10 @@ impl PalcoApp {
         if let Some(si) = self.active_set {
             let name = self.lib.sets.get(si).map(|s| s.name.clone()).unwrap_or_default();
             if menu_row(ui, &crate::tf!("PDF do alinhamento \"{name}\""), "").clicked() {
-                self.save_pdf(Some(si), now);
+                self.print(Some(si), Use::Save, now);
             }
             if menu_row(ui, tr("Imprimir o alinhamento"), "").clicked() {
-                self.print_pdf(Some(si), now);
+                self.print(Some(si), Use::Print, now);
             }
         }
     }
