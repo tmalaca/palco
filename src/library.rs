@@ -353,6 +353,9 @@ pub struct Library {
     pub renamed: crate::names::Renamed,
     /// The cloud folder that every `synced` speaks of.
     pub synced_with: String,
+    /// What was last seen in other cloud folders, by address: a mistyped one, and back.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub seen_elsewhere: crate::sync::SeenElsewhere,
     /// What was last seen in each computer this device syncs with (by its code).
     pub lan_bases: std::collections::BTreeMap<String, crate::lan::Base>,
 }
@@ -395,13 +398,11 @@ impl Library {
     }
 
     /// About to sync with the folder at `url`. What was last seen in another one says
-    /// nothing about this one.
+    /// nothing about this one, and is kept for when that one comes back.
     pub fn use_server(&mut self, url: &str) {
         let server = crate::login::url_without_login(url.trim()).trim_end_matches('/').to_string();
         if !self.synced_with.is_empty() && self.synced_with != server {
-            for synced in self.songs.iter_mut().map(|s| &mut s.synced).chain(self.sets.iter_mut().map(|s| &mut s.synced)) {
-                *synced = None;
-            }
+            crate::sync::change_folder(self, &server);
         }
         self.synced_with = server;
     }

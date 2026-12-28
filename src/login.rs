@@ -103,6 +103,7 @@ impl Library {
         l.settings.cloud_url = url_without_login(&l.settings.cloud_url);
         l.settings.clear_lan();
         l.lan_bases.clear();
+        l.seen_elsewhere.clear();
         for (_, p) in &mut l.profiles {
             p.clear_login();
             p.clear_lan();
@@ -129,10 +130,10 @@ impl Library {
         std::iter::once(&self.settings).chain(self.profiles.iter().map(|p| &p.1)).any(|s| !s.cloud_pass.is_empty() || unclear(&s.cloud_url) || split_login(&s.cloud_url).1.is_some())
     }
 
-    /// Syncing without being asked: only with a server that has already answered here, never
-    /// with an address left half typed.
+    /// Syncing without being asked: only with a folder that has already answered here, never
+    /// with an address left half typed (the first sync of all makes the folder).
     pub fn may_sync_alone(&self) -> bool {
-        !self.synced_with.is_empty() && server_of(&self.synced_with) == server_of(&self.settings.cloud_url)
+        !self.synced_with.is_empty() && self.synced_with == url_without_login(self.settings.cloud_url.trim()).trim_end_matches('/')
     }
 }
 

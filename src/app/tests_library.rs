@@ -684,6 +684,20 @@ fn changing_a_set_in_use_keeps_the_place_in_it() {
 }
 
 #[test]
+fn taking_out_one_of_two_leaves_the_place_where_it_was() {
+    for (pos, after, next) in [(3, 3, None), (0, 0, Some(1))] {
+        let (mut h, ids) = playing(PHONE);
+        let a = h.state_mut();
+        a.lib.sets[0].songs = vec![ids[0], ids[1], ids[2], ids[0]];
+        a.set_pos = pos;
+        a.open_song(ids[0], 0.);
+        a.lib.sets[0].songs.remove(pos);
+        a.follow_set_move(0, pos, None);
+        assert_eq!((a.set_pos, a.next_in_set().map(|s| s.id)), (after, next.map(|n| ids[n])));
+    }
+}
+
+#[test]
 fn a_song_can_be_twice_in_a_set() {
     let (mut h, ids) = playing(PHONE);
     let a = h.state_mut();

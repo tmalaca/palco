@@ -172,6 +172,15 @@ impl Library {
         self.move_in(id, src, name, dir)
     }
 
+    /// The same for a song in the Trash; `None` when it is not there either.
+    pub fn attach_deleted(&mut self, uid: &str, src: &Path, dir: &Path) -> Option<Result<FileKind, String>> {
+        let item = self.trash.iter_mut().find(|t| t.song.uid == uid)?;
+        let mut one = Library { songs: vec![item.song.clone()], ..Default::default() };
+        let done = one.attach(item.song.id, src, dir);
+        item.song = one.songs.remove(0);
+        Some(done)
+    }
+
     /// `src`, a copy just made, becomes the attachment the person sees as `name`. It does not
     /// stay behind when it cannot be used.
     fn attach_as(&mut self, id: u64, src: &Path, name: String, dir: &Path) -> Result<FileKind, String> {

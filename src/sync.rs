@@ -21,6 +21,28 @@ pub struct Tombstone {
     pub versions: Vec<u64>,
 }
 
+/// For each cloud folder, the version of each song and set last seen in it.
+pub type SeenElsewhere = std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>;
+
+/// The library turns to the cloud folder `to`: what was seen in the one before is kept
+/// apart, and what had been seen in this one comes back.
+pub fn change_folder(lib: &mut Library, to: &str) {
+    let had = lib.seen_elsewhere.remove(to).unwrap_or_default();
+    // songs known by two identities may have changed name meanwhile
+    let had: HashMap<String, u64> = had.into_iter().map(|(uid, v)| (crate::names::current(&lib.renamed, &uid).to_string(), v)).collect();
+    let mut seen = std::collections::BTreeMap::new();
+    for (uid, synced) in lib.songs.iter_mut().map(|s| (&s.uid, &mut s.synced)).chain(lib.sets.iter_mut().map(|s| (&s.uid, &mut s.synced))) {
+        if let Some(v) = std::mem::replace(synced, had.get(uid).copied()) {
+            seen.insert(uid.clone(), v);
+        }
+    }
+    // a few addresses are enough
+    while lib.seen_elsewhere.len() >= 4 {
+        lib.seen_elsewhere.pop_first();
+    }
+    lib.seen_elsewhere.insert(lib.synced_with.clone(), seen);
+}
+
 /// Fingerprints by uid of what a library holds.
 #[derive(Clone, Default, Debug)]
 pub struct Versions {
@@ -525,8 +547,9 @@ mod tests {
         sync(&mut a, &mut two);
         a.use_server("https://um.pt/");
         sync(&mut a, &mut one);
-        assert_eq!(texts(&a), ["Um\nnova\n"]);
-        assert_eq!(a.trash[0].song.text, "Um\n");
+        // the version in the first folder is the one seen there: nothing to keep apart
+        assert_eq!((texts(&a), a.trash.len()), (vec!["Um\nnova\n"], 0));
+        assert!(a.without_secrets().seen_elsewhere.is_empty());
     }
 
     #[test]

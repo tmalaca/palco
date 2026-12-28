@@ -799,7 +799,7 @@ impl PalcoApp {
         let t = library::unix_now();
         let (y, m, d, h, mi) = library::civil(t);
         let title = library::safe_file_name(&song::parse(&song.text).meta.title);
-        let path = std::env::temp_dir().join("palco-gravacoes").join(format!("Ensaio {title} {y}-{m:02}-{d:02} {h:02}h{mi:02}.wav"));
+        let path = self.files_dir().with_file_name("gravacoes").join(format!("Ensaio {title} {y}-{m:02}-{d:02} {h:02}h{mi:02}.wav"));
         match crate::audio::Recorder::start(&path) {
             Ok(r) => {
                 self.recorder = Some(r);
@@ -818,7 +818,11 @@ impl PalcoApp {
                 // the same song may have another id by now, and the id another song
                 let uid = self.rec_song.take().map(|uid| crate::names::current(&self.lib.renamed, &uid).to_string());
                 let id = self.lib.songs.iter().find(|s| Some(&s.uid) == uid.as_ref()).map(|s| s.id);
-                let kept = id.map(|id| self.lib.attach(id, &path, &dir));
+                let kept = match id {
+                    Some(id) => Some(self.lib.attach(id, &path, &dir)),
+                    // deleted meanwhile: it comes back with the song
+                    None => uid.and_then(|uid| self.lib.attach_deleted(&uid, &path, &dir)),
+                };
                 self.dirty = true;
                 match (kept, cut) {
                     (Some(Ok(_)), Some(e)) => self.toast(crate::tf!("A gravação parou ({e}); guardei {} nos ficheiros da música", song::format_duration(secs as u32)), now),

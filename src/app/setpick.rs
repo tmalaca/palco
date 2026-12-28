@@ -52,12 +52,29 @@ impl PalcoApp {
     /// that one. When it is gone, the place of the one after it: past the end, if it was the last.
     pub(super) fn follow_set_pos(&mut self, si: usize, old: &[u64]) {
         let Some(new) = self.lib.sets.get(si).map(|s| &s.songs) else { return };
-        let place = |pos: usize| {
+        let new = new.clone();
+        self.move_set_pos(si, |pos| {
             let before = old.get(..pos).unwrap_or(old);
             let nth = old.get(pos).map_or(0, |id| before.iter().filter(|x| *x == id).count());
             let at = |id: &u64| (0..new.len()).filter(|i| new[*i] == *id).take(nth + 1).last();
             old.get(pos).and_then(at).unwrap_or_else(|| before.iter().filter(|id| new.contains(id)).count())
-        };
+        });
+    }
+
+    /// One place of the set was taken out (`to` is `None`) or went to another place.
+    pub(super) fn follow_set_move(&mut self, si: usize, from: usize, to: Option<usize>) {
+        self.move_set_pos(si, |pos| match to {
+            Some(to) if pos == from => to,
+            // where the open one was is now the one after it
+            None if pos == from => pos,
+            _ => {
+                let pos = pos - (pos > from) as usize;
+                pos + to.is_some_and(|to| pos >= to) as usize
+            }
+        });
+    }
+
+    fn move_set_pos(&mut self, si: usize, place: impl Fn(usize) -> usize) {
         if self.active_set == Some(si) {
             self.set_pos = place(self.set_pos);
         }

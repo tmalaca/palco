@@ -129,6 +129,7 @@ pub fn save_apart(lib: &Library, path: &Path, login: &Path) -> std::io::Result<O
     copy.revisions.clone_from(&lib.revisions);
     copy.settings.copy_lan(&lib.settings);
     copy.lan_bases.clone_from(&lib.lan_bases);
+    copy.seen_elsewhere.clone_from(&lib.seen_elsewhere);
     if kept.is_err() && lib.has_secrets() {
         // Only retain the very same login we opened, never a new one or a profile's.
         if let Some(mut old) = Library::load(path).or_else(|| Library::load(&previous_file(path))) {

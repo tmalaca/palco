@@ -517,11 +517,19 @@ fn a_recording_never_goes_to_another_song_and_is_never_lost() {
     a.lib.delete_song(id);
     let other = a.lib.add_song("Other\n".into());
     a.lib.song_mut(other).unwrap().id = id;
+    let there = d.0.join("Ensaio.wav");
+    let gone = a.lib.trash.remove(0);
     a.rec_stop(1.0);
     assert!(a.lib.song(id).unwrap().files.is_empty());
-    let there = d.0.join("Ensaio.wav");
     assert!(a.lib.attach(777, &there, &d.0.join("files")).is_err(), "no such song");
     assert!(there.is_file() && said(&h).contains(&*there.to_string_lossy()), "{}", said(&h));
+    // deleted while recording: it goes with the song to the Trash
+    recording(&mut h, &d, vec![900; 48_000], false);
+    let a = h.state_mut();
+    a.rec_song = Some(gone.song.uid.clone());
+    a.lib.trash.push(gone);
+    a.rec_stop(1.5);
+    assert!(std::path::Path::new(&a.lib.trash[0].song.files[0].path).is_file() && !there.exists());
     // the same song under another number
     recording(&mut h, &d, vec![900; 48_000], false);
     let a = h.state_mut();

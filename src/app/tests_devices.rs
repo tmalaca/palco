@@ -183,6 +183,13 @@ fn a_folder_that_is_not_there_yet_is_made() {
 /// win over the newer one the other device sent meanwhile.
 #[test]
 fn a_mistyped_address_does_not_bring_an_old_version_back() {
+    // in a folder that cannot be made, and in one that is made and filled
+    for wrong in ["engano/Palco", "Palcoo"] {
+        mistyped(wrong);
+    }
+}
+
+fn mistyped(wrong: &str) {
     let sv = Server::start();
     let (mut a, mut b) = (device(&["X1\n"]).on_cloud(&sv.url), device(&[]).on_cloud(&sv.url));
     a.sync();
@@ -191,7 +198,7 @@ fn a_mistyped_address_does_not_bring_an_old_version_back() {
         b.edit(from, to);
         b.sync();
     }
-    a.a().lib.settings.cloud_url = format!("{}engano/Palco", sv.url);
+    a.a().lib.settings.cloud_url = format!("{}{wrong}", sv.url);
     a.sync();
     a.a().lib.settings.cloud_url = sv.url.clone();
     a.sync();

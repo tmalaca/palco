@@ -111,7 +111,7 @@ pub(super) struct Waiting {
 impl Waiting {
     const LONGEST: f64 = 6.0;
     /// with no other instrument opening in this time, all are there
-    const QUIET: f64 = 0.7;
+    const QUIET: f64 = 1.5;
 
     fn begin(now: f64) -> Self {
         Waiting { messages: Vec::new(), until: now + Self::LONGEST, open: (0, now) }
@@ -374,8 +374,8 @@ mod tests {
         assert_eq!(w.over(0, 10.5), None);
         assert_eq!(w.over(1, 11.0), None);
         assert_eq!(w.over(2, 11.5), None, "one more has just opened");
-        assert_eq!(w.over(2, 12.0), None);
-        assert_eq!(w.over(2, 12.3), Some(vec![vec![0xC0, 4]]));
+        assert_eq!(w.over(2, 12.9), None);
+        assert_eq!(w.over(2, 13.0), Some(vec![vec![0xC0, 4]]));
         // with none, it does not wait for ever
         assert_eq!(Waiting::begin(10.0).over(0, 16.0), Some(vec![]));
     }

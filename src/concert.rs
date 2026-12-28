@@ -100,6 +100,7 @@ impl Library {
     /// Keep only this device's history for songs still present after replacement.
     pub(crate) fn take_local_history(&mut self, local: &mut Self) {
         let active: std::collections::HashSet<_> = self.songs.iter().map(|s| s.uid.as_str()).collect();
+        self.seen_elsewhere = std::mem::take(&mut local.seen_elsewhere);
         self.revisions = std::mem::take(&mut local.revisions);
         self.revisions.retain(|v| active.contains(v.uid.as_str()));
     }

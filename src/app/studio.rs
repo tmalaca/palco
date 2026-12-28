@@ -600,6 +600,7 @@ impl PalcoApp {
         self.dirty = true;
         self.studio_stop_sound();
         self.studio = StudioState::default();
+        self.pause_set();
         self.open_song(id, now);
         match problem {
             Some(e) => self.toast(crate::tf!("Erro: {e}"), now),

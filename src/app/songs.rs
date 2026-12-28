@@ -813,7 +813,7 @@ impl PalcoApp {
                     if !list.contains(&id) {
                         keys.remove(&id);
                     }
-                    self.follow_set_pos(si, &set.songs);
+                    self.follow_set_move(si, p, None);
                 } else {
                     list.push(id);
                     let n = list.len();
@@ -919,18 +919,7 @@ impl PalcoApp {
         });
         if let Some((f, t)) = moved {
             library::move_item(&mut self.lib.sets[si].songs, f, t);
-            // keep the song being played selected, also in a set left for a moment
-            let active = self.active_set.filter(|a| *a == si).map(|_| &mut self.set_pos);
-            let paused = self.paused_set.as_mut().filter(|p| p.0 == si).map(|p| &mut p.1);
-            for pos in active.into_iter().chain(paused) {
-                if *pos == f {
-                    *pos = t;
-                } else if f < *pos && t >= *pos {
-                    *pos -= 1;
-                } else if f > *pos && t <= *pos {
-                    *pos += 1;
-                }
-            }
+            self.follow_set_move(si, f, Some(t));
             self.dirty = true;
         }
         if let Some(ci) = child_open {
@@ -970,9 +959,9 @@ impl PalcoApp {
             } else {
                 let id = self.lib.sets[si].songs[i];
                 let base = self.lib.song(id).map(|s| s.transpose).unwrap_or(0);
-                let old = self.lib.sets[si].songs.clone();
                 let set = &mut self.lib.sets[si];
                 let list = &mut set.songs;
+                let last = list.len() - 1;
                 match a {
                     3 | 4 => {
                         let t = set.keys.get(&id).copied().unwrap_or(base) + if a == 3 { -1 } else { 1 };
@@ -988,12 +977,14 @@ impl PalcoApp {
                         }
                     }
                     1 => library::move_item(list, i, 0),
-                    _ => {
-                        let last = list.len() - 1;
-                        library::move_item(list, i, last)
-                    }
+                    _ => library::move_item(list, i, last),
                 }
-                self.follow_set_pos(si, &old);
+                match a {
+                    3..=5 => {}
+                    0 => self.follow_set_move(si, i, None),
+                    1 => self.follow_set_move(si, i, Some(0)),
+                    _ => self.follow_set_move(si, i, Some(last)),
+                }
             }
             self.dirty = true;
         }
