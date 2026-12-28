@@ -206,7 +206,7 @@ fn apply_meta(meta: &mut Meta, k: &str, v: &str) -> bool {
         "title" | "t" => meta.title = v.to_string(),
         "keywords" | "tags" | "etiquetas" => {
             for t in v.split([',', ';']).map(str::trim).filter(|t| !t.is_empty()) {
-                if !meta.tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                if !meta.tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
                     meta.tags.push(t.to_string());
                 }
             }
@@ -233,6 +233,24 @@ pub(crate) fn meta_line(line: &str) -> Option<(String, String)> {
     } else {
         None
     }
+}
+
+/// The song's text with another title: only the line that gives the title changes.
+pub(crate) fn retitle(text: &str, title: &str, new: &str) -> String {
+    let directive = |t: &str| t.strip_prefix('{').and_then(|t| t.strip_suffix('}')).and_then(|t| t.split_once(':')).map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string()));
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    let named = |l: &&str| {
+        let l = l.trim();
+        directive(l).or_else(|| meta_line(l)).is_some_and(|(k, v)| matches!(k.as_str(), "title" | "t") && v.trim() == title)
+    };
+    // the last one wins, as in `parse`; without any, the title is a line of its own
+    let i = lines.iter().rposition(named).or_else(|| lines.iter().position(|l| l.trim_start_matches('\u{feff}').trim() == title));
+    let Some(i) = i else { return text.to_string() };
+    let l = lines[i];
+    let at = l.find(':').filter(|_| named(&l)).map_or(0, |c| c + 1);
+    let line = format!("{}{}", &l[..at], l[at..].replacen(title, new, 1));
+    lines[i] = &line;
+    lines.join("\n")
 }
 
 pub(crate) fn is_section_label(line: &str) -> bool {

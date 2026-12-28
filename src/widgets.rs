@@ -1,6 +1,7 @@
 //! Small drawing helpers and dark-menu widgets shared by the screens.
 
 use crate::anim;
+use crate::i18n::tr;
 use crate::theme::*;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Order, Pos2, Rect,
@@ -422,6 +423,8 @@ pub fn asks_first(ui: &mut Ui, id: Id, label: &str, sure: &str, draw: impl FnOnc
 /// A song row: its key on a lit tile, title, artist, and a star for favourites.
 pub fn song_row(ui: &mut Ui, title: &str, sub: &str, key: Option<&str>, fav: bool, selected: bool, number: Option<usize>) -> egui::Response {
     let w = ui.available_width();
+    // kept in the song's text the same in every language
+    let sub = if sub == crate::library::PLACEHOLDER_ARTIST { tr("(por arranjar)") } else { sub };
     let h = 56.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     let p = ui.painter();

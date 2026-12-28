@@ -115,7 +115,7 @@ impl PalcoApp {
         ui.label(RichText::new(tr("A conta da nuvem, o nome na banda e os pedais MIDI não mudam com o perfil.")).size(12.0).color(DARK_LABEL));
     }
 
-    fn report_text(&self, rows: &[(u64, String, String, usize, u64)], csv: bool) -> String {
+    pub(super) fn report_text(&self, rows: &[(u64, String, String, usize, u64)], csv: bool) -> String {
         let mut out = String::new();
         if csv {
             // the mark at the start makes Excel read the accents right
@@ -124,7 +124,9 @@ impl PalcoApp {
         }
         for (_, t, c, n, last) in rows {
             if csv {
-                out += &format!("{};{};{};{}\n", t.replace(';', ","), c, n, library::format_date(*last));
+                // in quotes when it has what separates the columns
+                let cell = |s: &str| if s.contains([';', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
+                out += &format!("{};{};{};{}\n", cell(t), cell(c), n, library::format_date(*last));
             } else {
                 out += t;
                 if !c.is_empty() {
@@ -169,7 +171,7 @@ impl PalcoApp {
         }
         if save {
             let text = self.report_text(&rows, true);
-            let name = crate::tf!("Utilização {}.csv", PERIODS[self.tools.period.min(3)].0);
+            let name = crate::tf!("Utilização {}.csv", tr(PERIODS[self.tools.period.min(3)].0));
             self.save_text_as(&name, &text, "text/csv", now);
         }
         if let Some(id) = open {

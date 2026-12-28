@@ -88,8 +88,6 @@ impl Library {
     }
 
     pub fn next_concert(&self, today: &str) -> Option<usize> {
-        // Compared as dates: people also type them without the zeros.
-        let day = |text: &str| chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok();
         let today = day(today)?;
         self.sets
             .iter()
@@ -133,9 +131,19 @@ impl Library {
     }
 }
 
-fn fold(text: &str) -> String {
-    text.to_lowercase()
+/// A set's date. People also type them without the zeros.
+pub(crate) fn day(text: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()
+}
+
+/// Small letters without accents, to search and to put in alphabetical order.
+pub(crate) fn fold(text: &str) -> String {
+    let lower = text.to_lowercase();
+    // letters written as two ("œuvre"), and accents typed as a mark after the letter
+    let lower = if lower.contains(['œ', 'æ', 'ß']) { lower.replace('œ', "oe").replace('æ', "ae").replace('ß', "ss") } else { lower };
+    lower
         .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .map(|c| match c {
             'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
             'ç' => 'c',
@@ -144,6 +152,7 @@ fn fold(text: &str) -> String {
             'ñ' => 'n',
             'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
             'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
             _ => c,
         })
         .collect()

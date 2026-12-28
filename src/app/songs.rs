@@ -315,7 +315,7 @@ impl PalcoApp {
             .filter(|(id, m, _)| match filter {
                 Some(LibFilter::Artist(a)) => m.artist.trim().to_lowercase() == a.to_lowercase(),
                 Some(LibFilter::Key(k)) => m.key.as_deref().map(str::trim) == Some(k.as_str()),
-                Some(LibFilter::Tag(t)) => m.tags.iter().any(|x| x.eq_ignore_ascii_case(t)),
+                Some(LibFilter::Tag(t)) => m.tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()),
                 Some(LibFilter::NoTags) => m.tags.is_empty(),
                 Some(LibFilter::Stars(n)) => rating(*id) >= *n,
                 Some(LibFilter::Recent) => recent.contains(id),

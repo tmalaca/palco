@@ -1,5 +1,6 @@
 //! The song library, sets and preferences, saved as one JSON file.
 
+use crate::concert::fold;
 use crate::i18n::tr;
 use crate::song::{self, ChordStyle, Enharmonic, Song};
 use serde::{Deserialize, Serialize};
@@ -364,21 +365,11 @@ pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Unix seconds -> (year, month, day, hour, minute) in UTC.
+/// Unix seconds -> (year, month, day, hour, minute) on the person's clock.
 pub fn civil(t: u64) -> (i64, u32, u32, u32, u32) {
-    let days = (t / 86_400) as i64;
-    let secs = t % 86_400;
-    // Howard Hinnant's days-to-civil
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    (y, m, d, (secs / 3600) as u32, ((secs % 3600) / 60) as u32)
+    use chrono::{Datelike, TimeZone, Timelike};
+    let d = chrono::Local.timestamp_opt(t as i64, 0).earliest().unwrap_or_default();
+    (d.year() as i64, d.month(), d.day(), d.hour(), d.minute())
 }
 
 pub fn format_date(t: u64) -> String {
@@ -514,6 +505,7 @@ impl Library {
         }
         for set in &mut self.sets {
             set.songs.retain(|s| *s != id);
+            set.keys.remove(&id);
         }
     }
 
@@ -563,8 +555,12 @@ impl Library {
             let m = self.song(*id).map(|s| song::parse(&s.text).meta).unwrap_or_default();
             let t = self.sort_title(&m.title);
             match how {
-                SetSort::Artist => (m.artist.to_lowercase(), t),
-                SetSort::Key => (m.key.unwrap_or_default().to_lowercase(), t),
+                SetSort::Artist => (fold(&m.artist), t),
+                // the key it has in this set, as the list shows it
+                SetSort::Key => {
+                    let shift = self.sets[index].keys.get(id).copied().unwrap_or_else(|| self.song(*id).map_or(0, |s| s.transpose));
+                    (m.key.map(|k| song::transpose_key(&k, shift, self.settings.enharmonic).to_lowercase()).unwrap_or_default(), t)
+                }
                 _ => (t, String::new()),
             }
         };
@@ -588,6 +584,14 @@ impl Library {
         }
         self.sets[index].songs = v;
         Some(old)
+    }
+
+    /// Put a set back in an earlier order, keeping what was added or taken out since.
+    pub fn undo_sort(&mut self, index: usize, old: Vec<u64>) {
+        let Some(set) = self.sets.get_mut(index) else { return };
+        let mut left = std::mem::take(&mut set.songs);
+        set.songs = old.into_iter().filter(|id| left.iter().position(|x| x == id).map(|p| left.remove(p)).is_some()).collect();
+        set.songs.append(&mut left);
     }
 
     /// Add a "still to get" song to a set (MobileSheets "Add Placeholder"):
@@ -619,15 +623,16 @@ impl Library {
     /// Artists, keys, tags and stars with how many songs each
     /// (MobileSheets library tabs, SongbookPro tags).
     pub fn groups(&self) -> Groups {
-        let mut artists: std::collections::BTreeMap<String, (String, usize)> = Default::default();
+        // in alphabetical order, with "Á" beside "A"
+        let mut artists: std::collections::BTreeMap<(String, String), (String, usize)> = Default::default();
         let mut keys: std::collections::BTreeMap<String, usize> = Default::default();
-        let mut tags: std::collections::BTreeMap<String, (String, usize)> = Default::default();
+        let mut tags = artists.clone();
         let mut g = Groups::default();
         for s in &self.songs {
             let m = song::parse(&s.text).meta;
             let a = m.artist.trim();
             if !a.is_empty() && a != PLACEHOLDER_ARTIST {
-                artists.entry(a.to_lowercase()).or_insert_with(|| (a.to_string(), 0)).1 += 1;
+                artists.entry((fold(a), a.to_lowercase())).or_insert_with(|| (a.to_string(), 0)).1 += 1;
             }
             if let Some(k) = m.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
                 *keys.entry(k.to_string()).or_default() += 1;
@@ -636,7 +641,7 @@ impl Library {
                 g.untagged += 1;
             }
             for t in &m.tags {
-                tags.entry(t.to_lowercase()).or_insert_with(|| (t.clone(), 0)).1 += 1;
+                tags.entry((fold(t), t.to_lowercase())).or_insert_with(|| (t.clone(), 0)).1 += 1;
             }
             for n in 1..=5u8 {
                 if s.rating >= n {
@@ -819,11 +824,7 @@ impl Library {
     pub fn duplicate_song(&mut self, id: u64) -> Option<u64> {
         let src = self.song(id)?.clone();
         let title = song::parse(&src.text).meta.title;
-        let text = if title.is_empty() {
-            src.text.clone()
-        } else {
-            src.text.replacen(&title, &crate::tf!("{title} (cópia)"), 1)
-        };
+        let text = song::retitle(&src.text, &title, &crate::tf!("{title} (cópia)"));
         let nid = self.add_song(text);
         if let Some(n) = self.song_mut(nid) {
             n.notes = src.notes;
@@ -835,6 +836,7 @@ impl Library {
             n.bookmarks = src.bookmarks;
             n.urls = src.urls;
             n.links = src.links;
+            n.zoom = src.zoom;
         }
         Some(nid)
     }
@@ -842,7 +844,7 @@ impl Library {
     /// Copy of a set or folder (MobileSheets group "Copy").
     pub fn duplicate_set(&mut self, index: usize) -> Option<usize> {
         let mut s = self.sets.get(index)?.clone();
-        s.name = crate::tf!("{} (cópia)", s.name);
+        s.name = self.free_set_name(&crate::tf!("{} (cópia)", s.name), None);
         s.pinned = false;
         s.uid = crate::sync::new_uid();
         s.synced = None;
@@ -893,7 +895,9 @@ impl Library {
         let mut v: Vec<usize> = (0..self.sets.len()).filter(|i| self.sets[*i].folder == folders).collect();
         v.sort_by_key(|i| {
             let s = &self.sets[*i];
-            (!s.pinned, s.date.trim().is_empty(), s.date.trim().to_string(), *i)
+            // what is not a date comes after those that are
+            let day = crate::concert::day(&s.date).unwrap_or(chrono::NaiveDate::MAX);
+            (!s.pinned, s.date.trim().is_empty(), day, s.date.trim().to_string(), *i)
         });
         v
     }
@@ -907,11 +911,10 @@ impl Library {
         // a new song to the other devices, which were told that the old one is gone
         item.song.uid = crate::sync::new_uid();
         item.song.synced = None;
-        let id = item.song.id;
-        if self.song(id).is_some() {
-            let text = item.song.text.clone();
-            return Some(self.add_song(text));
+        if self.song(item.song.id).is_some() {
+            item.song.id = self.new_id();
         }
+        let id = item.song.id;
         self.songs.push(item.song);
         Some(id)
     }
@@ -965,10 +968,10 @@ impl Library {
     /// Songs played since `since` (unix s), most played first: (id, title, CCLI number,
     /// days played, last time). A song counts once per day (CCLI reports count uses).
     pub fn usage_report(&self, since: u64) -> Vec<(u64, String, String, usize, u64)> {
-        let mut map: std::collections::BTreeMap<u64, (std::collections::BTreeSet<u64>, u64, String)> = Default::default();
+        let mut map: std::collections::BTreeMap<u64, (std::collections::BTreeSet<String>, u64, String)> = Default::default();
         for h in self.history.iter().filter(|h| h.at >= since) {
             let e = map.entry(h.song).or_insert_with(|| (Default::default(), 0, h.title.clone()));
-            e.0.insert(h.at / 86_400);
+            e.0.insert(format_date(h.at));
             e.1 = e.1.max(h.at);
         }
         let mut out: Vec<(u64, String, String, usize, u64)> = map
@@ -989,14 +992,12 @@ impl Library {
         out
     }
 
-    /// Sort key: title without a leading "The " (stripTitleThe).
+    /// Sort key: title without accents or a leading "The " (stripTitleThe).
     pub fn sort_title(&self, title: &str) -> String {
-        let t = title.trim();
-        let lower = t.to_lowercase();
-        if self.settings.strip_the && lower.starts_with("the ") {
-            lower[4..].to_string()
-        } else {
-            lower
+        let t = fold(title.trim());
+        match t.strip_prefix("the ") {
+            Some(rest) if self.settings.strip_the => rest.to_string(),
+            _ => t,
         }
     }
 }
@@ -1138,8 +1139,10 @@ mod tests {
 
     #[test]
     fn dates() {
-        assert_eq!(civil(0), (1970, 1, 1, 0, 0));
-        assert_eq!(format_date_time(1_766_150_000), "19/12/2025 13:13");
+        use chrono::TimeZone;
+        let t = chrono::Local.with_ymd_and_hms(2025, 12, 19, 13, 13, 20).unwrap().timestamp() as u64;
+        assert_eq!(civil(t), (2025, 12, 19, 13, 13));
+        assert_eq!(format_date_time(t), "19/12/2025 13:13");
     }
 
     #[test]

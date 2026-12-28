@@ -420,10 +420,70 @@ fn choosing_the_language_touches_only_the_examples() {
 
 // ---------------------------------------------------------------- lists and search
 
+#[test]
+fn titles_with_accents_stand_with_their_letter() {
+    let songs = ["Zulmira\nXana\n", "Água Viva\nÉlio\n", "Amor\nZeca\n", "Êxtase\nBia\n", "Fado\nEva\n"];
+    let (mut h, _) = with(&songs, PHONE);
+    let order = |h: &App| h.state().sorted_ids().into_iter().map(|s| s.1.title).collect::<Vec<_>>();
+    assert_eq!(order(&h), ["Água Viva", "Amor", "Êxtase", "Fado", "Zulmira"]);
+    h.state_mut().lib.settings.sort_by = SortBy::Artist;
+    assert_eq!(order(&h), ["Êxtase", "Água Viva", "Fado", "Zulmira", "Amor"]);
+    let a = h.state_mut();
+    a.lib.settings.sort_by = SortBy::Title;
+    a.lib.settings.min_rows_for_index = 1;
+    a.songs_open = true;
+    a.current = None;
+    h.run_steps(4);
+    let heads: Vec<String> = texts(&h).into_iter().map(|t| t.0).filter(|t| t.chars().count() == 1 && t.chars().all(char::is_alphabetic)).collect();
+    assert_eq!(heads, ["A", "E", "F", "Z"]);
+}
+
+#[test]
+fn search_finds_words_keys_and_chords() {
+    let songs = ["Canção do Mar\nDulce\nKey: Am\n\n[Am]Fui bai[E7]lar no meu ba[Dm]tel\n", "Mon c\u{153}ur\nÉdith\nKey: G\n\n[G]Un jour\n", "Jose\u{301}\nZeca\nKey: G\n\n[C]la\n"];
+    let (mut h, _) = with(&songs, PHONE);
+    h.state_mut().songs_open = true;
+    h.state_mut().current = None; // its title behind the list would be seen too
+    for (q, found) in [("cancao", 0), ("BAILAR", 0), ("batel dulce", 0), ("#am", 0), ("[dm]", 0), ("coeur", 1), ("#G edith", 1), ("josé", 2), ("jose", 2)] {
+        h.state_mut().search = q.into();
+        h.run_steps(3);
+        for (i, t) in ["Canção do Mar", "Mon c\u{153}ur", "Jose\u{301}"].iter().enumerate() {
+            let rows = texts(&h).iter().filter(|x| x.0 == *t).count();
+            assert_eq!(rows > 0, i == found, "{q}: {t}");
+        }
+    }
+}
 
 
+#[test]
+fn a_tag_can_be_taken_out_wherever_it_is_written() {
+    for text in ["{title: Um}\n{keywords: Lenta, Baile}\n\n[C]la\n", "Um\nEu\nKeywords: Lenta\nTags: Baile\n\n[C]la\n", "Um\nEu\nKeywords: Lenta\nKeywords: Baile\n\n[C]la\n"] {
+        let (mut h, ids) = with(&[text], DESKTOP);
+        h.state_mut().panel = Some(Panel::Organizer);
+        h.run_steps(4);
+        tap(&mut h, "Lenta  ×");
+        let tags = |h: &App| song::parse(&h.state().lib.song(ids[0]).unwrap().text).meta.tags;
+        assert_eq!(tags(&h), ["Baile"], "{text}");
+        tap(&mut h, "Baile  ×");
+        assert!(tags(&h).is_empty(), "{text}: {}", h.state().lib.songs[0].text);
+        assert!(h.state().lib.songs[0].text.contains("[C]la"));
+    }
+}
 
-
+#[test]
+fn a_copy_changes_the_title_and_nothing_else() {
+    let (mut h, _) = with(&[], PHONE);
+    let l = &mut h.state_mut().lib;
+    for text in ["{artist: Amor}\n{title: Amor}\n\n[C]Amor\n", "{t: t}\n\nla\n", "Key: C\nTitle: C\n\n[C]la\n", "Amor\nBanda\n\n[C]Amor\n", "{title: Amor}\r\n\r\nla\r\n"] {
+        let id = l.add_song(text.into());
+        l.song_mut(id).unwrap().zoom = Some(1.4);
+        let (was, copy) = (l.song(id).unwrap().clone(), l.duplicate_song(id).unwrap());
+        let copy = l.song(copy).unwrap().clone();
+        let (a, b) = (song::parse(&was.text).meta, song::parse(&copy.text).meta);
+        assert_eq!((b.title, b.artist, b.key), (format!("{} (cópia)", a.title), a.artist, a.key), "{}", copy.text);
+        assert_eq!(copy.zoom, Some(1.4));
+    }
+}
 
 // ---------------------------------------------------------------- sets and folders
 
@@ -447,10 +507,61 @@ fn playing(size: egui::Vec2) -> (App, Vec<u64>) {
 
 
 
+#[test]
+fn converting_chords_above_leaves_the_rest_as_it_was() {
+    let charts: Vec<String> = Library::seeded().songs.into_iter().map(|s| s.text).collect();
+    let more = ["Um\nEu\nKey: G\n\nG        D/F#\nÀ beira mar\n\nRefrão:\nC  G  2x\n", "Um\n\nA\nAmor\n\nE agora\nAm\n", "{title: Um}\n\ne|--0--3--|\nB|--1--0--|\n"].map(String::from);
+    for text in charts.iter().chain(&more) {
+        let once = crate::overlyrics::convert_chords_over_lyrics(text);
+        assert_eq!(crate::overlyrics::convert_chords_over_lyrics(&once), once, "{text}");
+        let words = |t: &str| {
+            let mut depth = 0;
+            t.chars().filter(|c| { if *c == '[' { depth += 1 } let keep = depth == 0 && c.is_lowercase(); if *c == ']' { depth -= 1 } keep }).collect::<String>()
+        };
+        if charts.contains(text) {
+            assert_eq!(words(&once), words(text));
+            assert_eq!(once.trim_end(), text.trim_end());
+        }
+    }
+}
 
 
+#[test]
+fn by_key_goes_by_the_keys_shown() {
+    let (mut h, ids) = with(&["Um\nX\nKey: C\n", "Dois\nX\nKey: D\n", "Tres\nX\nKey: E\n"], PHONE);
+    let a = h.state_mut();
+    let i = a.lib.push_set("Baile", false, ids.clone());
+    a.lib.sets[i].keys.insert(ids[0], 5); // F here
+    a.lib.sort_set(i, library::SetSort::Key, 0);
+    assert_eq!(titles(&h, 0), ["Dois", "Tres", "Um"]);
+}
 
+#[test]
+fn dated_sets_go_by_date_however_it_is_typed() {
+    let mut l = Library::default();
+    for (n, d) in [("Outubro", "2027-10-01"), ("Fevereiro", "2027-2-1"), ("Janeiro", "2027-01-09"), ("Sem", ""), ("Um dia", "no verão")] {
+        let i = l.push_set(n, false, vec![]);
+        l.sets[i].date = d.into();
+    }
+    let names: Vec<_> = l.set_order(false).into_iter().map(|i| l.sets[i].name.as_str()).collect();
+    assert_eq!(names, ["Janeiro", "Fevereiro", "Outubro", "Um dia", "Sem"]);
+}
 
+#[test]
+fn a_song_from_the_bin_comes_back_whole() {
+    let mut l = Library::default();
+    let id = l.add_song("Um\n".into());
+    l.song_mut(id).unwrap().notes = "nota".into();
+    let set = l.push_set("Baile", false, vec![id]);
+    l.sets[set].keys.insert(id, 3);
+    l.delete_song(id);
+    assert!(l.sets[set].keys.is_empty(), "its key in the set goes with it");
+    // another song has its number now, as after a restore
+    l.songs.push(Song { uid: "outra".into(), text: "Outra\n".into(), ..l.trash[0].song.clone() });
+    let back = l.restore_song(0).unwrap();
+    assert_ne!(back, id);
+    assert_eq!((l.song(back).unwrap().text.as_str(), l.song(back).unwrap().notes.as_str()), ("Um\n", "nota"));
+}
 
 
 // ---------------------------------------------------------------- the editor
@@ -496,7 +607,34 @@ fn leaving_the_editor_keeps_what_was_written_and_only_that() {
 
 // ---------------------------------------------------------------- the reports
 
+#[test]
+fn the_report_opens_in_a_spreadsheet_as_it_is() {
+    let (mut h, ids) = with(&["\"Heroes\"; ao vivo\nX\nCCLI: 12;3\n"], PHONE);
+    let day = 86_400;
+    for at in [10 * day, 12 * day] {
+        h.state_mut().lib.history.push(library::HistoryEntry { song: ids[0], title: String::new(), at: at + day / 2, set: None });
+    }
+    let rows = h.state().lib.usage_report(0);
+    let csv = h.state().report_text(&rows, true);
+    let line = csv.lines().nth(1).unwrap();
+    assert!(line.starts_with("\"\"\"Heroes\"\"; ao vivo\";\"12;3\";2;"), "{line}");
+}
 
+#[test]
+fn dates_are_those_of_the_persons_clock() {
+    use chrono::TimeZone;
+    // half past midnight here, whatever the time in Greenwich
+    let t = chrono::Local.with_ymd_and_hms(2026, 7, 4, 0, 30, 0).unwrap().timestamp() as u64;
+    assert_eq!(library::format_date_time(t), "04/07/2026 00:30");
+    let mut l = Library::default();
+    let id = l.add_song("Um\n".into());
+    // one evening, from half past nine to half past midnight... is two days; three plays in one day is one
+    for h in [1, 12, 23] {
+        let at = chrono::Local.with_ymd_and_hms(2026, 7, 4, h, 0, 0).unwrap().timestamp() as u64;
+        l.history.push(library::HistoryEntry { song: id, title: String::new(), at, set: None });
+    }
+    assert_eq!(l.usage_report(0)[0].3, 1);
+}
 
 // ---------------------------------------------------------------- everything reaches the disk
 
@@ -546,6 +684,47 @@ fn the_song_and_the_set_in_use_come_back() {
     assert!(start(&d, None, PHONE).state().desk.mode == desk::Mode::Read);
 }
 
+#[test]
+fn a_placeholder_speaks_the_persons_language() {
+    let (mut h, _) = with(&["Um\nX\n"], PHONE);
+    let a = h.state_mut();
+    a.lib.settings.language = crate::i18n::ENGLISH;
+    let i = a.lib.push_set("Gig", false, vec![]);
+    a.lib.add_placeholder(i, "Later").unwrap();
+    a.songs_open = true;
+    a.songs_tab = 1;
+    a.set_view = Some(i);
+    h.run_steps(4);
+    assert!(sees(&h, "Later") && sees(&h, "(still to get)"));
+}
 
 
+/// How long the lists take with a big library. Run by hand: `-- --ignored --nocapture big_library`.
+#[test]
+#[ignore]
+fn a_big_library_stays_quick() {
+    let (mut h, _) = with(&[], DESKTOP);
+    let a = h.state_mut();
+    for n in 0..2000 {
+        a.lib.add_song(format!("Canção {n}\nArtista {}\nKey: G\n\n{}", n % 90, "[G]uma linha de [Am]letra com acordes\n".repeat(30)));
+    }
+    let time = |what: &str, h: &mut App| {
+        h.run_steps(2);
+        let t = std::time::Instant::now();
+        h.run_steps(10);
+        println!("{what}: {:.1} ms a frame", t.elapsed().as_secs_f32() * 100.);
+    };
+    h.state_mut().songs_open = true;
+    time("list", &mut h);
+    h.state_mut().search = "acordes #g".into();
+    time("search", &mut h);
+    h.state_mut().songs_tab = 4;
+    time("groups", &mut h);
+    h.state_mut().songs_open = false;
+    h.state_mut().panel = Some(Panel::Replace);
+    h.state_mut().tools.find = "letra".into();
+    time("replace", &mut h);
+    h.state_mut().panel = Some(Panel::Organizer);
+    time("organizer", &mut h);
+}
 
