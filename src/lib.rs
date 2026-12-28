@@ -116,6 +116,16 @@ fn android_log(msg: &str) {
     }
 }
 
+/// End the process, without the farewells of threads still drawing.
+#[cfg(target_os = "android")]
+fn leave(why: &str) -> ! {
+    extern "C" {
+        fn _exit(code: i32) -> !;
+    }
+    android_log(&format!("Palco leaves: {why}"));
+    unsafe { _exit(0) }
+}
+
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(android: winit::platform::android::activity::AndroidApp) {
@@ -133,6 +143,7 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
     }));
     android_log("Palco starting");
     let _ = ANDROID_APP.set(android.clone());
+    ime::leave_when_destroyed(android.clone());
     // eframe 0.31 needs the Android app handle in `android_app`; without it it refuses to
     // start ("NativeOptions is missing required android_app") and the app closes at once.
     let options = eframe::NativeOptions {
@@ -143,6 +154,8 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
     if let Err(e) = run(options, Launch { data_dir, export_dir: None, login_file, screenshot: None, open: None, files: Vec::new() }) {
         android_log(&format!("Palco could not start: {e}"));
     }
+    // the event loop cannot be made twice in one process: the next start needs a new one
+    leave("the window was closed");
 }
 pub mod concert;
 pub mod invite;

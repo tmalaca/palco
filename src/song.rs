@@ -198,7 +198,8 @@ fn first_number(v: &str) -> Option<f32> {
     v[..v.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(v.len())].trim_end_matches('.').parse().ok()
 }
 
-fn apply_meta(meta: &mut Meta, k: &str, v: &str) -> bool {
+/// `tags`: the ones already there, in small letters.
+fn apply_meta(meta: &mut Meta, tags: &mut std::collections::HashSet<String>, k: &str, v: &str) -> bool {
     let v = v.trim();
     match k {
         "key" => meta.key = if v.is_empty() { None } else { Some(v.to_string()) },
@@ -215,9 +216,7 @@ fn apply_meta(meta: &mut Meta, k: &str, v: &str) -> bool {
         "title" | "t" => meta.title = v.to_string(),
         "keywords" | "tags" | "etiquetas" => {
             for t in v.split([',', ';']).map(str::trim).filter(|t| !t.is_empty()) {
-                // (each is compared with the ones before: not without end)
-                let same = |x: &String| x.chars().flat_map(char::to_lowercase).eq(t.chars().flat_map(char::to_lowercase));
-                if meta.tags.len() < 300 && !meta.tags.iter().any(same) {
+                if meta.tags.len() < 300 && tags.insert(t.to_lowercase()) {
                     meta.tags.push(t.to_string());
                 }
             }
@@ -300,6 +299,7 @@ pub(crate) fn section_heading(t: &str, strict: bool) -> Option<String> {
 pub fn parse(text: &str) -> Parsed {
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut meta = Meta::default();
+    let mut tags = std::collections::HashSet::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut header_lines = 0usize; // title + artist slots
     let mut in_header = true;
@@ -401,7 +401,7 @@ pub fn parse(text: &str) -> Parsed {
                 }
                 "meta" => {
                     let (k, v) = directive(v);
-                    apply_meta(&mut meta, &k, v);
+                    apply_meta(&mut meta, &mut tags, &k, v);
                     None
                 }
                 "subtitle" | "st" => {
@@ -415,7 +415,7 @@ pub fn parse(text: &str) -> Parsed {
                     Some(own) => Some(part_label(v, &capitalize(&own.replace('_', " ")))),
                     None => {
                         if !k.starts_with("end_of_") && !["eoc", "eov", "eob", "eog"].contains(&k.as_str()) {
-                            apply_meta(&mut meta, &k, v);
+                            apply_meta(&mut meta, &mut tags, &k, v);
                         }
                         None
                     }
@@ -444,7 +444,7 @@ pub fn parse(text: &str) -> Parsed {
         }
 
         if let Some((k, v)) = meta_line(trimmed) {
-            apply_meta(&mut meta, &k, &v);
+            apply_meta(&mut meta, &mut tags, &k, &v);
             continue;
         }
 

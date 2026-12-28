@@ -133,21 +133,30 @@ fn no_answer(e: impl std::fmt::Display) -> String {
     crate::tf!("o servidor não respondeu: confirme a rede e o endereço ({e})")
 }
 
-/// The server's name in an address, without the port, as a browser would read it.
-fn host(url: &str) -> String {
+/// The server in an address, with the port if it says one, as a browser would read it.
+fn authority(url: &str) -> &str {
     let rest = url.split_once("//").map_or(url, |(_, r)| r).trim_start_matches(['/', '\\']);
     let server = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
-    let name = server.rsplit('@').next().unwrap_or("");
-    name.split(':').next().unwrap_or("").chars().filter(|c| !c.is_whitespace()).take(80).collect()
+    server.rsplit('@').next().unwrap_or("")
+}
+
+/// The server's name in an address, without the port.
+fn host(url: &str) -> String {
+    authority(url).split(':').next().unwrap_or("").chars().filter(|c| !c.is_whitespace()).take(80).collect()
 }
 
 /// Is `to` surely in the server that answered at `from` (or the same one, now with https)?
 fn stays(from: &str, to: &str) -> bool {
-    if to.contains(['\\', '@', '?', '#', '%']) || to.contains(|c: char| c.is_whitespace() || c.is_control()) || to.len() > 200 {
+    if !to.is_ascii() || to.contains(['\\', '@', '?', '#', '%']) || to.contains(|c: char| c.is_whitespace() || c.is_control()) || to.len() > 200 {
         return false;
     }
     let (a, b) = (crate::login::server_of(from), crate::login::server_of(to));
     to.starts_with('/') && !to.starts_with("//") || a == b || a.strip_prefix("http://").is_some_and(|a| b.strip_prefix("https://") == Some(a))
+}
+
+/// Does `to` name no other server, even if it is not one to repeat to the person?
+fn at_home(from: &str, to: &str) -> bool {
+    to.starts_with('/') && !to[1..].starts_with(['/', '\\']) && !to.contains(|c: char| c.is_control()) || authority(from).eq_ignore_ascii_case(authority(to))
 }
 
 /// The answer, if the server did what was asked; if not, why, in the person's words.
@@ -159,6 +168,8 @@ fn taken(r: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, Refus
             // only its own server's word is taken for where to send the password
             let text = if stays(r.get_url(), to) {
                 crate::tf!("o servidor mudou de endereço para {}: escreva esse", to)
+            } else if at_home(r.get_url(), to) {
+                tr("o servidor mudou a pasta de sítio: confirme o endereço na página dele").into()
             } else {
                 crate::tf!("o servidor manda para outro ({}): só o use se o conhece", host(to))
             };
@@ -314,9 +325,17 @@ mod tests {
             ("/\\mau.pt/", "mau.pt"),
             ("http://bom.pt:81/", "bom.pt"),
             ("/ligue para o 999", ""),
+            ("/\u{202e}vad/", ""),
         ] {
             assert!(!stays(from, to), "{to}");
             assert!(shown.is_empty() || host(to) == shown, "{to}: {}", host(to));
+        }
+        // an e-mail or a space in the folder: the same server, though not an address to repeat
+        for to in ["https://bom.pt/files/ana%40mail.pt/", "/files/Ana%20Silva/", "/login?redirect_url=/dav/", "https://BOM.pt/a?b"] {
+            assert!(!stays(from, to) && at_home(from, to), "{to}");
+        }
+        for to in ["https://bom.pt@mau.pt/", "//mau.pt/", "/\\mau.pt/", "/\t/mau.pt/", "https://mau.pt?@bom.pt/", "http://bom.pt:81/", "mau.pt", "?"] {
+            assert!(!at_home(from, to), "{to}");
         }
         assert!(!stays("https://bom.pt/", "http://bom.pt/"), "never without encryption again");
     }

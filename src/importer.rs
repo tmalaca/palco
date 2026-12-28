@@ -749,6 +749,12 @@ fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMu
     let mut c = rusqlite::Connection::open_in_memory().ok()?;
     let n = db.len();
     c.deserialize_read_exact("main", &db[..], n, true).ok()?;
+    // only plain tables are read: a view or a table of another kind can be work without end
+    c.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false).ok()?;
+    // SAFETY: the connection is open and only used here; null keeps no module
+    if unsafe { rusqlite::ffi::sqlite3_drop_modules(c.handle(), std::ptr::null_mut()) } != rusqlite::ffi::SQLITE_OK {
+        return None;
+    }
     // the file may come from anybody, and a database can hold queries that never end
     let end = std::time::Instant::now() + time;
     c.progress_handler(10_000, Some(move || std::time::Instant::now() > end)).ok()?;
@@ -757,17 +763,16 @@ fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMu
     let room = std::cell::Cell::new(200usize << 20);
     // a query that did not reach its end
     let cut = std::cell::Cell::new(false);
-    let plain = |table: &str| {
-        let sql = "SELECT 1 FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name = ?1 COLLATE NOCASE";
-        c.query_row(sql, [table], |_| Ok(())).is_ok()
-    };
     // columns differ between versions (and iPad / Android): ask for the ones there
     let cols = |table: &str| -> Vec<String> {
         let Ok(mut st) = c.prepare(&format!("PRAGMA table_info({table})")) else { return Vec::new() };
         st.query_map([], |r| r.get::<_, String>(1)).map(|rows| rows.flatten().map(|s| s.to_lowercase()).collect()).unwrap_or_default()
     };
     let select = |table: &str, want: &[&str]| -> String {
-        let have = if plain(table) { cols(table) } else { return String::new() };
+        let have = cols(table);
+        if have.is_empty() {
+            return String::new();
+        }
         let list: Vec<String> = want.iter().map(|w| if have.contains(&w.to_lowercase()) { format!("CAST({w} AS TEXT)") } else { "NULL".into() }).collect();
         format!("SELECT {} FROM {table}", list.join(", "))
     };
@@ -812,17 +817,22 @@ fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMu
             // the file, by its path in the library folder (or under Songs/, or by its name)
             let name = filepath.rsplit('/').next().unwrap_or(filepath);
             let tail = filepath.find("Songs/").map(|i| &filepath[i..]).unwrap_or(filepath);
-            let known = pdfs.get(filepath).cloned();
-            let data = if known.is_some() { None } else { read(filepath.trim_start_matches('/')).or_else(|| read(tail)).or_else(|| read(&format!("Songs/{name}"))) };
-            let got = match data {
-                Some(data) if is_pdf(&data) => {
-                    let s = crate::pdftext::songs_from_pdf(&data).into_iter().next().unwrap_or_default();
-                    pdfs.insert(filepath.to_string(), s.clone());
-                    Some(s)
+            let mut got = None;
+            for path in [filepath.trim_start_matches('/'), tail, &format!("Songs/{name}")] {
+                got = pdfs.get(path).cloned();
+                if got.is_some() {
+                    break;
                 }
-                Some(data) if !is_zip(&data) => Some(decode_text(&data).replace("\r\n", "\n")),
-                _ => known,
-            };
+                let Some(data) = read(path) else { continue };
+                if is_pdf(&data) {
+                    let s = crate::pdftext::songs_from_pdf(&data).into_iter().next().unwrap_or_default();
+                    pdfs.insert(path.to_string(), s.clone());
+                    got = Some(s);
+                } else if !is_zip(&data) {
+                    got = Some(decode_text(&data).replace("\r\n", "\n"));
+                }
+                break;
+            }
             match got {
                 Some(s) if s.len() > keep => imp.left_out += 1,
                 Some(s) if !s.is_empty() => {
@@ -1218,6 +1228,62 @@ mod tests {
         let db = made("CREATE TABLE Song (ID TEXT, title TEXT, usefile INTEGER, filepath TEXT); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 12) INSERT INTO Song SELECT i, 'x', 1, 'Songs/a.txt' FROM n;");
         let imp = onsong_database(db, &mut |_| Some(vec![b'a'; 30 << 20])).unwrap();
         assert_eq!((imp.songs.len(), imp.left_out), (12, 9));
+    }
+
+    /// Views nobody asks for, each reading the one before twice.
+    #[test]
+    fn an_onsong_database_full_of_views_does_not_hold_the_app() {
+        let views: String = (1..=16).map(|i| format!("CREATE VIEW v{i} AS SELECT a.x FROM v{0} a, v{0} b;", i - 1)).collect();
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(&format!("CREATE TABLE Song (ID TEXT, title TEXT, content TEXT); INSERT INTO Song VALUES ('a', 'Um', 'la'); CREATE TABLE v0 (x); {views}")).unwrap();
+        let db = c.serialize("main").unwrap().to_vec();
+        let t = std::time::Instant::now();
+        assert_eq!(onsong_database(db, &mut |_| None).unwrap().songs.len(), 1);
+        assert!(t.elapsed().as_secs_f32() < 1.0, "{:?}", t.elapsed());
+    }
+
+    /// Another table's inner workings, made slow, and a plain name over a table of another kind.
+    #[test]
+    fn an_onsong_database_does_not_run_what_is_not_a_song() {
+        let songs = "CREATE TABLE Song (ID TEXT, title TEXT, content TEXT); INSERT INTO Song VALUES ('a', 'Um', 'la');";
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(&format!(
+            "{songs} CREATE VIRTUAL TABLE z USING fts5(x); CREATE TABLE big (t TEXT);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 3000) INSERT INTO big SELECT hex(zeroblob(2000)) FROM n;
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_master SET type = 'view', rootpage = 0, sql = 'CREATE VIEW z_config AS SELECT a.t AS k, 1 AS v FROM big a, big b WHERE a.t || b.t LIKE ''%0%0%0%0%0%0%0%1''' WHERE name = 'z_config';"
+        ))
+        .unwrap();
+        let db = c.serialize("main").unwrap().to_vec();
+        let t = std::time::Instant::now();
+        assert_eq!(onsong_database(db, &mut |_| None).unwrap().songs.len(), 1);
+        assert!(t.elapsed().as_secs_f32() < 1.0, "{:?}", t.elapsed());
+        // a plain table's row, with Song itself made by another
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE VIRTUAL TABLE Song USING fts5(ID, title, content); INSERT INTO Song VALUES ('a', 'Um', 'la'); CREATE TABLE other (x);
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_master SET name = 'other' WHERE name = 'Song'; UPDATE sqlite_master SET name = 'Song', tbl_name = 'Song' WHERE sql LIKE 'CREATE TABLE other%';",
+        )
+        .unwrap();
+        let db = c.serialize("main").unwrap().to_vec();
+        assert!(onsong_database(db, &mut |_| None).is_none_or(|i| i.songs.is_empty()));
+    }
+
+    /// One slow PDF under many names is read once.
+    #[test]
+    fn an_onsong_file_reached_by_many_paths_is_read_once() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE Song (ID TEXT, title TEXT, usefile INTEGER, filepath TEXT); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 50) INSERT INTO Song SELECT i, 'x', 1, 'a' || i || '/Songs/a.pdf' FROM n;").unwrap();
+        let db = c.serialize("main").unwrap().to_vec();
+        let mut reads = 0;
+        let imp = onsong_database(db, &mut |p| {
+            (p == "Songs/a.pdf").then(|| {
+                reads += 1;
+                b"%PDF-1.4 nada".to_vec()
+            })
+        });
+        assert_eq!((imp.unwrap().songs.len(), reads), (50, 1));
     }
 
     #[test]

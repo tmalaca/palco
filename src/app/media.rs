@@ -134,7 +134,10 @@ impl PalcoApp {
     fn page_texture(&mut self, ctx: &egui::Context, key: &Key) -> Option<TextureHandle> {
         while let Ok((k, r)) = self.sheet.done.try_recv() {
             self.sheet.pending.remove(&k);
-            match r {
+            // the graphics card's own limit: past it the app would stop
+            let most = ctx.input(|i| i.max_texture_side);
+            let fits = |img: &egui::ColorImage| img.size.iter().all(|n| (1..=most).contains(n));
+            match r.and_then(|img| if fits(&img) { Ok(img) } else { Err(tr("não é uma partitura").into()) }) {
                 Ok(img) => {
                     let t = ctx.load_texture(format!("sheet{:?}", k), img, TextureOptions::LINEAR);
                     self.sheet.tex.insert(k, t);
