@@ -1063,7 +1063,7 @@ impl PalcoApp {
                     .enumerate()
                     .filter_map(|(i, id)| {
                         let song = self.lib.song(*id)?;
-                        Some(crate::pdfout::PrintSong { text: song.text.clone(), shift: s.keys.get(id).copied().unwrap_or(song.transpose), number: Some(i + 1) })
+                        Some(crate::pdfout::PrintSong { text: song.text.clone(), shift: s.keys.get(id).copied().unwrap_or(song.transpose), number: Some(i + 1), sheets: Self::sheets_of(song) })
                     })
                     .collect();
                 (s.name.clone(), songs)
@@ -1072,11 +1072,17 @@ impl PalcoApp {
                 Some(s) => {
                     let title = song::parse(&s.text).meta.title;
                     let shift = self.song_transpose(&s);
-                    (title, vec![crate::pdfout::PrintSong { text: s.text.clone(), shift, number: None }])
+                    (title, vec![crate::pdfout::PrintSong { text: s.text.clone(), shift, number: None, sheets: Self::sheets_of(&s) }])
                 }
                 None => (String::new(), Vec::new()),
             },
         }
+    }
+
+    /// The files a song shows in place of its text.
+    fn sheets_of(song: &Song) -> Vec<PathBuf> {
+        let shown = song.files.iter().filter(|f| Self::has_sheet(song) && matches!(f.kind, FileKind::Pdf | FileKind::Image));
+        shown.map(|f| PathBuf::from(&f.path)).collect()
     }
 
     /// Make the PDF; returns its path in the app's folder.
@@ -1086,7 +1092,12 @@ impl PalcoApp {
             return None;
         }
         let cover = set.map(|i| self.lib.set_overview(i));
-        let bytes = crate::pdfout::songs_pdf(&title, &songs, cover.as_deref(), self.lib.settings.enharmonic);
+        // sheet music that is one PDF goes as it is
+        let as_it_is = match songs.as_slice() {
+            [s] if cover.is_none() && s.sheets.len() == 1 && sheet::kind_of(&s.sheets[0]) == FileKind::Pdf => std::fs::read(&s.sheets[0]).ok(),
+            _ => None,
+        };
+        let bytes = as_it_is.unwrap_or_else(|| crate::pdfout::songs_pdf(&title, &songs, cover.as_deref(), self.lib.settings.enharmonic));
         let dir = self.files_dir().join("pdf");
         std::fs::create_dir_all(&dir).ok()?;
         let path = dir.join(format!("{}.pdf", library::safe_file_name(&title)));

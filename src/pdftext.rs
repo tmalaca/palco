@@ -729,7 +729,7 @@ mod tests {
     use crate::pdfout::{songs_pdf, PrintSong};
 
     fn print(texts: &[&str], numbered: bool) -> Vec<u8> {
-        let songs: Vec<PrintSong> = texts.iter().enumerate().map(|(i, t)| PrintSong { text: t.to_string(), shift: 0, number: numbered.then_some(i + 1) }).collect();
+        let songs: Vec<PrintSong> = texts.iter().enumerate().map(|(i, t)| PrintSong { text: t.to_string(), shift: 0, number: numbered.then_some(i + 1), ..Default::default() }).collect();
         let cover = numbered.then(|| "Concerto\n1. Canção da Manhã (A)\n2. Amazing Grace (G)".to_string());
         songs_pdf("Teste", &songs, cover.as_deref(), crate::song::Enharmonic::Auto)
     }

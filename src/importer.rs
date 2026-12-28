@@ -873,6 +873,10 @@ pub fn opensong_set(t: &str) -> Option<(String, Vec<String>)> {
 }
 
 #[cfg(test)]
+#[path = "importer_formats_tests.rs"]
+mod formats_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
