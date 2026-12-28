@@ -537,6 +537,9 @@ impl PalcoApp {
         if imp.left_out > 0 {
             errs.push(crate::tf!("{n} ficheiro(s) do pacote ficaram por ler: são demasiado grandes", n = imp.left_out));
         }
+        if imp.cut {
+            errs.push(tr("O ficheiro não foi lido até ao fim: confirme as músicas e os alinhamentos").into());
+        }
         let found = imp.songs.len();
         // scans in a package: each a song with its sheet music, as when picked by themselves
         let sheets = std::mem::take(&mut imp.sheets);

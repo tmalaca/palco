@@ -36,6 +36,8 @@ pub struct Imported {
     pub sheets: Vec<(String, Vec<u8>)>,
     /// files of a package left unread: too large, or too much altogether
     pub left_out: usize,
+    /// a database was not read to its end
+    pub cut: bool,
     /// there is a Palco backup in it, which is not songs to bring in but one to restore
     pub backup: bool,
 }
@@ -58,6 +60,7 @@ impl Imported {
         self.sheets.extend(other.sheets);
         self.backup |= other.backup;
         self.left_out += other.left_out;
+        self.cut |= other.cut;
         self.set_keys.extend(other.set_keys.into_iter().map(|(s, i, k)| (s + set_base, i + base, k)));
     }
 
@@ -717,7 +720,12 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
 ///   which come in as folders.
 ///
 /// `read` gives a file of the library folder by its path inside it.
-pub fn onsong_database(mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Option<Imported> {
+pub fn onsong_database(db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Option<Imported> {
+    onsong_within(std::time::Duration::from_secs(5), db, read)
+}
+
+/// `time`: how long the database's queries may take, all together.
+fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Option<Imported> {
     if db.len() < 100 || !db.starts_with(b"SQLite format 3\0") {
         return None;
     }
@@ -729,10 +737,12 @@ pub fn onsong_database(mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec
     let n = db.len();
     c.deserialize_read_exact("main", &db[..], n, true).ok()?;
     // the file may come from anybody, and a database can hold queries that never end
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let end = std::time::Instant::now() + time;
     c.progress_handler(10_000, Some(move || std::time::Instant::now() > end)).ok()?;
     c.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, 50 << 20).ok()?;
     let room = std::cell::Cell::new(200usize << 20);
+    // a query that did not reach its end
+    let cut = std::cell::Cell::new(false);
     let plain = |table: &str| {
         let sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%'";
         c.query_row(sql, [table], |_| Ok(())).is_ok()
@@ -755,7 +765,11 @@ pub fn onsong_database(mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec
                     let size = r.iter().map(|t| t.len() + 24).sum();
                     room.get().checked_sub(size).map(|left| room.set(left)).is_some()
                 };
-                it.map_while(Result::ok).take_while(fits).collect()
+                it.map_while(|r| r.ok().filter(fits).or_else(|| {
+                    cut.set(true);
+                    None
+                }))
+                .collect()
             })
             .unwrap_or_default()
     };
@@ -764,6 +778,12 @@ pub fn onsong_database(mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec
     // song id -> (index, key)
     let mut ids: Vec<(String, usize, String)> = Vec::new();
     let song_rows = rows(&select("Song", &["ID", "title", "byline", "content", "key", "capo", "tempo", "transpose", "deleted", "loaned", "usefile", "filepath"]), 12);
+    // the whole database before any of the songs' files, which take their own time
+    let mut sets = rows(&select("SongSet", &["ID", "title", "orderIndex"]), 3);
+    let items = rows(&select("SongSetItem", &["setID", "songID", "orderIndex", "transpose", "transposedKey"]), 5);
+    let links = rows(&select("OSBookSong", &["bookID", "songID"]), 2);
+    let books = rows(&select("OSBook", &["ID", "name", "deleted", "orderIndex"]), 4);
+    imp.cut = cut.get();
     for r in &song_rows {
         let (id, title, byline, content, key, capo, tempo, transpose, deleted, loaned, usefile, filepath) =
             (&r[0], r[1].trim(), r[2].trim(), &r[3], r[4].trim(), r[5].trim(), r[6].trim(), r[7].trim(), &r[8], &r[9], &r[10], r[11].trim());
@@ -837,9 +857,7 @@ pub fn onsong_database(mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec
     };
     let order = |s: &str| s.parse::<f64>().unwrap_or(f64::MAX);
     // sets, in the order the person gave them
-    let mut sets = rows(&select("SongSet", &["ID", "title", "orderIndex"]), 3);
     sets.sort_by(|a, b| order(&a[2]).total_cmp(&order(&b[2])));
-    let items = rows(&select("SongSetItem", &["setID", "songID", "orderIndex", "transpose", "transposedKey"]), 5);
     for s in &sets {
         let name = s[1].trim();
         if name.is_empty() {
@@ -866,8 +884,7 @@ pub fn onsong_database(mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec
         imp.sets.push((name.to_string(), false, list.into_iter().map(|x| x.1).collect()));
     }
     // books: folders of songs
-    let links = rows(&select("OSBookSong", &["bookID", "songID"]), 2);
-    for b in rows(&select("OSBook", &["ID", "name", "deleted", "orderIndex"]), 4) {
+    for b in books {
         if b[1].trim().is_empty() || flag(&b[2]) {
             continue;
         }
@@ -1138,7 +1155,34 @@ mod tests {
         let t = std::time::Instant::now();
         assert_eq!(songs(made("CREATE VIEW Song AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i AS ID, 'x' AS title, 'la' AS content FROM n;")), 0);
         assert!(t.elapsed().as_secs_f32() < 2.0, "{:?}", t.elapsed());
+        // and one that takes too long is cut, which is said
+        let many = made("CREATE TABLE Song (ID TEXT, title TEXT, content TEXT); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 20000) INSERT INTO Song SELECT i, 'x' || i, 'la' FROM n;");
+        let short = onsong_within(std::time::Duration::ZERO, many.clone(), &mut |_| None).unwrap();
+        assert!(short.cut && short.songs.len() < 20_000);
+        let whole = onsong_database(many, &mut |_| None).unwrap();
+        assert!(!whole.cut && whole.songs.len() == 20_000);
         assert_eq!(songs(made("CREATE TABLE song (ID TEXT, title TEXT, content TEXT); INSERT INTO song VALUES ('a', 'Um', 'la');")), 1);
+    }
+
+    /// Reading hundreds of PDFs takes longer than the database may: the sets come all the same.
+    #[test]
+    fn slow_files_do_not_cost_an_onsong_backup_its_sets() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE Song (ID TEXT, title TEXT, usefile INTEGER, filepath TEXT); INSERT INTO Song VALUES ('a', 'Um', 1, 'Songs/um.txt');
+             CREATE TABLE SongSet (ID TEXT, title TEXT, orderIndex INTEGER); INSERT INTO SongSet VALUES ('s', 'Domingo', 0);
+             CREATE TABLE SongSetItem (setID TEXT, songID TEXT, orderIndex INTEGER);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 4000) INSERT INTO SongSetItem SELECT 's', 'a', i FROM n;",
+        )
+        .unwrap();
+        let db = c.serialize("main").unwrap().to_vec();
+        let time = std::time::Duration::from_millis(700);
+        let imp = onsong_within(time, db, &mut |_| {
+            std::thread::sleep(time);
+            Some(b"Um\n\n[C]la\n".to_vec())
+        })
+        .unwrap();
+        assert_eq!((imp.sets[0].2.len(), imp.cut), (4000, false));
     }
 
     /// PALCO_ONSONG_BACKUP=<a .backup file>

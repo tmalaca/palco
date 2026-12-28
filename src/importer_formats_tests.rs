@@ -193,6 +193,11 @@ fn opensong_words_that_begin_with_a_number() {
     // one verse, or not the first ones, with the number stuck to the words
     assert_eq!(song("1Amazing grace"), ["# Verse 1", "Amazing grace"]);
     assert_eq!(song("1Um\n3Três"), ["# Verse 1", "Um", "# Verse 3", "Três"]);
+    for words in ["2x", "3rd day", "1º amor"] {
+        assert_eq!(song(words), ["# Verse", words]);
+        let chorus = played(&one("x", &format!("<song><title>T</title><lyrics>[C]\n{words}\n</lyrics></song>")));
+        assert_eq!(chorus, ["# Chorus", words]);
+    }
     // verses written together, one with such a line
     assert_eq!(song("1Um\n2Dois\n10,000 reasons"), ["# Verse 1", "Um", "10,000 reasons", "# Verse 2", "Dois", "10,000 reasons"]);
 }

@@ -21,26 +21,34 @@ pub struct Tombstone {
     pub versions: Vec<u64>,
 }
 
-/// For each cloud folder, the version of each song and set last seen in it.
-pub type SeenElsewhere = std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>;
+/// For each cloud folder, the version of each song and set last seen in it. The folder left
+/// last is at the end.
+pub type SeenElsewhere = Vec<(String, BTreeMap<String, u64>)>;
 
 /// The library turns to the cloud folder `to`: what was seen in the one before is kept
 /// apart, and what had been seen in this one comes back.
 pub fn change_folder(lib: &mut Library, to: &str) {
-    let had = lib.seen_elsewhere.remove(to).unwrap_or_default();
+    let known = lib.seen_elsewhere.iter().position(|f| f.0 == to);
+    let had = known.map(|i| lib.seen_elsewhere.remove(i).1).unwrap_or_default();
     // songs known by two identities may have changed name meanwhile
     let had: HashMap<String, u64> = had.into_iter().map(|(uid, v)| (crate::names::current(&lib.renamed, &uid).to_string(), v)).collect();
-    let mut seen = std::collections::BTreeMap::new();
+    // what was deleted meanwhile is also deleted there, if it is still what was seen there
+    for t in &mut lib.deleted {
+        if let Some(v) = had.get(&t.uid).filter(|v| !t.versions.contains(v)) {
+            t.versions.push(*v);
+        }
+    }
+    let mut seen = BTreeMap::new();
     for (uid, synced) in lib.songs.iter_mut().map(|s| (&s.uid, &mut s.synced)).chain(lib.sets.iter_mut().map(|s| (&s.uid, &mut s.synced))) {
         if let Some(v) = std::mem::replace(synced, had.get(uid).copied()) {
             seen.insert(uid.clone(), v);
         }
     }
     // a few addresses are enough
-    while lib.seen_elsewhere.len() >= 4 {
-        lib.seen_elsewhere.pop_first();
+    if lib.seen_elsewhere.len() >= 4 {
+        lib.seen_elsewhere.remove(0);
     }
-    lib.seen_elsewhere.insert(lib.synced_with.clone(), seen);
+    lib.seen_elsewhere.push((lib.synced_with.clone(), seen));
 }
 
 /// Fingerprints by uid of what a library holds.
@@ -550,6 +558,32 @@ mod tests {
         // the version in the first folder is the one seen there: nothing to keep apart
         assert_eq!((texts(&a), a.trash.len()), (vec!["Um\nnova\n"], 0));
         assert!(a.without_secrets().seen_elsewhere.is_empty());
+    }
+
+    #[test]
+    fn what_is_deleted_while_on_another_folder_does_not_come_back() {
+        let (mut a, mut one, mut wrong) = (Library::default(), Library::default(), Library::default());
+        a.add_song("Um\n".into());
+        a.use_server("https://um.pt/");
+        sync(&mut a, &mut one);
+        a.use_server("https://um.pt/engano");
+        edit(&mut a, "Um", "Um\nnova\n");
+        sync(&mut a, &mut wrong);
+        a.delete_song(a.songs[0].id);
+        sync(&mut a, &mut wrong);
+        a.use_server("https://um.pt/");
+        sync(&mut a, &mut one);
+        assert!(a.songs.is_empty() && one.songs.is_empty(), "{:?}", texts(&a));
+    }
+
+    #[test]
+    fn the_folder_left_long_ago_is_the_one_forgotten() {
+        let mut a = Library::default();
+        for f in ["z", "a", "b", "z", "c", "d", "e"] {
+            a.use_server(&format!("https://um.pt/{f}"));
+        }
+        let kept: Vec<&str> = a.seen_elsewhere.iter().map(|f| &f.0[14..]).collect();
+        assert_eq!(kept, ["b", "z", "c", "d"]);
     }
 
     #[test]

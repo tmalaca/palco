@@ -354,7 +354,7 @@ pub struct Library {
     /// The cloud folder that every `synced` speaks of.
     pub synced_with: String,
     /// What was last seen in other cloud folders, by address: a mistyped one, and back.
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub seen_elsewhere: crate::sync::SeenElsewhere,
     /// Songs brought in from files, by the fingerprint of the text they came with: one
     /// changed since is not brought in again from the import folder.

@@ -541,6 +541,15 @@ fn a_recording_never_goes_to_another_song_and_is_never_lost() {
 }
 
 #[test]
+fn a_recording_with_nothing_in_it_leaves_no_file() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Song\n\nla");
+    recording(&mut h, &d, vec![], false);
+    h.state_mut().rec_stop(1.0);
+    assert!(h.state().lib.song(id).unwrap().files.is_empty() && !d.0.join("Ensaio.wav").exists());
+}
+
+#[test]
 fn a_microphone_that_gives_nothing_is_said() {
     let d = Folder::new();
     let (mut h, _) = with_song("Song\n\nla");

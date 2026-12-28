@@ -738,6 +738,17 @@ pub struct Recorder {
     pub path: std::path::PathBuf,
 }
 
+/// The file of a recording that did not begin: it goes when this does.
+struct Begun<'a>(Option<&'a std::path::Path>);
+
+impl Drop for Begun<'_> {
+    fn drop(&mut self) {
+        if let Some(p) = self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 impl Recorder {
     pub fn start(path: &std::path::Path) -> Result<Self, String> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -751,6 +762,7 @@ impl Recorder {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
         let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+        let mut begun = Begun(Some(path));
         file.write_all(&wav_header(rate, 0)).map_err(|e| e.to_string())?;
         let (tx, rx) = std::sync::mpsc::channel::<Vec<i16>>();
         let writer = std::thread::spawn(move || write_wav(rx, &mut file, rate));
@@ -799,6 +811,7 @@ impl Recorder {
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
+        begun.0 = None;
         Ok(Self { _stream: Some(stream), tx: Some(tx), writer: Some(writer), frames, level_bits, lost, alive, rate, path: path.to_path_buf() })
     }
 
@@ -839,8 +852,11 @@ impl Recorder {
         drop(self._stream);
         self.tx.take();
         let lost = self.lost.load(Ordering::Relaxed).then(|| tr("sem microfone").to_string());
-        match self.writer.take().map(|w| w.join()) {
-            Some(Ok((n, r))) if n > 0 => Ok((self.path, r.err().map(|e| e.to_string()).or(lost))),
+        let wrote = self.writer.take().map(|w| w.join());
+        // nothing was heard: no file stays
+        let _empty = Begun(matches!(wrote, Some(Ok((0, _)))).then_some(self.path.as_path()));
+        match wrote {
+            Some(Ok((n, r))) if n > 0 => Ok((self.path.clone(), r.err().map(|e| e.to_string()).or(lost))),
             Some(Ok((_, Err(e)))) => Err(e.to_string()),
             _ => Err(lost.unwrap_or_else(|| tr("a gravação falhou").into())),
         }
