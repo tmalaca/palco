@@ -193,8 +193,81 @@ fn a_library_that_cannot_be_saved_holds_the_window_and_says_why() {
     assert_eq!(Library::load(&d.library()).unwrap().songs[0].notes, "nova");
 }
 
+#[test]
+fn starting_on_a_screen_adds_nothing_to_the_library() {
+    let d = Folder::new();
+    std::fs::create_dir_all(d.library().parent().unwrap()).unwrap();
+    let mut mine = Library::default();
+    mine.add_song("Minha\nEu\nKey: G\n\n[G]la\n".into());
+    mine.settings.language_chosen = true;
+    mine.settings.font_scale = 1.5;
+    mine.save_profile("Voz");
+    mine.settings.font_scale = 1.;
+    crate::storage::save(&mine, &d.library()).unwrap();
+    for open in ["profiles", "usage", "tab", "songs", "sets", "groups", "artist", "trash", "history", "replace", "folder", "folderpick", "bandset", "setpick", "flow", "restore", "drawing"] {
+        close(start(&d, Some(open), PHONE));
+        let l = Library::load(&d.library()).unwrap();
+        assert_eq!((l.songs.len(), l.history.len(), l.profiles.len()), (1, 0, 1), "{open}");
+        assert_eq!(l.profiles[0].1.font_scale, 1.5, "{open}");
+    }
+}
 
+#[test]
+fn every_screen_name_opens_with_no_songs_at_all() {
+    // names in the README, on an empty library: only the pictures' mode, so no device is touched
+    for open in "songs sets style playback tuner diagrams tones trash history flow restore web drawing folder folderpick bandset groups artist files band midi cloud replace usage cavaquinho solfege profiles lyricsonly chordsonly sectioncolors tunerguitar stage stage2 page2 fitpage".split(' ') {
+        for size in [PHONE, DESKTOP] {
+            let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: Some(open.into()), files: Vec::new() };
+            let mut h: App = Harness::builder().with_size(size).build_eframe(|cc| PalcoApp::new(cc, launch));
+            h.run_steps(2);
+            let a = h.state_mut();
+            a.lib = Library::default();
+            a.current = None;
+            a.active_set = None;
+            h.run_steps(3);
+        }
+    }
+}
 
+#[test]
+fn a_full_backup_comes_back_with_its_files() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), DESKTOP);
+    let a = h.state_mut();
+    a.lib.settings.language = crate::i18n::PORTUGUESE;
+    a.lib.settings.language_chosen = true;
+    a.ask_language = false;
+    let id = a.lib.songs[0].id;
+    let sheet = d.0.join("folha.pdf");
+    std::fs::write(&sheet, "%PDF-1.4").unwrap();
+    let dir = a.files_dir();
+    a.lib.attach(id, &sheet, &dir).unwrap();
+    let uid = a.lib.songs[0].uid.clone();
+    let zip = d.0.join("1798304788687-copia.palcobackup");
+    std::fs::write(&zip, backup::backup_zip(&a.lib).unwrap().0).unwrap();
+    // everything goes wrong
+    std::fs::remove_dir_all(&dir).unwrap();
+    a.lib.delete_song(id);
+    let left = a.lib.songs.len();
+    assert!(a.offer_restore(&zip));
+    h.run_steps(3);
+    tap(&mut h, "Restaurar esta cópia");
+    let a = h.state();
+    assert_eq!(a.lib.songs.len(), left + 1);
+    let s = a.lib.songs.iter().find(|s| s.files.len() == 1).expect("the song with its sheet");
+    assert_eq!(std::fs::read(&s.files[0].path).unwrap(), b"%PDF-1.4");
+    assert_ne!(s.uid, uid, "it was deleted: a new song to the other devices");
+    // the way back from the restore, which the panel promises
+    let kept = d.export().join("palco-antes-de-restaurar.json");
+    assert_eq!(Library::load(&kept).unwrap().songs.len(), left);
+    assert!(h.state_mut().offer_restore(&kept), "the copy kept can be restored");
+    h.run_steps(3);
+    tap(&mut h, "Restaurar esta cópia");
+    assert_eq!(h.state().lib.songs.len(), left);
+    let other = d.0.join("outra.json");
+    std::fs::write(&other, "{\"a\": 1}").unwrap();
+    assert!(!h.state_mut().offer_restore(&other), "any other file is not a library");
+}
 
 // ---------------------------------------------------------------- nothing is lost
 
@@ -324,6 +397,23 @@ fn a_chart_pasted_is_still_there_when_the_panel_opens_again() {
     assert!(h.state().import_text.is_empty());
 }
 
+#[test]
+fn choosing_the_language_touches_only_the_examples() {
+    let d = Folder::new();
+    std::fs::create_dir_all(d.library().parent().unwrap()).unwrap();
+    // from a version that did not ask: the examples, and a set of the person's
+    let mut l = Library::seeded();
+    l.push_set("Baile de Verão", false, vec![l.songs[0].id]);
+    crate::storage::save(&l, &d.library()).unwrap();
+    let mut h = start(&d, None, PHONE);
+    tap(&mut h, "Português");
+    assert!(h.state().lib.sets.iter().any(|s| s.name == "Baile de Verão"));
+    // a first start: in the language chosen
+    let d = Folder::new();
+    let mut h = start(&d, None, PHONE);
+    tap(&mut h, "Português");
+    assert!(h.state().lib.songs.iter().any(|s| s.text.starts_with("Bem-vindo ao Palco")));
+}
 
 
 
@@ -411,7 +501,50 @@ fn leaving_the_editor_keeps_what_was_written_and_only_that() {
 // ---------------------------------------------------------------- everything reaches the disk
 
 
+#[test]
+fn a_file_given_to_a_second_palco_opens_in_the_first() {
+    let d = Folder::new();
+    let file = d.0.join("Canção nova.cho");
+    std::fs::write(&file, "{title: Canção nova}\n\n[C]la\n").unwrap();
+    let data = d.0.join("dados");
+    let first = crate::single::claim(&data, &[]).unwrap();
+    let mut h = start(&d, None, PHONE);
+    let (dir, files) = (data.clone(), vec![file]);
+    let second = std::thread::spawn(move || crate::single::claim(&dir, &files).is_none());
+    for _ in 0..100 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.run_steps(1);
+        if h.state().current_song().is_some_and(|s| library::song_title(&s) == "Canção nova") {
+            break;
+        }
+    }
+    assert!(second.join().unwrap(), "the second one closes");
+    assert_eq!(library::song_title(&h.state().current_song().unwrap()), "Canção nova");
+    assert!(h.state().desk.mode == desk::Mode::Read);
+    drop(first);
+}
 
+#[test]
+fn the_song_and_the_set_in_use_come_back() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), PHONE);
+    let a = h.state_mut();
+    a.active_set = Some(0);
+    a.set_pos = 1;
+    let id = a.lib.sets[0].songs[1];
+    a.open_song(id, 1.);
+    h.run_steps(2);
+    close(h);
+    let h = start(&d, None, PHONE);
+    let a = h.state();
+    assert_eq!((a.current, a.active_set, a.set_pos), (Some(id), Some(0), 1));
+    assert!(a.desk.mode == desk::Mode::Home, "it opens on Home");
+    close(h);
+    let mut l = Library::load(&d.library()).unwrap();
+    l.settings.start_in_song = true;
+    crate::storage::save(&l, &d.library()).unwrap();
+    assert!(start(&d, None, PHONE).state().desk.mode == desk::Mode::Read);
+}
 
 
 

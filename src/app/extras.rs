@@ -544,8 +544,8 @@ impl PalcoApp {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
                 let start = self.export_dir.clone().unwrap_or_default();
-                // "zip": older versions on Android saved the backup as ".palcobackup.zip"
-                if let Some(p) = rfd::FileDialog::new().set_directory(start).add_filter("Palco", &[super::backup::BACKUP_EXT, "zip"]).pick_file() {
+                // "json": the copies Palco keeps by itself. "zip": older versions on Android saved the backup as ".palcobackup.zip"
+                if let Some(p) = rfd::FileDialog::new().set_directory(start).add_filter("Palco", &[super::backup::BACKUP_EXT, "zip", "json"]).pick_file() {
                     if !self.offer_restore(&p) {
                         self.toast(tr("Não foi possível ler a cópia"), now);
                     }
