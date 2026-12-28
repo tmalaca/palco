@@ -157,6 +157,27 @@ fn saving_the_tempo_and_the_duration_replaces_them() {
     assert_eq!(text_of(&h), "Amor\nAna\nLength: 1:40\n\n[G]la\n");
 }
 
+#[test]
+fn write_into_the_song_uses_the_key_of_the_set_in_use() {
+    let mut h = app();
+    let id = open(&mut h, "Amor\nAna\n{key: G}\n\n[G]la [D/F#]la\n");
+    let a = h.state_mut();
+    let one = a.lib.push_set("Um", false, vec![id]);
+    let two = a.lib.push_set("Dois", false, vec![id]);
+    a.lib.sets[two].keys.insert(id, 5);
+    a.active_set = Some(one);
+    a.set_pos = 0;
+    panel(&mut h, Panel::Style);
+    tap_text(&mut h, "A");
+    assert_eq!(h.state().lib.sets[one].keys.get(&id), Some(&2));
+    tap_text(&mut h, tr("Gravar na música"));
+    let a = h.state();
+    let s = a.lib.song(id).unwrap();
+    assert_eq!((s.text.as_str(), s.transpose), ("Amor\nAna\n{key: A}\n\n[A]la [E/G#]la\n", 0));
+    assert_eq!(a.lib.sets[one].keys.get(&id), Some(&0));
+    assert_eq!(a.lib.sets[two].keys.get(&id), Some(&3), "the other set still plays it in C");
+}
+
 // ------------------------------------------------ reading a chart
 
 #[test]
@@ -206,6 +227,18 @@ fn a_chord_pasted_with_typeset_signs_can_be_read() {
 // ------------------------------------------------ keys, pedals, taps and fingers
 
 // ------------------------------------------------ switches that must do something
+
+#[test]
+fn choosing_a_key_is_heard_even_with_transposition_off() {
+    let mut h = app();
+    open(&mut h, "Amor\nAna\nKey: G\n\n[G]la\n");
+    h.state_mut().lib.settings.perform_transposition = false;
+    panel(&mut h, Panel::Style);
+    tap_text(&mut h, "A");
+    h.state_mut().panel = None;
+    h.run_steps(3);
+    assert!(find(&h, "A").is_some(), "{:?}", texts(&h));
+}
 
 // ------------------------------------------------ order of the sections
 

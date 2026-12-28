@@ -671,7 +671,7 @@ impl PalcoApp {
                         .min_size(vec2(40.0, 34.0));
                     if ui.add(b).clicked() {
                         let t = if i > 6 { i - 12 } else { i };
-                        self.set_current_transpose(t);
+                        self.choose_transpose(t);
                     }
                 }
             });
@@ -707,10 +707,13 @@ impl PalcoApp {
                 if ui.button(tr("Repor")).clicked() {
                     self.set_current_transpose(0);
                 }
-                if ui.button(tr("Gravar na música")).on_hover_text(tr("Reescreve os acordes e o tom no texto")).clicked() && song.transpose != 0 {
-                    if let Some(id) = self.current {
-                        self.lib.write_transpose(id, pref);
+                if ui.button(tr("Gravar na música")).on_hover_text(tr("Reescreve os acordes e o tom no texto")).clicked() {
+                    // the key in use: the set's own, when it has one
+                    let t = in_set.and_then(|si| self.lib.sets[si].keys.get(&song.id).copied()).unwrap_or(song.transpose);
+                    if let Some(s) = self.lib.song_mut(song.id) {
+                        s.transpose = t;
                     }
+                    self.lib.write_transpose(song.id, pref);
                     self.dirty = true;
                 }
             });
@@ -746,7 +749,12 @@ impl PalcoApp {
 
     fn change_transpose(&mut self, d: i32) {
         let Some(song) = self.current_song() else { return };
-        let t = self.song_transpose(&song) + d;
+        self.choose_transpose(self.song_transpose(&song) + d);
+    }
+
+    /// A key chosen by hand is shown, so it turns transposition on.
+    fn choose_transpose(&mut self, t: i32) {
+        self.lib.settings.perform_transposition = true;
         self.set_current_transpose(t);
     }
 
