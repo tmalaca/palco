@@ -26,6 +26,7 @@ pub mod formats;
 mod header;
 pub mod i18n;
 pub mod importer;
+mod intake;
 pub mod pdfout;
 pub mod pdftext;
 pub mod lan;

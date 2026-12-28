@@ -284,6 +284,136 @@ fn the_import_folder_twice_brings_each_song_once() {
     assert_eq!(h.state().lib.songs.len(), before + 5);
 }
 
+fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in files {
+        z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(data).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+fn press_import_folder(h: &mut App) {
+    h.state_mut().panel = Some(Panel::Restore);
+    h.run_steps(3);
+    press(h, "Importar ficheiros da pasta");
+}
+
+/// A newer backup of the other app, with the songs that are here and one more set.
+#[test]
+fn a_newer_backup_in_the_folder_brings_only_what_is_new() {
+    let dir = Folder::new();
+    std::fs::create_dir_all(dir.0.join("out/Importar")).unwrap();
+    let data = |notes: &str, more: &str| {
+        let songs = format!(r#"{{"Id":1,"name":"Uma","content":"[C]la","NotesText":"{notes}"}},{{"Id":2,"name":"Duas","content":"[G]la"}}"#);
+        format!(r#"{{"songs":[{songs}],"sets":[{{"details":{{"Id":7,"name":"Sexta"}},"contents":[{{"SongId":1,"Order":0}},{{"SongId":2,"Order":1}}]}}{more}]}}"#)
+    };
+    let put = |t: String| dir.file("out/Importar/copia.sbp", zip_of(&[("dataFile.txt", t.as_bytes())]));
+    let mut h = tall(&dir);
+    let (songs, sets) = (h.state().lib.songs.len(), h.state().lib.sets.len());
+    put(data("", ""));
+    press_import_folder(&mut h);
+    assert_eq!((h.state().lib.songs.len(), h.state().lib.sets.len()), (songs + 2, sets + 1));
+    // the same songs, and "Domingo", which plays the second one 2 semitones up
+    let more = r#",{"details":{"Id":8,"name":"Domingo"},"contents":[{"SongId":2,"Order":0,"keyOfset":2},{"SongId":1,"Order":1}]}"#;
+    put(data("", more));
+    press_import_folder(&mut h);
+    let lib = &h.state().lib;
+    assert_eq!((lib.songs.len(), lib.sets.len()), (songs + 2, sets + 2));
+    let (a, b) = (lib.songs[songs].id, lib.songs[songs + 1].id);
+    let set = lib.sets.last().unwrap();
+    assert_eq!((set.name.as_str(), &set.songs, set.keys.get(&b)), ("Domingo", &vec![b, a], Some(&2)));
+    assert!(sees(&h, tr(" · {n} alinhamento(s) ou pasta(s)").replace("{n}", "1").trim_start_matches(" · ")), "what came is said");
+    // again: nothing
+    press_import_folder(&mut h);
+    assert_eq!((h.state().lib.songs.len(), h.state().lib.sets.len()), (songs + 2, sets + 2));
+    assert!(sees(&h, tr("Tudo o que está na pasta já estava na biblioteca")));
+    // notes written there since, for a song without any here
+    put(data("Entrar devagar", more));
+    press_import_folder(&mut h);
+    assert_eq!(h.state().lib.song(a).unwrap().notes, "Entrar devagar");
+    assert!(sees(&h, &crate::tf!("Notas novas em {n} música(s)", n = 1)));
+    // the person's own notes stay
+    h.state_mut().lib.song_mut(a).unwrap().notes = "Minhas".into();
+    press_import_folder(&mut h);
+    assert_eq!((h.state().lib.song(a).unwrap().notes.as_str(), h.state().lib.sets.len()), ("Minhas", sets + 2));
+}
+
+#[test]
+fn a_zip_with_a_scan_in_the_folder_comes_in_once() {
+    let dir = Folder::new();
+    std::fs::create_dir_all(dir.0.join("out/Importar")).unwrap();
+    dir.file("out/Importar/pasta.zip", zip_of(&[("Um.cho", b"{t: Um}\n[C]a\n"), ("Folha.png", b"png 1")]));
+    let mut h = tall(&dir);
+    let before = h.state().lib.songs.len();
+    press_import_folder(&mut h);
+    assert_eq!(h.state().lib.songs.len(), before + 2);
+    press_import_folder(&mut h);
+    assert_eq!(h.state().lib.songs.len(), before + 2);
+    assert!(sees(&h, tr("Tudo o que está na pasta já estava na biblioteca")));
+    // another scan beside them comes alone
+    dir.file("out/Importar/pasta.zip", zip_of(&[("Um.cho", b"{t: Um}\n[C]a\n"), ("Folha.png", b"png 1"), ("Nova.png", b"png 2")]));
+    press_import_folder(&mut h);
+    assert_eq!(h.state().lib.songs[before + 2..].iter().map(library::song_title).collect::<Vec<_>>(), ["Nova"]);
+}
+
+#[test]
+fn a_palco_backup_among_other_files_is_not_taken_for_songs() {
+    let dir = Folder::new();
+    std::fs::create_dir_all(dir.0.join("out/Importar")).unwrap();
+    let mut other = Library::default();
+    let id = other.add_song(SONG.into());
+    let scan = dir.file("folha.png", b"png");
+    other.attach_copy(id, &scan, "Folha", &dir.0.join("outra")).unwrap();
+    let whole = backup::backup_zip(&other).unwrap().0;
+    let zipped = dir.file("out/Importar/a.palcobackup", &whole);
+    let json = dir.file("palco-antes-de-restaurar.json", serde_json::to_vec(&other).unwrap());
+    let chart = dir.file("b.cho", "{t: Uma}\n[C]la\n");
+    let mut h = tall(&dir);
+    let before = h.state().lib.songs.len();
+    press_import_folder(&mut h);
+    assert_eq!(h.state().lib.songs.len(), before);
+    let said = |name: &str| crate::tf!("{name} é uma cópia de segurança do Palco. Para a trazer de volta: Restaurar › de um ficheiro.");
+    assert!(sees(&h, &said("a.palcobackup")));
+    for (n, file) in [zipped, json].into_iter().enumerate() {
+        let name = file.file_name().unwrap().to_str().unwrap().to_string();
+        let now = h.ctx.input(|i| i.time);
+        h.state_mut().handle_picked(files::PickFor::NewSongs, &[file, chart.clone()], false, now);
+        h.run_steps(3);
+        assert_eq!(h.state().lib.songs.len(), before + n + 1, "only the chart");
+        assert!(sees(&h, &said(&name)));
+    }
+}
+
+/// What a package brings is written only inside the app's folder, and nothing is left behind.
+#[test]
+fn scans_of_a_package_go_straight_to_the_apps_folder() {
+    let dir = Folder::new();
+    let name = format!("Folha {}.png", crate::sync::new_uid());
+    // whatever else sits in the shared temporary folder under the old name is not touched
+    let trap = std::env::temp_dir().join(format!("palco-in-{name}"));
+    std::fs::write(&trap, b"de outra pessoa").unwrap();
+    let file = dir.file("pasta.zip", zip_of(&[(&name, b"png 1"), ("123456789012-b.png", b"png 2")]));
+    let mut h = tall(&dir);
+    let before = h.state().lib.songs.len();
+    h.state_mut().handle_picked(files::PickFor::NewSongs, std::slice::from_ref(&file), false, 0.);
+    let kept = std::fs::read(&trap);
+    let _ = std::fs::remove_file(&trap);
+    assert_eq!(kept.ok().as_deref(), Some(&b"de outra pessoa"[..]));
+    let new: Vec<_> = h.state().lib.songs[before..].iter().map(|s| (s.files[0].name.clone(), std::fs::read(&s.files[0].path).unwrap())).collect();
+    assert_eq!(new, [(name, b"png 1".to_vec()), ("123456789012-b.png".into(), b"png 2".to_vec())]);
+    assert_eq!(std::fs::read_dir(dir.0.join("files")).unwrap().count(), 2);
+    // the folder cannot be written: said, and no song without its sheet
+    let a = h.state_mut();
+    a.files_dir = Some(file.clone());
+    let file = dir.file("outra.zip", zip_of(&[("c.png", b"png 3"), ("d.png", b"png 4")]));
+    let had = a.lib.songs.len();
+    let (mut errs, mut info) = (Vec::new(), Vec::new());
+    let got = a.import_file(&file, false, &mut errs, &mut info);
+    assert_eq!((got.0.len(), a.lib.songs.len(), errs.len()), (0, had, 2));
+}
+
 #[test]
 fn lyrics_found_online_become_a_song_of_words() {
     let dir = Folder::new();

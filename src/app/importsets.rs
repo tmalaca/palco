@@ -33,8 +33,10 @@ impl PalcoApp {
             self.songs_open = false;
         }
         let mut summary = if songs.is_empty() { String::new() } else { crate::tf!("{} música(s) nova(s)", songs.len()) };
-        if sets > 0 && !songs.is_empty() {
+        if sets > 0 {
             summary += &crate::tf!(" · {n} alinhamento(s) ou pasta(s)", n = sets);
+            // (sets alone: songs that were here already)
+            summary = summary.trim_start_matches(" · ").to_string();
         }
         // a problem first, else what was found ("3 song(s) found in the PDF"), else the count
         let msg = errs.into_iter().next().or_else(|| info.into_iter().next()).or_else(|| (!summary.is_empty()).then_some(summary));
