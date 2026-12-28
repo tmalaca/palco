@@ -140,7 +140,7 @@ pub fn decode(path: &Path) -> Result<(Vec<f32>, Vec<f32>), String> {
 }
 
 /// Minutes of sound kept in memory at once (a small file can hold hours of silence).
-const LONGEST: usize = 45;
+const LONGEST: usize = 30;
 
 /// The same, and how many seconds the file says it has (0 = it does not say).
 fn decode_whole(path: &Path) -> Result<(Vec<f32>, Vec<f32>, f32), String> {

@@ -133,13 +133,21 @@ fn no_answer(e: impl std::fmt::Display) -> String {
     crate::tf!("o servidor não respondeu: confirme a rede e o endereço ({e})")
 }
 
-/// The server's name in an address, without the port.
+/// The server's name in an address, without the port, as a browser would read it.
 fn host(url: &str) -> String {
-    // "//server/folder" keeps the scheme it came by
-    let whole = if url.starts_with("//") { format!("https:{url}") } else { url.to_string() };
-    let server = crate::login::server_of(&whole);
-    let name = server.rsplit('/').next().unwrap_or("");
-    name.split([':', '?', '#', '\\']).next().unwrap_or("").chars().take(80).collect()
+    let rest = url.split_once("//").map_or(url, |(_, r)| r).trim_start_matches(['/', '\\']);
+    let server = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
+    let name = server.rsplit('@').next().unwrap_or("");
+    name.split(':').next().unwrap_or("").chars().filter(|c| !c.is_whitespace()).take(80).collect()
+}
+
+/// Is `to` surely in the server that answered at `from` (or the same one, now with https)?
+fn stays(from: &str, to: &str) -> bool {
+    if to.contains(['\\', '@', '?', '#', '%']) || to.contains(|c: char| c.is_whitespace() || c.is_control()) || to.len() > 200 {
+        return false;
+    }
+    let (a, b) = (crate::login::server_of(from), crate::login::server_of(to));
+    to.starts_with('/') && !to.starts_with("//") || a == b || a.strip_prefix("http://").is_some_and(|a| b.strip_prefix("https://") == Some(a))
 }
 
 /// The answer, if the server did what was asked; if not, why, in the person's words.
@@ -149,7 +157,7 @@ fn taken(r: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, Refus
         Ok(r) => {
             let to = r.header("Location").unwrap_or("?");
             // only its own server's word is taken for where to send the password
-            let text = if to.starts_with('/') && !to.starts_with("//") || host(to) == host(r.get_url()) {
+            let text = if stays(r.get_url(), to) {
                 crate::tf!("o servidor mudou de endereço para {}: escreva esse", to)
             } else {
                 crate::tf!("o servidor manda para outro ({}): só o use se o conhece", host(to))
@@ -287,6 +295,30 @@ mod tests {
             assert!(!dav.base.contains("CHAVE") && !send(&dav, &Library::default()).err().unwrap().contains("CHAVE"));
         }
         assert_eq!(Dav::new("https://nuvem.pt/files/ana@mail.pt/", "ana", "x").base, "https://nuvem.pt/files/ana@mail.pt/");
+    }
+
+    #[test]
+    fn only_the_same_server_is_recommended() {
+        let from = "http://bom.pt/dav/";
+        for to in ["/outra/", "http://bom.pt/outra/", "https://bom.pt/dav/", "https://BOM.pt/"] {
+            assert!(stays(from, to), "{to}");
+        }
+        for (to, shown) in [
+            ("https://mau.pt\\@bom.pt/", "mau.pt"),
+            ("https://mau.pt?@bom.pt/", "mau.pt"),
+            ("https://mau.pt#@bom.pt/", "mau.pt"),
+            ("https://bom.pt\\.mau.pt/", "bom.pt"),
+            ("https://bom.pt@mau.pt/", "mau.pt"),
+            ("https://bom.pt.mau.pt/", "bom.pt.mau.pt"),
+            ("//mau.pt/", "mau.pt"),
+            ("/\\mau.pt/", "mau.pt"),
+            ("http://bom.pt:81/", "bom.pt"),
+            ("/ligue para o 999", ""),
+        ] {
+            assert!(!stays(from, to), "{to}");
+            assert!(shown.is_empty() || host(to) == shown, "{to}: {}", host(to));
+        }
+        assert!(!stays("https://bom.pt/", "http://bom.pt/"), "never without encryption again");
     }
 
     /// A WebDAV server with one folder, enough for these tests.

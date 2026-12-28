@@ -282,7 +282,7 @@ fn a_redirect_is_not_taken_for_success() {
         let mut a = device(&["Um\n"]).on_cloud(&sv.url);
         a.attach("Um\n", "pauta.pdf", b"pauta");
         a.cloud("Só enviar");
-        assert!(a.a().lib.songs[0].synced.is_none() && a.said().contains(&at), "{code}: {}", a.said());
+        assert!(a.a().lib.songs[0].synced.is_none() && a.said().contains("127.0.0.1"), "{code}: {}", a.said());
         // nor is a login page a sheet
         sv.state().faults.pop();
         a.sync();

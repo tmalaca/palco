@@ -119,20 +119,19 @@ impl Library {
                 self.sets[*li].keys.insert(*id, k);
             }
         }
+        let norm = |t: &str| t.trim().to_lowercase();
+        // by the name of its file (OpenSong's way), then the songs just brought in, then any with that title
+        let mut titled: HashMap<String, u64> = HashMap::new();
+        if !imp.sets_by_title.is_empty() {
+            let files = imp.files.iter().filter_map(|(i, f)| Some((norm(f), *ids.get(*i)?)));
+            let brought = ids.iter().filter_map(|id| Some((norm(&song_title(&self.songs[*places.get(id)?])), *id)));
+            let all = self.songs.iter().map(|s| (norm(&song_title(s)), s.id));
+            for (t, id) in files.chain(brought).chain(all) {
+                titled.entry(t).or_insert(id);
+            }
+        }
         for (name, titles) in imp.sets_by_title {
-            let norm = |t: &str| t.trim().to_lowercase();
-            let songs = titles
-                .iter()
-                .filter_map(|t| {
-                    let want = norm(t);
-                    // by the name of its file (OpenSong's way), then the songs just brought in, then any with that title
-                    if let Some(id) = imp.files.iter().find(|(_, f)| norm(f) == want).and_then(|(i, _)| ids.get(*i)) {
-                        return Some(*id);
-                    }
-                    let found = |id: &u64| self.song(*id).map(|s| norm(&song_title(s)) == want).unwrap_or(false);
-                    ids.iter().copied().find(|id| found(id)).or_else(|| self.songs.iter().map(|s| s.id).find(|id| found(id)))
-                })
-                .collect();
+            let songs = titles.iter().filter_map(|t| titled.get(&norm(t)).copied()).collect();
             add_set(self, name, false, songs);
         }
         added

@@ -642,10 +642,10 @@ impl Library {
 
     /// `name`, or "name (2)"… if another set (other than `except`) has it.
     pub(crate) fn free_set_name(&self, base: &str, except: Option<usize>) -> String {
-        let taken = |n: &str| self.sets.iter().enumerate().any(|(i, s)| Some(i) != except && s.name == n);
+        let taken: std::collections::HashSet<&str> = self.sets.iter().enumerate().filter(|(i, _)| Some(*i) != except).map(|(_, s)| s.name.as_str()).collect();
         let mut name = base.to_string();
         let mut n = 1;
-        while taken(&name) {
+        while taken.contains(name.as_str()) {
             n += 1;
             name = format!("{base} ({n})");
         }

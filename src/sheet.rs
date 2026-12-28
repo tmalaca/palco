@@ -148,7 +148,7 @@ fn draw_pdf(pdf: &hayro::hayro_syntax::Pdf, page: usize, width: u32) -> Result<C
     let p = pages.get(page).ok_or(tr("página inexistente"))?;
     let (pw, ph) = p.render_dimensions();
     // keep the bitmap under ~4000 px either way
-    let scale = (width as f32 / pw.max(1.0)).clamp(0.2, 6.0).min(4000.0 / ph.max(1.0));
+    let scale = (width as f32 / pw.max(1.0)).clamp(0.2, 6.0).min(4000.0 / ph.max(1.0)).min(4000.0 / pw.max(1.0));
     let cache = RenderCache::new();
     let pix = hayro::render(
         p,

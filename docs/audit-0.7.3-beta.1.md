@@ -49,5 +49,5 @@ Bluetooth pedals, pinching, Android (battery, permissions, killed app, file pick
 - Files of a package that are too large to read are counted and said.
 - After changing the cloud folder, the first sync is by hand; opening the app does not start it.
 - "Black screen" sends nothing of the hidden slide to the projector page.
-- The Studio takes recordings up to 45 minutes; a picture of a document takes up to 60 pages.
+- The Studio takes recordings up to 30 minutes; a picture of a document takes up to 60 pages.
 - After the last song of a set, › stays there.

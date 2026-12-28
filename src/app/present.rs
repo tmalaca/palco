@@ -201,7 +201,7 @@ fn serve(door: super::nets::Port, page: String, shared: Arc<Mutex<String>>, stop
             let (shared, page) = (shared.clone(), page.clone());
             std::thread::spawn(move || {
                 let _visit = visit;
-                let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+                let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(1)));
                 let _ = c.set_write_timeout(Some(std::time::Duration::from_secs(3)));
                 let mut buf = [0u8; 2048];
                 let n = c.read(&mut buf).unwrap_or(0);

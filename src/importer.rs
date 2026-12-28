@@ -12,6 +12,7 @@
 //!   OpenSong `.osb`);
 //! - PDF chord charts (see `pdftext`).
 
+use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use std::io::Read;
 
@@ -251,7 +252,13 @@ pub fn pasted_songs(text: &str, convert: bool) -> Vec<Imported> {
 /// the PDF is a scan or music notation).
 pub fn from_bytes(name: &str, bytes: &[u8]) -> Imported {
     if is_zip(bytes) {
-        return from_zip(bytes);
+        let mut imp = from_zip(bytes);
+        // nobody has this many: each is compared with those of the library
+        let most = 3000;
+        imp.cut |= imp.sets.len().max(imp.sets_by_title.len()) > most;
+        imp.sets.truncate(most);
+        imp.sets_by_title.truncate(most);
+        return imp;
     }
     if is_pdf(bytes) {
         return Imported { songs: crate::pdftext::songs_from_pdf(bytes), ..Default::default() };
@@ -312,10 +319,12 @@ fn unzip(bytes: &[u8], left: &mut u64, deep: u32) -> Imported {
         // room, but only for the package that was picked
         let room = if deep == DEEPEST { left.saturating_mul(10) } else { *left };
         let mut rest = room;
-        let mut left_out = std::collections::HashSet::new();
+        let mut left_out = HashSet::new();
         let mut read = |path: &str| -> Option<Vec<u8>> {
             let mut f = z.by_name(&format!("{root}{path}")).ok()?;
-            let most = 200 << 20;
+            // a song's own text is kept; a PDF is read and let go
+            let low = path.to_lowercase();
+            let most = if low.ends_with(".pdf") || low.ends_with(".sqlite3") { 200 << 20 } else { 2 << 20 };
             let data = if f.size() > rest.min(most) { None } else { read_some(&mut f, most, &mut rest) };
             if data.is_none() {
                 left_out.insert(path.to_string());
@@ -325,7 +334,7 @@ fn unzip(bytes: &[u8], left: &mut u64, deep: u32) -> Imported {
         let got = read("OnSong.sqlite3").or_else(|| read(&name[root.len()..])).and_then(|db| onsong_database(db, &mut read));
         *left = left.saturating_sub(room - rest);
         if let Some(mut got) = got.filter(|g| !g.songs.is_empty()) {
-            got.left_out = left_out.len();
+            got.left_out += left_out.len();
             return got;
         }
     }
@@ -542,8 +551,8 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
     let songs = field(o, &["songs"])?.as_array()?;
     let mut imp = Imported::default();
     // song id -> index, and the folders each song is in
-    let mut ids: Vec<(String, usize)> = Vec::new();
-    let mut in_folders: Vec<(usize, Vec<String>)> = Vec::new();
+    let mut ids: HashMap<String, usize> = HashMap::new();
+    let mut in_folders: HashMap<String, Vec<usize>> = HashMap::new();
     for s in songs {
         let Some(s) = s.as_object() else { continue };
         if truthy(field(s, &["Deleted"])) {
@@ -605,7 +614,7 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
         let i = imp.songs.len();
         let id = text_of(field(s, &["Id", "id", "songId", "uuid"]));
         if !id.is_empty() {
-            ids.push((id, i));
+            ids.entry(id).or_insert(i);
         }
         let shift = shift_of(field(s, &["KeyShift"]));
         if shift != 0 {
@@ -616,12 +625,12 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
             imp.notes.push((i, notes));
         }
         let f = list_of(field(s, &["_folders", "folders"]));
-        if !f.is_empty() {
-            in_folders.push((i, f));
+        for f in f {
+            in_folders.entry(f).or_default().push(i);
         }
         imp.songs.push(crate::formats::import_text(&text));
     }
-    let song_index = |id: &str| ids.iter().find(|(k, _)| k == id).map(|(_, i)| *i);
+    let song_index = |id: &str| ids.get(id).copied();
     // sets and folders: their song lists (items with a song id, in their order), or a
     // separate table of links { set or folder id, song id, order }
     let lower = |k: &str| k.to_lowercase().replace('_', "");
@@ -644,6 +653,11 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
         }
     }
     links.sort_by(|a, b| a.3.total_cmp(&b.3));
+    // each list is given once, also when two sets say they are the same
+    let mut links_of: HashMap<(String, String), Vec<(String, f64)>> = HashMap::new();
+    for (kind, owner, song, order) in links {
+        links_of.entry((kind, owner)).or_default().push((song, order));
+    }
     for (key, folder) in [("sets", false), ("folders", true)] {
         let Some(list) = field(o, &[key]).and_then(|v| v.as_array()) else { continue };
         for set in list {
@@ -658,11 +672,9 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
             let own = text_of(field(details, &["Id", "id"]));
             // (order, song index, semitones)
             let mut items: Vec<(f64, usize, i32)> = Vec::new();
-            for (kind, owner, song, order) in &links {
-                if kind == key && !own.is_empty() && *owner == own {
-                    if let Some(i) = song_index(song) {
-                        items.push((*order, i, 0));
-                    }
+            for (song, order) in links_of.remove(&(key.to_string(), own.clone())).filter(|_| !own.is_empty()).unwrap_or_default() {
+                if let Some(i) = song_index(&song) {
+                    items.push((order, i, 0));
                 }
             }
             for (k, v) in outer.iter() {
@@ -689,9 +701,10 @@ pub fn songbookpro_json(t: &str) -> Option<Imported> {
             }
             // folders: songs that name this folder
             if folder && !own.is_empty() {
-                for (i, fs) in &in_folders {
-                    if fs.contains(&own) && !items.iter().any(|x| x.1 == *i) {
-                        items.push((items.len() as f64 + 1e6, *i, 0));
+                let mut seen: HashSet<usize> = items.iter().map(|x| x.1).collect();
+                for i in in_folders.remove(&own).unwrap_or_default() {
+                    if seen.insert(i) {
+                        items.push((items.len() as f64 + 1e6, i, 0));
                     }
                 }
             }
@@ -740,11 +753,12 @@ fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMu
     let end = std::time::Instant::now() + time;
     c.progress_handler(10_000, Some(move || std::time::Instant::now() > end)).ok()?;
     c.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, 50 << 20).ok()?;
+    c.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 100).ok()?;
     let room = std::cell::Cell::new(200usize << 20);
     // a query that did not reach its end
     let cut = std::cell::Cell::new(false);
     let plain = |table: &str| {
-        let sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%'";
+        let sql = "SELECT 1 FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name = ?1 COLLATE NOCASE";
         c.query_row(sql, [table], |_| Ok(())).is_ok()
     };
     // columns differ between versions (and iPad / Android): ask for the ones there
@@ -776,7 +790,10 @@ fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMu
     let flag = |s: &str| !s.is_empty() && s != "0";
     let mut imp = Imported::default();
     // song id -> (index, key)
-    let mut ids: Vec<(String, usize, String)> = Vec::new();
+    let mut ids: HashMap<String, (usize, String)> = HashMap::new();
+    // what may still be kept of the songs' own files, and the PDFs already read
+    let mut keep = 100usize << 20;
+    let mut pdfs: HashMap<String, String> = HashMap::new();
     let song_rows = rows(&select("Song", &["ID", "title", "byline", "content", "key", "capo", "tempo", "transpose", "deleted", "loaned", "usefile", "filepath"]), 12);
     // the whole database before any of the songs' files, which take their own time
     let mut sets = rows(&select("SongSet", &["ID", "title", "orderIndex"]), 3);
@@ -795,15 +812,24 @@ fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMu
             // the file, by its path in the library folder (or under Songs/, or by its name)
             let name = filepath.rsplit('/').next().unwrap_or(filepath);
             let tail = filepath.find("Songs/").map(|i| &filepath[i..]).unwrap_or(filepath);
-            let data = read(filepath.trim_start_matches('/')).or_else(|| read(tail)).or_else(|| read(&format!("Songs/{name}")));
-            if let Some(data) = data {
-                if is_pdf(&data) {
-                    if let Some(s) = crate::pdftext::songs_from_pdf(&data).into_iter().next() {
-                        text = s;
-                    }
-                } else if !is_zip(&data) {
-                    text = decode_text(&data).replace("\r\n", "\n");
+            let known = pdfs.get(filepath).cloned();
+            let data = if known.is_some() { None } else { read(filepath.trim_start_matches('/')).or_else(|| read(tail)).or_else(|| read(&format!("Songs/{name}"))) };
+            let got = match data {
+                Some(data) if is_pdf(&data) => {
+                    let s = crate::pdftext::songs_from_pdf(&data).into_iter().next().unwrap_or_default();
+                    pdfs.insert(filepath.to_string(), s.clone());
+                    Some(s)
                 }
+                Some(data) if !is_zip(&data) => Some(decode_text(&data).replace("\r\n", "\n")),
+                _ => known,
+            };
+            match got {
+                Some(s) if s.len() > keep => imp.left_out += 1,
+                Some(s) if !s.is_empty() => {
+                    keep -= s.len();
+                    text = s;
+                }
+                _ => {}
             }
         }
         if title.is_empty() && text.trim().is_empty() {
@@ -837,9 +863,17 @@ fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMu
         if shift != 0 {
             imp.shifts.push((i, shift));
         }
-        ids.push((id.clone(), i, key.to_string()));
+        ids.entry(id.clone()).or_insert_with(|| (i, key.to_string()));
     }
-    let song = |id: &str| ids.iter().find(|(k, _, _)| k == id);
+    // what is in each set and book; each is given once, also when two say they are the same
+    let mut items_of: HashMap<&str, Vec<(usize, &Vec<String>)>> = HashMap::new();
+    for (n, it) in items.iter().enumerate() {
+        items_of.entry(&it[0]).or_default().push((n, it));
+    }
+    let mut links_of: HashMap<&str, Vec<&str>> = HashMap::new();
+    for l in &links {
+        links_of.entry(&l[0]).or_default().push(&l[1]);
+    }
     // semitones between two keys, -5…6
     let steps = |from: &str, to: &str| -> i32 {
         let root = |k: &str| crate::chords::ChordInfo::from_name(k.trim()).map(|c| c.root);
@@ -865,8 +899,8 @@ fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMu
         }
         let set_i = imp.sets.len();
         let mut list: Vec<(f64, usize, i32)> = Vec::new();
-        for (n, it) in items.iter().enumerate().filter(|(_, it)| it[0] == s[0]) {
-            let Some((_, i, key)) = song(&it[1]) else { continue };
+        for (n, it) in items_of.remove(s[0].as_str()).unwrap_or_default() {
+            let Some((i, key)) = ids.get(&it[1]) else { continue };
             let shift = match it[3].trim().parse::<f64>() {
                 Ok(t) => t.round() as i32,
                 Err(_) if !it[4].trim().is_empty() && !key.is_empty() => steps(key, &it[4]),
@@ -888,14 +922,8 @@ fn onsong_within(time: std::time::Duration, mut db: Vec<u8>, read: &mut dyn FnMu
         if b[1].trim().is_empty() || flag(&b[2]) {
             continue;
         }
-        let mut members: Vec<usize> = Vec::new();
-        for l in links.iter().filter(|l| l[0] == b[0]) {
-            if let Some((_, i, _)) = song(&l[1]) {
-                if !members.contains(i) {
-                    members.push(*i);
-                }
-            }
-        }
+        let mut seen = HashSet::new();
+        let members = links_of.remove(b[0].as_str()).unwrap_or_default().into_iter().filter_map(|l| Some(ids.get(l)?.0)).filter(|i| seen.insert(*i)).collect();
         imp.sets.push((b[1].trim().to_string(), true, members));
     }
     Some(imp)
@@ -924,7 +952,7 @@ pub fn opensong_set(t: &str) -> Option<(String, Vec<String>)> {
     let mut titles = Vec::new();
     let mut rest = &t[head_end..];
     while let Some(k) = rest.find("<slide_group") {
-        let end = rest[k..].find('>').map(|e| e + k).unwrap_or(rest.len() - 1);
+        let Some(end) = rest[k..].find('>').map(|e| e + k) else { break };
         let tag = &rest[k..=end];
         if attr(tag, "type").as_deref() == Some("song") {
             if let Some(n) = attr(tag, "name") {
@@ -1162,6 +1190,39 @@ mod tests {
         let whole = onsong_database(many, &mut |_| None).unwrap();
         assert!(!whole.cut && whole.songs.len() == 20_000);
         assert_eq!(songs(made("CREATE TABLE song (ID TEXT, title TEXT, content TEXT); INSERT INTO song VALUES ('a', 'Um', 'la');")), 1);
+    }
+
+    /// Small files from anybody that used to hold the app or its memory.
+    #[test]
+    fn hostile_onsong_databases_are_read_at_once() {
+        let made = |sql: &str| {
+            let mut c = rusqlite::Connection::open_in_memory().unwrap();
+            c.execute_batch(sql).unwrap();
+            c.serialize("main").unwrap().to_vec()
+        };
+        let many = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 5000)";
+        let t = std::time::Instant::now();
+        // hundreds of sets that say they are the same one, and items of the last song
+        let db = made(&format!(
+            "CREATE TABLE Song (ID TEXT, title TEXT, content TEXT); {many} INSERT INTO Song SELECT i, 'x', 'la' FROM n;
+             CREATE TABLE SongSet (ID TEXT, title TEXT); {many} INSERT INTO SongSet SELECT 's', 'x' FROM n LIMIT 300;
+             CREATE TABLE SongSetItem (setID TEXT, songID TEXT); {many} INSERT INTO SongSetItem SELECT 's', '5000' FROM n;"
+        ));
+        let imp = onsong_database(db, &mut |_| None).unwrap();
+        assert_eq!((imp.sets.len(), imp.sets.iter().map(|s| s.2.len()).sum::<usize>()), (300, 5000));
+        // a table of another kind, however it is written
+        let db = made("CREATE TABLE v (ID TEXT, title TEXT, content TEXT); CREATE  VIRTUAL TABLE Song USING fts5(ID, title, content, content='v', content_rowid='rowid'); INSERT INTO v VALUES ('a', 'Um', 'la');");
+        assert!(onsong_database(db, &mut |_| None).unwrap().songs.is_empty());
+        assert!(t.elapsed().as_secs_f32() < 4.0, "{:?}", t.elapsed());
+        // the same big file for many songs
+        let db = made("CREATE TABLE Song (ID TEXT, title TEXT, usefile INTEGER, filepath TEXT); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 12) INSERT INTO Song SELECT i, 'x', 1, 'Songs/a.txt' FROM n;");
+        let imp = onsong_database(db, &mut |_| Some(vec![b'a'; 30 << 20])).unwrap();
+        assert_eq!((imp.songs.len(), imp.left_out), (12, 9));
+    }
+
+    #[test]
+    fn an_opensong_set_cut_in_the_middle_is_read_so_far() {
+        assert_eq!(opensong_set("<set name=\"a\"><slide_group type=\"song\" name=\"Um\"/><slide_group é"), Some(("a".into(), vec!["Um".into()])));
     }
 
     /// Reading hundreds of PDFs takes longer than the database may: the sets come all the same.

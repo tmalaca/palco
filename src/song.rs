@@ -215,7 +215,9 @@ fn apply_meta(meta: &mut Meta, k: &str, v: &str) -> bool {
         "title" | "t" => meta.title = v.to_string(),
         "keywords" | "tags" | "etiquetas" => {
             for t in v.split([',', ';']).map(str::trim).filter(|t| !t.is_empty()) {
-                if !meta.tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
+                // (each is compared with the ones before: not without end)
+                let same = |x: &String| x.chars().flat_map(char::to_lowercase).eq(t.chars().flat_map(char::to_lowercase));
+                if meta.tags.len() < 300 && !meta.tags.iter().any(same) {
                     meta.tags.push(t.to_string());
                 }
             }

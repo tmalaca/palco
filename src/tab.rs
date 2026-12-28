@@ -197,8 +197,12 @@ mod tests {
     #[test]
     fn a_text_full_of_one_mark_is_read_at_once() {
         let marks = ["{sog}", "{sot}", "{eot}", "{soc}", "{c: x}", "{meta: title x}", "{title x}", "{comment: Verso}", "|--3--|", "[Am]", "[C] [G]", "Verso 1:", "a:", "Am C", "{sot}\n|-3-|", "{sot}\n[Am]", "{sog}\nla", "[", "{", "&red:", "*a", "Key: G", "---", "1a"];
-        for m in marks {
-            let text = format!("T\n{}", format!("{m}\n").repeat(100_000 / (m.len() + 1)));
+        // and what is different in each: tags, details, parts, chords
+        let each = |f: fn(usize) -> String| (0..12_000).map(f).collect::<String>();
+        let different = [each(|n| format!("Tags: {n}\n")), format!("Tags: {}\n", each(|n| format!("{n},"))), each(|n| format!("campo{n}: x\n")), each(|n| format!("{{x{n}: y}}\n")), each(|n| format!("Verso {n}:\n[C{n}]la\n"))];
+        let texts = marks.iter().map(|m| format!("{m}\n").repeat(100_000 / (m.len() + 1))).chain(different);
+        for text in texts.map(|t| format!("T\n{t}")) {
+            let m: String = text.chars().skip(2).take(20).collect();
             let t = std::time::Instant::now();
             parse(&text);
             assert!(t.elapsed().as_secs_f32() < 2.0, "{m}: {:?}", t.elapsed());

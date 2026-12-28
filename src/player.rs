@@ -448,6 +448,10 @@ pub fn open_source(path: &Path, out_rate: u32) -> Result<(Source, f32), String> 
     let format = probed.format;
     let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or(tr("sem som no ficheiro"))?;
     let rate = track.codec_params.sample_rate.unwrap_or(44_100);
+    // (a few bytes that say "1 Hz" would become hours)
+    if !(4_000..=768_000).contains(&rate) {
+        return Err(crate::tf!("formato não reconhecido: {e}", e = format!("{rate} Hz")));
+    }
     let total = track.codec_params.n_frames.map(|n| n as f32 / rate as f32).unwrap_or(0.0);
     let decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(|e| crate::tf!("formato não reconhecido: {e}"))?;
     let id = track.id;
