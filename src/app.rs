@@ -38,6 +38,8 @@ use bars::{PILL_H, PILL_W};
 use turning::Autoscroll;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_devices;
 
 use crate::i18n::tr;
 use crate::library::{self, ChordPosition, Library, SongSet, SortBy};

@@ -8,13 +8,41 @@ use super::panels::primary_button;
 use super::*;
 use crate::lan::{self, Base, Door, Hello, Reply};
 use std::collections::{BTreeMap, HashMap};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Files = HashMap<String, PathBuf>;
+
+/// Who comes in has this long to give the code, or the others wait for nothing.
+const KNOCK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+
+/// A connection that ends if the code is not there in time, however slowly it comes.
+struct Visitor<'a> {
+    sock: TcpStream,
+    until: &'a std::cell::Cell<Option<Instant>>,
+}
+
+impl Read for Visitor<'_> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        if self.until.get().is_some_and(|t| Instant::now() > t) {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.sock.read(b)
+    }
+}
+
+impl Write for Visitor<'_> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.sock.write(b)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.sock.flush()
+    }
+}
 
 /// A tablet that gave the right code, and where the answer goes.
 pub(crate) struct Request {
@@ -24,11 +52,13 @@ pub(crate) struct Request {
 }
 
 /// The computer while it answers: dropped, it stops.
-struct Server {
+pub(super) struct Server {
     code: Arc<Mutex<String>>,
     stop: Arc<AtomicBool>,
     wrong: Arc<AtomicU32>,
     requests: Receiver<Request>,
+    /// who is being answered now
+    pub(super) line: Arc<Mutex<Option<TcpStream>>>,
     /// a tablet's files have just arrived
     files_in: Arc<AtomicBool>,
 }
@@ -36,11 +66,14 @@ struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(s) = self.line.lock().ok().and_then(|mut l| l.take()) {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
     }
 }
 
 /// A sync asked by this device: the answer, and what had been sent.
-struct Visit {
+pub(super) struct Visit {
     addr: String,
     sent: Base,
     answer: Receiver<Result<(String, Reply), String>>,
@@ -49,9 +82,9 @@ struct Visit {
 #[derive(Default)]
 pub(crate) struct SyncState {
     started: bool,
-    server: Option<Server>,
-    server_error: String,
-    visit: Option<Visit>,
+    pub(super) server: Option<Server>,
+    pub(super) server_error: String,
+    pub(super) visit: Option<Visit>,
     pub status: String,
     pub addr_text: String,
     pub code_text: String,
@@ -73,7 +106,7 @@ fn new_code() -> String {
 
 /// Computer: answer tablets, one at a time, and announce itself every 2 s.
 fn start_server(port: u16, device: String, name: String, code: String, ctx: egui::Context, files_dir: PathBuf) -> Result<Server, String> {
-    let listener = TcpListener::bind(("0.0.0.0", port)).map_err(|e| crate::tf!("porta {port} ocupada: {e}"))?;
+    let listener = nets::listen(port)?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let (tx, requests) = channel();
     let (stop, wrong) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
@@ -82,16 +115,24 @@ fn start_server(port: u16, device: String, name: String, code: String, ctx: egui
     let right = code.clone();
     let files_in = Arc::new(AtomicBool::new(false));
     let arrived = files_in.clone();
+    let line = Arc::new(Mutex::new(None));
+    let talking = line.clone();
     std::thread::spawn(move || {
         while !stopped.load(Ordering::Relaxed) && tries.load(Ordering::Relaxed) < lan::MAX_WRONG {
-            let Ok((mut sock, _)) = listener.accept() else {
-                std::thread::sleep(Duration::from_millis(200));
+            let Ok((sock, _)) = listener.accept() else {
+                std::thread::sleep(nets::LOOK);
                 continue;
             };
-            let ready = sock.set_nonblocking(false).and_then(|_| sock.set_read_timeout(Some(Duration::from_secs(20)))).and_then(|_| sock.set_write_timeout(Some(Duration::from_secs(20))));
-            if ready.is_err() {
-                continue;
+            let ready = sock.set_nonblocking(false).and_then(|_| sock.set_read_timeout(Some(KNOCK))).and_then(|_| sock.set_write_timeout(Some(Duration::from_secs(20))));
+            let Ok(handle) = ready.and_then(|_| sock.try_clone()) else { continue };
+            if let Ok(mut l) = talking.lock() {
+                *l = sock.try_clone().ok();
             }
+            if stopped.load(Ordering::Relaxed) {
+                break; // turned off just now
+            }
+            let until = std::cell::Cell::new(Some(Instant::now() + KNOCK));
+            let mut visitor = Visitor { sock, until: &until };
             let given = std::cell::RefCell::new(String::new());
             let ask = |hello: Hello| {
                 let (atx, arx) = channel();
@@ -99,10 +140,19 @@ fn start_server(port: u16, device: String, name: String, code: String, ctx: egui
                 ctx.request_repaint();
                 arx.recv_timeout(Duration::from_secs(60)).ok()
             };
-            match lan::serve(&mut sock, &device, &files_dir, |c| {
+            let end = lan::serve(&mut visitor, &device, &files_dir, |c| {
                 given.replace(c.into());
-                right.lock().is_ok_and(|code| c == *code)
-            }, ask) {
+                let fits = right.lock().is_ok_and(|code| c == *code);
+                if fits {
+                    until.set(None);
+                    let _ = handle.set_read_timeout(Some(Duration::from_secs(20)));
+                }
+                fits
+            }, ask);
+            if let Ok(mut l) = talking.lock() {
+                *l = None;
+            }
+            match end {
                 Ok(Door::WrongCode) => {
                     tries.fetch_add(1, Ordering::Relaxed);
                     ctx.request_repaint();
@@ -125,24 +175,31 @@ fn start_server(port: u16, device: String, name: String, code: String, ctx: egui
             std::thread::sleep(Duration::from_secs(2));
         }
     });
-    Ok(Server { code, stop, wrong, requests, files_in })
+    Ok(Server { code, stop, wrong, requests, line, files_in })
+}
+
+/// What went wrong on the way, in the person's words.
+fn line_error(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        UnexpectedEof | ConnectionReset | ConnectionAborted | BrokenPipe | NotConnected | TimedOut | WouldBlock => tr("a ligação caiu").into(),
+        _ => e.to_string(),
+    }
 }
 
 /// Tablet: send the library, take the joined one and the missing files.
-fn start_client(addr: String, code: String, hello: Hello, bases: BTreeMap<String, Base>, files: Files, dir: PathBuf, ctx: egui::Context) -> Receiver<Result<(String, Reply), String>> {
+fn start_client(target: String, code: String, hello: Hello, bases: BTreeMap<String, Base>, files: Files, dir: PathBuf, ctx: egui::Context) -> Receiver<Result<(String, Reply), String>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let run = || -> Result<(String, Reply), String> {
-            let target = if addr.contains(':') { addr.clone() } else { format!("{addr}:{}", lan::PORT) };
-            let a = target.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or_else(|| tr("endereço inválido").to_string())?;
-            let mut s = TcpStream::connect_timeout(&a, Duration::from_secs(5)).map_err(|_| crate::tf!("não foi possível ligar a {target}"))?;
+            let mut s = nets::call(&target, Duration::from_secs(5)).map_err(|_| crate::tf!("não foi possível ligar a {target}"))?;
             s.set_read_timeout(Some(Duration::from_secs(90))).map_err(|e| e.to_string())?;
             s.set_write_timeout(Some(Duration::from_secs(90))).map_err(|e| e.to_string())?;
             let _ = s.set_nodelay(true);
             lan::visit(&mut s, &code, hello, &bases, &files, &dir).map_err(|e| match e {
                 Ok(Door::OtherVersion) => tr("as duas apps têm versões diferentes; atualize as duas").into(),
                 Ok(_) => tr("código errado").into(),
-                Err(e) => e.to_string(),
+                Err(e) => line_error(&e),
             })
         };
         let _ = tx.send(run());
@@ -222,7 +279,7 @@ impl PalcoApp {
         let code = self.lib.settings.lan_code.clone();
         self.sync.server_error.clear();
         let device = self.lan_device();
-        self.sync.server = match start_server(lan::PORT, device, device_name(&self.lib), code, ctx.clone(), self.files_dir()) {
+        self.sync.server = match start_server(self.conn.ports.sync, device, device_name(&self.lib), code, ctx.clone(), self.files_dir()) {
             Ok(s) => Some(s),
             Err(e) => {
                 self.sync.server_error = e;
@@ -278,9 +335,12 @@ impl PalcoApp {
             return;
         }
         let files = lan::local_files(&self.lib);
-        let hello = Hello { name: device_name(&self.lib), base: Base::default(), lib: lan::outgoing(&self.lib), have: files.keys().cloned().collect(), audio: crate::sync::KEEPS_AUDIO };
+        // what came before a line was cut is there, though no song has it yet
+        let here = std::fs::read_dir(self.files_dir()).into_iter().flatten().flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|n| !n.starts_with('.'));
+        let have = files.keys().cloned().chain(here).collect();
+        let hello = Hello { name: device_name(&self.lib), base: Base::default(), lib: lan::outgoing(&self.lib), have, audio: crate::sync::KEEPS_AUDIO };
         self.sync.status = crate::tf!("A sincronizar com {addr}…");
-        let answer = start_client(addr.clone(), self.sync.code_text.clone(), hello, self.lib.lan_bases.clone(), files, self.files_dir(), ctx.clone());
+        let answer = start_client(nets::with_port(&addr, self.conn.ports.sync), self.sync.code_text.clone(), hello, self.lib.lan_bases.clone(), files, self.files_dir(), ctx.clone());
         self.sync.visit = Some(Visit { addr, sent: Base::of(&self.lib), answer });
     }
 
@@ -433,6 +493,7 @@ impl PalcoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
 
     /// Two apps over a real socket: songs and a file each way, then a wrong code too many.
     #[test]

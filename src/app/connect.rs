@@ -39,6 +39,7 @@ pub struct BandState {
 
 #[derive(Default)]
 pub(crate) struct ConnState {
+    pub(super) ports: super::nets::Ports,
     // band
     pub role: u8, // 0 off, 1 leader, 2 follower
     pub leader: Option<Leader>,
@@ -72,7 +73,7 @@ pub(crate) struct ConnState {
     pub midi_learn: u8, // 0 no, 1 next, 2 previous
     pub midi_last: String,
     // cloud
-    cloud_rx: Option<Receiver<Result<CloudDone, String>>>,
+    pub(super) cloud_rx: Option<Receiver<Result<CloudDone, String>>>,
     pub cloud_status: String,
     /// what the person should know about the last sync (changes made on two devices)
     pub cloud_note: String,

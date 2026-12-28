@@ -3,7 +3,7 @@
 
 use super::connect::{ConnState, BEACON_PORT};
 use super::*;
-use std::net::{Ipv4Addr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,9 @@ fn networks() -> Vec<Net> {
 /// often the wrong one (VirtualBox's, or the Wi-Fi when the tablet is on the USB cable), so it
 /// is sent from every address this device has, to that network's own broadcast address.
 pub(super) fn announce(msg: &str, port: u16) {
+    if cfg!(test) {
+        return; // the tests stay on this computer
+    }
     let send = |from: Ipv4Addr, to: Ipv4Addr| {
         if let Ok(s) = UdpSocket::bind((from, 0)) {
             let _ = s.set_broadcast(true);
@@ -63,6 +66,54 @@ pub(super) fn announce(msg: &str, port: u16) {
     for n in networks() {
         send(n.ip, Ipv4Addr::BROADCAST);
         send(n.ip, n.broadcast());
+    }
+}
+
+/// Where this device waits for others, and finds them when an address does not say.
+#[derive(Clone, Copy)]
+pub(super) struct Ports {
+    pub band: u16,
+    pub sync: u16,
+    pub screen: u16,
+}
+
+impl Default for Ports {
+    fn default() -> Self {
+        Ports { band: super::connect::LINK_PORT, sync: crate::lan::PORT, screen: super::present::PRESENT_PORT }
+    }
+}
+
+/// "192.168.1.20" with `port`; an address that names one keeps it.
+pub(super) fn with_port(addr: &str, port: u16) -> String {
+    if addr.contains(':') { addr.to_string() } else { format!("{addr}:{port}") }
+}
+
+/// Connect to `target` ("address:port"), at whichever of its addresses answers: a name may
+/// have several, and the first is often the IPv6 one, where Palco does not listen.
+pub(super) fn call(target: &str, patience: Duration) -> std::io::Result<TcpStream> {
+    let mut last = std::io::ErrorKind::AddrNotAvailable.into();
+    for a in target.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&a, patience) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// How often the threads that wait for somebody look again (the tests are in a hurry).
+pub(super) const LOOK: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 200 });
+
+/// Wait for other devices at `port`. Turned off and on again, the port takes a moment to
+/// be free.
+pub(super) fn listen(port: u16) -> Result<TcpListener, String> {
+    let on = if cfg!(test) { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
+    let end = Instant::now() + Duration::from_millis(600);
+    loop {
+        match TcpListener::bind((on, port)) {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            r => return r.map_err(|e| crate::tf!("porta {port} ocupada: {e}")),
+        }
     }
 }
 
@@ -129,22 +180,29 @@ pub(super) fn device_label(name: &str, addr: &str, usb: bool) -> String {
     }
 }
 
+/// What an announcement says: whether it is a sync computer (or a leader), its name and its
+/// address. Anybody on the network can send one.
+fn announced(msg: &[u8], from: IpAddr) -> Option<(bool, String, String)> {
+    let msg = String::from_utf8_lossy(msg);
+    let mut it = msg.splitn(3, ' ');
+    let computer = match it.next() {
+        Some("PALCO1") => false,
+        Some(crate::lan::BEACON) => true,
+        _ => return None,
+    };
+    let port = it.next()?.parse::<u16>().ok()?;
+    let name: String = it.next().unwrap_or(tr("Líder")).chars().filter(|c| !c.is_control()).take(40).collect();
+    Some((computer, name, format!("{from}:{port}")))
+}
+
 /// Listen for leaders' and sync computers' announcements.
 fn listen_beacons(leaders: Found, syncs: Found, ctx: egui::Context) {
     std::thread::spawn(move || {
         let Ok(sock) = UdpSocket::bind(("0.0.0.0", BEACON_PORT)) else { return };
         let mut buf = [0u8; 512];
         while let Ok((n, from)) = sock.recv_from(&mut buf) {
-            let msg = String::from_utf8_lossy(&buf[..n]).to_string();
-            let mut it = msg.splitn(3, ' ');
-            let list = match it.next() {
-                Some("PALCO1") => &leaders,
-                Some(crate::lan::BEACON) => &syncs,
-                _ => continue,
-            };
-            let Some(port) = it.next().and_then(|p| p.parse::<u16>().ok()) else { continue };
-            let name = it.next().unwrap_or(tr("Líder")).to_string();
-            let addr = format!("{}:{port}", from.ip());
+            let Some((computer, name, addr)) = announced(&buf[..n], from.ip()) else { continue };
+            let list = if computer { &syncs } else { &leaders };
             if list.lock().is_ok_and(|mut l| heard(&mut l, name, addr, Instant::now())) {
                 ctx.request_repaint();
             }
@@ -206,6 +264,20 @@ mod tests {
         let list: Vec<_> = on_list(found.to_vec(), &nets).into_iter().map(|(_, a, u)| (a, u)).collect();
         assert_eq!(list, [("10.54.9.9:48732".to_string(), true), ("192.168.1.98:48732".to_string(), false)]);
         assert!(usb_name("rndis0") && usb_name("ncm0") && !usb_name("wlan0"));
+    }
+
+    #[test]
+    fn announcements_are_read_with_care() {
+        let from = IpAddr::from([10, 0, 0, 2]);
+        let read = |m: &str| announced(m.as_bytes(), from);
+        assert_eq!(read("PALCO1 48731 Teclas da Ana"), Some((false, "Teclas da Ana".into(), "10.0.0.2:48731".into())));
+        assert_eq!(read("PALCOBETASYNC 48735 PC"), Some((true, "PC".into(), "10.0.0.2:48735".into())));
+        for bad in ["", "PALCO1", "PALCO1 x PC", "PALCO1 99999 PC", "PALCOSYNC 1 PC"] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
+        let long = read(&format!("PALCO1 1 a\nb{}", "é".repeat(400))).unwrap().1;
+        assert!(long.starts_with("ab") && long.chars().count() == 40);
+        assert!(announced(&[0xFF; 512], from).is_none());
     }
 
     #[test]
