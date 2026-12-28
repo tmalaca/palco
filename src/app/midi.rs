@@ -135,7 +135,8 @@ impl Waiting {
 impl PalcoApp {
     /// The instruments being opened, and the song's messages when they are.
     pub(super) fn midi_tick(&mut self, now: f64) {
-        if self.desk.mode != desk::Mode::Home && self.conn.midi_due.take().is_some_and(|id| self.current == Some(id)) {
+        // nor while the person chooses another one in the list
+        if self.desk.mode != desk::Mode::Home && !self.songs_open && self.conn.midi_due.take().is_some_and(|id| self.current == Some(id)) {
             if let Some(song) = self.current_song() {
                 self.midi_song_opened(&song, now);
             }
@@ -410,6 +411,27 @@ mod tests {
         h.state_mut().desk.mode = desk::Mode::Read;
         h.run_steps(3);
         assert_eq!(h.state().conn.midi_sent, [[0xC0, 4]], "sent once, when it is seen");
+    }
+
+    /// From the home screen to the list, to choose another song.
+    #[test]
+    fn the_song_behind_the_list_waits_too() {
+        let mut h = crate::app::tests::app();
+        let a = h.state_mut();
+        a.shot_mode = false;
+        h.run_steps(2);
+        let a = h.state_mut();
+        a.lib.settings.midi_songs = true;
+        a.conn.midi_started = true;
+        a.lib.songs[0].text = "Song\nMIDI: PC5\n".into();
+        a.current = Some(a.lib.songs[0].id);
+        a.conn.midi_due = a.current;
+        (a.desk.mode, a.songs_open) = (desk::Mode::Read, true);
+        a.midi_tick(1.0);
+        assert!(a.conn.midi_sent.is_empty());
+        a.songs_open = false;
+        a.midi_tick(2.0);
+        assert_eq!(a.conn.midi_sent, [[0xC0, 4]]);
     }
 
     #[test]

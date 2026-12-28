@@ -289,6 +289,59 @@ fn a_library_nobody_can_lock_is_only_looked_at() {
     assert_eq!(std::fs::read(d.library()).unwrap(), before);
 }
 
+/// The app on a library nobody can lock.
+fn only_look(d: &Folder) -> App {
+    let launch = Launch { data_dir: Some(d.0.join("dados")), export_dir: Some(d.export()), login_file: None, screenshot: None, open: None, files: Vec::new(), unlocked: Some("no locks".into()) };
+    let mut h = Harness::builder().with_size(PHONE).build_eframe(|cc| PalcoApp::new(cc, launch));
+    h.run_steps(4);
+    h.state_mut().notice = None;
+    h.state_mut().ask_language = false;
+    h.state_mut().lib.settings.language = crate::i18n::PORTUGUESE;
+    h
+}
+
+/// The library on the disk goes on naming the file, and another Palco may be using it.
+#[test]
+fn only_looking_removes_no_attachment() {
+    let d = Folder::new();
+    std::fs::create_dir_all(d.library().parent().unwrap()).unwrap();
+    let file = d.0.join("dados/anexos/um.pdf");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "pdf").unwrap();
+    let mut mine = Library::default();
+    let id = mine.add_song("Minha\n".into());
+    mine.song_mut(id).unwrap().files.push(crate::song::Attachment { name: "um.pdf".into(), path: file.to_string_lossy().into_owned(), kind: crate::sheet::FileKind::Pdf });
+    crate::storage::save(&mine, &d.library()).unwrap();
+    let mut h = only_look(&d);
+    h.state_mut().open_song(id, 1.0);
+    h.state_mut().panel = Some(Panel::Attachments);
+    h.run_steps(4);
+    tap(&mut h, "Tirar");
+    tap(&mut h, "Apagar?");
+    assert!(h.state().lib.songs[0].files.is_empty(), "taken off on the screen");
+    assert!(file.is_file());
+}
+
+/// The library is damaged, or another Palco is between its two renames: the version before
+/// may allow what was taken back since.
+#[test]
+fn only_looking_allows_nothing() {
+    let d = Folder::new();
+    std::fs::create_dir_all(d.library().parent().unwrap()).unwrap();
+    let mut mine = Library::default();
+    mine.add_song("Minha\n".into());
+    let s = &mut mine.settings;
+    (s.lan_serve, s.lan_code, s.midi_songs, s.midi_sysex) = (true, "123456".into(), true, true);
+    crate::storage::save(&mine, &d.library()).unwrap();
+    mine.settings.clear_lan();
+    crate::storage::save(&mine, &d.library()).unwrap();
+    std::fs::write(d.library(), "bad").unwrap();
+    let h = only_look(&d);
+    let s = &h.state().lib.settings;
+    assert_eq!(h.state().lib.songs[0].text, "Minha\n");
+    assert!(!s.lan_serve && s.lan_code.is_empty() && !s.midi_songs && !s.midi_sysex);
+}
+
 /// beta.1 kept what each computer had seen with the songs. Without it, the next sync would
 /// take a song changed only on this tablet for one changed on both sides.
 #[test]
@@ -1525,4 +1578,62 @@ fn failed_draft_flush_blocks_back_and_preserves_the_last_copy() {
     killed(h);
     let h = start(&d, None, PHONE);
     assert!(h.state().lib.songs.iter().any(|s| s.text == "Last version\n"));
+}
+
+/// Neither the draft nor the library fits: "Guardar" never says it is saved, and another song
+/// does not take the place of the one that is only in memory.
+#[test]
+fn a_song_only_in_memory_is_not_called_saved_nor_replaced() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), PHONE);
+    tap(&mut h, "Português");
+    let a = h.state_mut();
+    a.begin_edit(None);
+    a.editor_text = "Only here\n".into();
+    let blocked = [d.library().with_file_name("rascunho.tmp"), d.library().with_extension("tmp")];
+    for p in &blocked {
+        std::fs::create_dir(p).unwrap();
+    }
+    for at in [2.0, 3.0] {
+        assert!(!a.save_editor(at), "at {at}");
+        assert!(a.notice.take().is_some());
+        assert!(a.toast.as_ref().is_none_or(|t| t.0 != "Música guardada"), "{:?}", a.toast);
+    }
+    assert!(a.back(&egui::Context::default(), 4.0) && a.panel.is_none(), "leaving works");
+    a.begin_edit(None);
+    assert!(a.panel != Some(Panel::Editor) && a.notice.is_some());
+    for p in &blocked {
+        std::fs::remove_dir(p).unwrap();
+    }
+    a.save_now().unwrap();
+    assert!(Library::load(&d.library()).unwrap().songs.iter().any(|s| s.text == "Only here\n"));
+}
+
+/// The window could not close: what was written until then went to the library, still unsaved.
+#[test]
+fn cancelling_after_a_refused_close_gives_up_only_what_came_later() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), DESKTOP);
+    h.state_mut().ask_language = false;
+    h.run_steps(8);
+    h.state_mut().begin_edit(None);
+    h.state_mut().editor_text = "Before\n".into();
+    let blocked = d.library().with_extension("tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(held_open(&mut h));
+    let a = h.state_mut();
+    let ctx = egui::Context::default();
+    a.editor_text += "later\n";
+    a.keep_draft_file(&ctx, 1e6);
+    a.give_up_draft(1e6 + 0.1);
+    a.panel = None;
+    a.keep_draft_file(&ctx, 1e6 + 0.2);
+    killed(h);
+    // recovered, and killed again before the disk is back
+    let h = start(&d, None, DESKTOP);
+    assert!(h.state().lib.songs.iter().any(|s| s.text == "Before\n"));
+    killed(h);
+    std::fs::remove_dir(blocked).unwrap();
+    let h = start(&d, None, DESKTOP);
+    assert_eq!(h.state().lib.songs.iter().filter(|s| s.text.starts_with("Before")).map(|s| s.text.as_str()).collect::<Vec<_>>(), ["Before\n"]);
 }

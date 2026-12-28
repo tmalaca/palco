@@ -12,7 +12,8 @@ impl PalcoApp {
             // another Palco may be writing it: only to look at
             let mut lib = Library::load(&path).or_else(|| Library::load(&crate::storage::previous_file(&path))).unwrap_or_else(Library::seeded);
             lib.upgrade();
-            (lib.settings.cloud_auto, lib.settings.lan_serve) = (false, false);
+            lib.settings.cloud_auto = false;
+            lib.settings.allow_nothing(); // it may be the version before a revocation
             crate::i18n::set_language(lib.settings.language);
             let msg = crate::tf!("Não consegui confirmar que este é o único Palco aberto ({e}). Pode ver as músicas, mas nada do que fizer agora será guardado.");
             return (lib, None, Some(msg));
@@ -95,6 +96,7 @@ impl PalcoApp {
         } else {
             launch.export_dir.clone().or_else(|| dirs::document_dir().map(|d| d.join("Palco Beta"))).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
         };
+        let wanted = data_file.is_some();
         let (mut lib, data_file, notice) = Self::open_library(data_file, export_dir.as_deref(), launch.unlocked.as_deref());
         if let Some(file) = launch.login_file.as_deref() {
             // Old backups can contain permissions from another device. Trust only no_backup.
@@ -110,6 +112,7 @@ impl PalcoApp {
             desk: Default::default(),
             current: None,
             lib,
+            look_only: wanted && data_file.is_none(),
             data_file,
             login_file: launch.login_file,
             export_dir,

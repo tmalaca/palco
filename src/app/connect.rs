@@ -407,6 +407,10 @@ impl PalcoApp {
 
     /// 1 send, 2 get and merge then send, 3 get and replace.
     fn cloud_start(&mut self, what: u8) {
+        if let Some(why) = self.no_sync() {
+            self.conn.cloud_status = why;
+            return;
+        }
         // sending right after getting is one sync: what it had to say stays
         if self.conn.cloud_rx.is_none() && !self.conn.joining {
             self.conn.cloud_note.clear();
@@ -694,6 +698,29 @@ mod tests {
             app.cloud_finished(Ok(CloudDone::Got(Box::default(), Vec::new(), false)), 0.0);
             assert_eq!(app.conn.cloud_rx.is_some(), sent);
         }
+    }
+
+    /// Nothing is saved: the other version of a conflict would be lost once ours is sent.
+    #[test]
+    fn only_looking_never_syncs() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let dir = std::env::temp_dir().join(format!("palco-test-{}", sync::new_uid()));
+        let launch = crate::Launch { data_dir: Some(dir.clone()), export_dir: Some(dir.join("exports")), login_file: None, screenshot: None, open: None, files: Vec::new(), unlocked: Some("no locks".into()) };
+        let mut h = egui_kittest::Harness::builder().build_eframe(|cc| PalcoApp::new(cc, launch));
+        let app = h.state_mut();
+        let address = l.local_addr().unwrap();
+        app.lib.settings.cloud_url = format!("http://{address}/");
+        for what in 1..=3 {
+            app.cloud_start(what);
+            assert!(app.conn.cloud_rx.is_none() && !app.conn.cloud_status.is_empty());
+        }
+        let ctx = egui::Context::default();
+        app.sync_now(&ctx, address.to_string());
+        app.sync_serve_start(&ctx);
+        assert!(!app.syncing_devices());
+        assert!(l.accept().is_err(), "nobody was called");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

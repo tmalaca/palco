@@ -195,15 +195,24 @@ pub(crate) fn write_beside(what: &impl serde::Serialize, path: &Path) -> std::io
     }
     let json = serde_json::to_vec_pretty(what).map_err(std::io::Error::other)?;
     let tmp = path.with_extension("tmp");
+    fill(&tmp, |f| f.write_all(&json))?;
+    Ok(tmp)
+}
+
+/// Half a file is of no use, and holds the space a smaller one (the draft) could still have.
+fn fill(tmp: &Path, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(&tmp)?;
-    make_private(&tmp)?; // one left behind by an older version
-    f.write_all(&json)?;
-    f.sync_all()?;
-    Ok(tmp)
+    let mut f = options.open(tmp)?;
+    // private too when an older version left it behind
+    let done = make_private(tmp).and_then(|()| write(&mut f)).and_then(|()| f.sync_all());
+    drop(f); // Windows does not remove an open file
+    if done.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    done
 }
 
 #[cfg(test)]
@@ -295,6 +304,17 @@ mod tests {
         std::fs::rename(&p, previous_file(&p)).unwrap();
         let Opened::Recovered { lib, kept: None } = open(&p, &[]) else { panic!("not recovered") };
         assert_eq!(lib.songs[0].text, "Inteira\n");
+    }
+
+    #[test]
+    fn a_write_that_stops_halfway_gives_the_space_back() {
+        let tmp = folder("halfway").join("library.tmp");
+        let full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
+        let r = fill(&tmp, |f| f.write_all(b"{\"songs\": [").and(Err(full())));
+        assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert!(!tmp.exists());
+        fill(&tmp, |f| f.write_all(b"{}")).unwrap();
+        assert!(tmp.is_file());
     }
 
     /// On a computer the permissions are in the library itself: the version before may still

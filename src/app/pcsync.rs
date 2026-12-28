@@ -294,7 +294,22 @@ impl PalcoApp {
         self.lib.settings.lan_device.clone()
     }
 
+    /// Why nothing may be joined with another library: the other version of a conflict goes to
+    /// the Trash, and here that is never saved.
+    pub(super) fn no_sync(&self) -> Option<String> {
+        self.look_only.then(|| tr("Nada do que fizer agora é guardado, por isso também não se sincroniza.").into())
+    }
+
+    #[cfg(test)]
+    pub(super) fn syncing_devices(&self) -> bool {
+        self.sync.server.is_some() || self.sync.visit.is_some()
+    }
+
     pub(super) fn sync_serve_start(&mut self, ctx: &egui::Context) {
+        if let Some(why) = self.no_sync() {
+            self.sync.server_error = why;
+            return;
+        }
         if self.lib.settings.lan_code.len() != 6 {
             self.lib.settings.lan_code = new_code();
             self.dirty = true;
@@ -355,6 +370,10 @@ impl PalcoApp {
     /// Tablet side: ask the computer at `addr` to sync.
     pub(super) fn sync_now(&mut self, ctx: &egui::Context, addr: String) {
         if self.sync.visit.is_some() {
+            return;
+        }
+        if let Some(why) = self.no_sync() {
+            self.sync.status = why;
             return;
         }
         let files = lan::local_files(&self.lib);

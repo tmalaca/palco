@@ -179,6 +179,8 @@ pub struct PalcoApp {
     desk: desk::Desk,
     lib: Library,
     data_file: Option<PathBuf>,
+    /// there is a library on the disk that this one may not be written to
+    look_only: bool,
     login_file: Option<PathBuf>,
     export_dir: Option<PathBuf>,
     dirty: bool,

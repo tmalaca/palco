@@ -629,8 +629,9 @@ impl PalcoApp {
                     }
                 }
             }
-            // a duplicate of the song may share it
-            if let Some(f) = song.files.get(i).filter(|f| !self.lib.uses_file(&f.path)) {
+            // a duplicate of the song may share it, and so does the library on the disk if this
+            // one is not saved
+            if let Some(f) = song.files.get(i).filter(|f| !self.look_only && !self.lib.uses_file(&f.path)) {
                 let _ = std::fs::remove_file(&f.path);
             }
             self.sheet.counts.clear();

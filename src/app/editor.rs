@@ -170,7 +170,7 @@ impl PalcoApp {
 
     /// The text goes to the library. `false`: there is none, or the disk took neither the
     /// draft nor the library, and the person was told. The library in memory has it, so
-    /// leaving again works.
+    /// leaving without this button works.
     pub(super) fn save_editor(&mut self, now: f64) -> bool {
         let text = self.editor_text.clone();
         if text.trim().is_empty() {

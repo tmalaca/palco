@@ -30,9 +30,10 @@ impl PalcoApp {
         self.data_file.as_ref().map(|p| p.with_file_name("rascunho.json"))
     }
 
-    /// Do not reuse the one recovery file before the previous edit is on disk.
+    /// Do not reuse the one recovery file before the previous edit is on disk, even if that
+    /// file could not be written either.
     pub(super) fn ready_for_editor(&mut self) -> bool {
-        if self.dirty && self.draft_kept.text.is_some() {
+        if self.dirty && (self.draft_kept.text.is_some() || self.draft_kept.handed) {
             if let Err(e) = self.save_now() {
                 self.notice = Some(crate::tf!("Não consegui guardar a biblioteca: {e}"));
                 return false;
@@ -118,7 +119,7 @@ impl PalcoApp {
     /// The Save button must not leave the previous second's text as the recovery copy.
     pub(super) fn flush_editor(&mut self, now: f64) -> bool {
         if let Some(file) = self.draft_file() {
-            if self.draft_written() && self.draft_kept.text.as_ref() != Some(&self.editor_text) {
+            if (self.draft_written() || self.only_copy()) && self.draft_kept.text.as_ref() != Some(&self.editor_text) {
                 self.persist_draft(&file, now);
                 return !self.draft_kept.failed;
             }
