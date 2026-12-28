@@ -43,6 +43,8 @@ mod tests;
 #[cfg(test)]
 mod tests_audio;
 #[cfg(test)]
+mod tests_devices;
+#[cfg(test)]
 mod tests_import;
 #[cfg(test)]
 mod tests_layout;

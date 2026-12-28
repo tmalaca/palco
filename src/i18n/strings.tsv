@@ -657,7 +657,6 @@ Afinada	In tune	Juste	Afinada
 Toque uma nota	Play a note	Jouez une note	Toque una nota
 Nomes	Names	Noms	Nombres
 Deteta notas entre 30 e 1500 Hz. A agulha mostra a distância à nota mais próxima, até 50 cents.	Detects notes between 30 and 1500 Hz. The needle shows the distance to the nearest note, up to 50 cents.	Détecte les notes entre 30 et 1500 Hz. L'aiguille montre l'écart avec la note la plus proche, jusqu'à 50 cents.	Detecta notas entre 30 y 1500 Hz. La aguja muestra la distancia a la nota más cercana, hasta 50 cents.
-Não foi possível abrir a porta {PRESENT_PORT}: {e}	Could not open port {PRESENT_PORT}: {e}	Impossible d'ouvrir le port {PRESENT_PORT} : {e}	No se pudo abrir el puerto {PRESENT_PORT}: {e}
 Palco — projetor	Palco — projector	Palco — projecteur	Palco — proyector
 Ecrã preto	Black screen	Écran noir	Pantalla negra
 Só o título	Title only	Titre seul	Solo el título
@@ -899,7 +898,6 @@ Computador	Computer	Ordinateur	Ordenador
 Controlar	Control	Contrôler	Controlar
 Controlar os outros a partir deste	Control the others from this one	Contrôler les autres depuis celui-ci	Controlar los demás desde este
 Deixar os outros aparelhos sincronizar com este (use no computador)	Let other devices sync with this one (use on the computer)	Laisser les autres appareils se synchroniser avec celui-ci (sur l'ordinateur)	Dejar que otros dispositivos se sincronicen con este (en el ordenador)
-endereço inválido	invalid address	adresse non valide	dirección no válida
 Este aparelho manda — {n} a seguir	This device leads — {n} following	Cet appareil dirige — {n} le suivent	Este dispositivo manda — {n} siguiendo
 Este aparelho recebe os outros	This device receives the others	Cet appareil reçoit les autres	Este dispositivo recibe a los demás
 não foi possível ligar a {target}	could not connect to {target}	impossible de se connecter à {target}	no se pudo conectar a {target}
@@ -1066,3 +1064,16 @@ O desenho fica na cifra, não na partitura	The drawing goes on the chord chart, 
 a saída de som desligou-se	the sound output was disconnected	la sortie audio s'est déconnectée	la salida de sonido se desconectó
 A gravação parou ({e}); guardei {} nos ficheiros da música	The recording stopped ({e}); {} were saved in the song's files	L'enregistrement s'est arrêté ({e}) ; {} gardées dans les fichiers de la chanson	La grabación se detuvo ({e}); {} quedaron guardados en los archivos de la canción
 O microfone não dá som nenhum: autorize o Palco nas definições de privacidade do sistema	The microphone gives no sound at all: allow Palco in the system's privacy settings	Le micro ne donne aucun son : autorisez Palco dans les réglages de confidentialité du système	El micrófono no da ningún sonido: autorice a Palco en los ajustes de privacidad del sistema
+o servidor não respondeu: confirme a rede e o endereço ({e})	the server did not answer: check the network and the address ({e})	le serveur n'a pas répondu : vérifiez le réseau et l'adresse ({e})	el servidor no respondió: compruebe la red y la dirección ({e})
+o servidor mudou de endereço para {}: escreva esse	the server has moved to {}: type that address	le serveur a changé d'adresse pour {} : écrivez celle-ci	el servidor cambió de dirección a {}: escriba esa
+o utilizador ou a palavra-passe não estão certos	the user name or the password is not right	le nom d'utilisateur ou le mot de passe est incorrect	el usuario o la contraseña no son correctos
+sem permissão para escrever ou ler nesta pasta	no permission to write or read in this folder	pas la permission d'écrire ou de lire dans ce dossier	sin permiso para escribir o leer en esta carpeta
+a pasta não existe no servidor: confirme o endereço	the folder is not on the server: check the address	le dossier n'existe pas sur le serveur : vérifiez l'adresse	la carpeta no existe en el servidor: compruebe la dirección
+este endereço não é uma pasta WebDAV	this address is not a WebDAV folder	cette adresse n'est pas un dossier WebDAV	esta dirección no es una carpeta WebDAV
+não há espaço no servidor	there is no space on the server	il n'y a plus de place sur le serveur	no hay espacio en el servidor
+o servidor está com problemas ({code}): tente mais tarde	the server has a problem ({code}): try later	le serveur a un problème ({code}) : réessayez plus tard	el servidor tiene un problema ({code}): inténtelo más tarde
+o servidor recusou ({code})	the server refused ({code})	le serveur a refusé ({code})	el servidor lo rechazó ({code})
+o endereço não é válido: deve começar por https://	the address is not valid: it should start with https://	l'adresse n'est pas valide : elle doit commencer par https://	la dirección no es válida: debe empezar por https://
+A pasta não existia no servidor e foi criada.	The folder was not on the server and was created.	Le dossier n'existait pas sur le serveur et a été créé.	La carpeta no existía en el servidor y se creó.
+O líder deixou de responder. A ligar outra vez a {}…	The leader stopped answering. Connecting again to {}…	Le meneur ne répond plus. Nouvelle connexion à {}…	El líder dejó de responder. Conectando otra vez a {}…
+Toque ou clique para ecrã inteiro	Tap or click for full screen	Touchez ou cliquez pour le plein écran	Toque o haga clic para pantalla completa

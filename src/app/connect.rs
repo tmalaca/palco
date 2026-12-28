@@ -39,12 +39,17 @@ pub struct BandState {
 
 #[derive(Default)]
 pub(crate) struct ConnState {
+    pub(super) ports: super::nets::Ports,
     // band
     pub role: u8, // 0 off, 1 leader, 2 follower
     pub leader: Option<Leader>,
     pub last_sent: Option<BandState>,
     pub inbox: Option<Receiver<BandState>>,
     pub follower_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// the connection to the leader is there, and what it said has been shown
+    pub(super) leader_up: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) joined: bool,
+    pub(super) leader_addr: String,
     pub leaders: Found,
     /// computers offering to sync
     pub computers: Found,
@@ -68,11 +73,14 @@ pub(crate) struct ConnState {
     #[cfg(not(target_os = "android"))]
     midi_out: Vec<midir::MidiOutputConnection>,
     midi_rx: Option<Receiver<Vec<u8>>>,
+    /// what would have gone out
+    #[cfg(test)]
+    pub midi_sent: Vec<Vec<u8>>,
     pub midi_devices: Vec<String>,
     pub midi_learn: u8, // 0 no, 1 next, 2 previous
     pub midi_last: String,
     // cloud
-    cloud_rx: Option<Receiver<Result<CloudDone, String>>>,
+    pub(super) cloud_rx: Option<Receiver<Result<CloudDone, String>>>,
     pub cloud_status: String,
     /// what the person should know about the last sync (changes made on two devices)
     pub cloud_note: String,
@@ -157,11 +165,16 @@ pub fn midi_messages(text: &str, channel: u8) -> Vec<Vec<u8>> {
                 let mut msg = Vec::new();
                 while i < words.len() && words[i].len() == 2 {
                     let Ok(b) = u8::from_str_radix(words[i], 16) else { break };
-                    if b >= 0x80 && !msg.is_empty() {
+                    // a system exclusive message (F0) takes its own end (F7)
+                    let end = b == 0xF7 && msg.first() == Some(&0xF0);
+                    if b >= 0x80 && !msg.is_empty() && !end {
                         break;
                     }
                     msg.push(b);
                     i += 1;
+                    if end {
+                        break;
+                    }
                 }
                 if !msg.is_empty() {
                     out.push(msg);
@@ -259,6 +272,10 @@ impl PalcoApp {
             let last = self.conn.inbox.as_ref().and_then(|rx| rx.try_iter().take(32).last());
             if let Some(st) = last {
                 self.follow(st, now);
+            } else if self.conn.joined && !self.conn.leader_up.load(std::sync::atomic::Ordering::Relaxed) {
+                self.conn.joined = false;
+                self.conn.status = crate::tf!("O líder deixou de responder. A ligar outra vez a {}…", self.conn.leader_addr);
+                self.toast(self.conn.status.clone(), now);
             }
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
@@ -295,19 +312,26 @@ impl PalcoApp {
                     self.toast(tr("Para sincronizar ao abrir, carregue primeiro uma vez em \"Sincronizar\", nas definições da nuvem."), now);
                 }
             }
-            if self.lib.settings.midi_next.is_some() || self.lib.settings.midi_prev.is_some() {
+            let channel = self.lib.settings.midi_channel;
+            if self.lib.settings.midi_next.is_some() || self.lib.settings.midi_prev.is_some() || self.lib.songs.iter().any(|s| !midi_messages(&s.text, channel).is_empty()) {
                 self.midi_start();
+            }
+            if let Some(song) = self.current_song() {
+                self.midi_song_opened(&song);
             }
         }
     }
 
-    fn follow(&mut self, st: BandState, now: f64) {
-        self.conn.status = crate::tf!("A seguir {}", if st.from.is_empty() { tr("o líder") } else { &st.from });
+    pub(super) fn follow(&mut self, st: BandState, now: f64) {
+        let following = crate::tf!("A seguir {}", if st.from.is_empty() { tr("o líder") } else { &st.from });
+        let before = std::mem::replace(&mut self.conn.status, following);
+        // the clocks of two devices may not agree: the time only tells an old message on joining
+        let joined = std::mem::replace(&mut self.conn.joined, true);
         if let Some((at, m)) = &st.msg {
             // show each message once, and not an old one found on joining
             if *at != self.conn.seen_msg {
                 self.conn.seen_msg = *at;
-                if library::unix_now().abs_diff(*at) < 60 {
+                if joined || library::unix_now().abs_diff(*at) < 60 {
                     self.show_flash(m.chars().take(200).collect(), now);
                 }
             }
@@ -322,7 +346,7 @@ impl PalcoApp {
             .find(|s| s.text == st.text)
             .or_else(|| {
                 self.lib.songs.iter().find(|s| {
-                    let m = song::parse(&s.text).meta;
+                    let m = self.meta_of(s); // kept: this runs at each step of a scroll
                     m.title.eq_ignore_ascii_case(&st.title) && m.artist.eq_ignore_ascii_case(&st.artist)
                 })
             })
@@ -333,6 +357,7 @@ impl PalcoApp {
             Some(id) => id,
             None if self.conn.take_songs && self.conn.taken + cost > MAX_TAKEN => {
                 self.conn.status = tr("O líder já enviou muitas músicas novas. Para receber mais, deixe de seguir e volte a seguir.").into();
+                self.not_shown(&before, now);
                 return;
             }
             None if self.conn.take_songs => {
@@ -342,6 +367,7 @@ impl PalcoApp {
             }
             None => {
                 self.conn.status = crate::tf!("O líder está em \"{}\", que não existe neste aparelho", st.title);
+                self.not_shown(&before, now);
                 return;
             }
         };
@@ -350,10 +376,18 @@ impl PalcoApp {
             self.open_song(id, now);
         }
         self.conn.lead_key = Some((id, st.text, st.transpose));
-        self.page = st.page;
+        // numbers from the network: no song has this many pages
+        self.page = st.page.min(9_999);
         self.sheet.half = st.half;
         if (self.scroll_offset - st.scroll).abs() > 5.0 {
             self.scroll_to = Some(st.scroll);
+        }
+    }
+
+    /// The leader's song is not on screen: said once over the page, where the player looks.
+    fn not_shown(&mut self, before: &str, now: f64) {
+        if self.conn.status != before {
+            self.toast(self.conn.status.clone(), now);
         }
     }
 
@@ -442,6 +476,9 @@ impl PalcoApp {
             return;
         }
         self.conn.midi_started = true;
+        if cfg!(test) {
+            return; // no real device in a test
+        }
         #[cfg(target_os = "android")]
         {
             if crate::ime::midi::start() {
@@ -485,6 +522,8 @@ impl PalcoApp {
     }
 
     pub(super) fn midi_send(&mut self, msg: &[u8]) {
+        #[cfg(test)]
+        self.conn.midi_sent.push(msg.to_vec());
         #[cfg(target_os = "android")]
         crate::ime::midi::send(msg);
         #[cfg(not(target_os = "android"))]
@@ -495,11 +534,13 @@ impl PalcoApp {
 
     /// A song opened: send its "MIDI:" messages (program changes...).
     pub(super) fn midi_song_opened(&mut self, song: &Song) {
-        if !self.conn.midi_started {
-            return;
+        let msgs = midi_messages(&song.text, self.lib.settings.midi_channel);
+        // not while the app is still being made
+        if !msgs.is_empty() && self.conn.cloud_started {
+            self.midi_start();
         }
-        for m in midi_messages(&song.text, self.lib.settings.midi_channel) {
-            self.midi_send(&m);
+        if self.conn.midi_started {
+            msgs.iter().for_each(|m| self.midi_send(m));
         }
     }
 
@@ -509,12 +550,15 @@ impl PalcoApp {
         match self.conn.midi_learn {
             1 => {
                 self.lib.settings.midi_next = Some(t);
+                // one pedal does one thing
+                self.lib.settings.midi_prev = self.lib.settings.midi_prev.filter(|p| *p != t);
                 self.conn.midi_learn = 0;
                 self.dirty = true;
                 self.toast(crate::tf!("Avançar: {}", trigger_name(t)), now);
             }
             2 => {
                 self.lib.settings.midi_prev = Some(t);
+                self.lib.settings.midi_next = self.lib.settings.midi_next.filter(|p| *p != t);
                 self.conn.midi_learn = 0;
                 self.dirty = true;
                 self.toast(crate::tf!("Recuar: {}", trigger_name(t)), now);
@@ -531,12 +575,17 @@ impl PalcoApp {
         }
     }
 
-    /// Like a page-turn pedal: pages in page/sheet view, else next/previous song.
+    /// Like a page-turn pedal: pages in page/sheet view, else down (or up) the song, and at
+    /// its end the next (or previous) one.
     fn turn_or_scroll(&mut self, dir: i32, now: f64) {
         if self.sheet.active || self.page_mode_on() {
             self.turn_page(dir, now);
+        } else if dir > 0 {
+            self.scroll_on(now);
+        } else if self.scroll_to.unwrap_or(self.scroll_offset) > 1.0 {
+            self.glide_by(-self.view_h * self.s().scroll_percentage);
         } else {
-            self.step_song(dir, now);
+            self.step_song(-1, now);
         }
     }
 
@@ -638,7 +687,12 @@ impl PalcoApp {
         std::thread::spawn(move || {
             let r = match what {
                 1 => cloud::send(&dav, &lib).map(CloudDone::Sent),
-                _ => cloud::get(&dav, &dir).map(|(l, failed)| CloudDone::Got(Box::new(l), failed, what == 3)),
+                _ => cloud::get(&dav, &dir).and_then(|got| match got {
+                    Some((l, failed)) => Ok(CloudDone::Got(Box::new(l), failed, what == 3)),
+                    // the first sync of all: nothing to join, and ours goes there
+                    None if what == 2 => Ok(CloudDone::Got(Box::default(), Vec::new(), false)),
+                    None => Err(tr("ainda não há biblioteca na nuvem").into()),
+                }),
             };
             let _ = tx.send(r);
         });
@@ -668,6 +722,9 @@ impl PalcoApp {
                 self.lib.use_server(&self.conn.cloud_server);
                 sync::mark_synced(&mut self.lib, &sent.versions);
                 self.files_failed(&sent.failed);
+                if sent.made_folder {
+                    self.add_cloud_note(tr("A pasta não existia no servidor e foi criada.").into());
+                }
                 self.dirty = true;
                 self.conn.cloud_status = crate::tf!("Enviado ({} ficheiro(s) novo(s)) — {}", n, library::format_date_time(library::unix_now()));
                 self.toast(tr("Biblioteca enviada para a nuvem"), now);
@@ -801,7 +858,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(500));
         });
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let rx = start_follower(addr, stop.clone());
+        let rx = start_follower(addr, stop.clone(), Default::default());
         let got = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the message");
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         assert_eq!((got.title.as_str(), got.transpose), ("Uma", 3));
