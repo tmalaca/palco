@@ -153,8 +153,8 @@ impl PalcoApp {
         let area = Rect::from_min_max(pos2(full.left() + 6.0, full.top() + 6.0), pos2(full.right() - 6.0, full.bottom() - footer));
         let two = self.s().sheet_two_pages && n > 1 && area.width() > area.height() * 1.15;
         self.sheet.two_up = two;
-        if two && self.page % 2 == 1 && self.page + 1 == n {
-            // last page alone on the right is fine; keep pairs starting even
+        if two {
+            self.page -= self.page % 2; // pairs start on the left
         }
         let slots: Vec<(Rect, usize)> = if two {
             let w = (area.width() - 8.0) / 2.0;
@@ -283,7 +283,7 @@ impl PalcoApp {
                 } else if rel > 0.7 {
                     self.turn_page(1, now);
                 } else {
-                    self.full_screen = !self.full_screen;
+                    self.toggle_full_screen();
                 }
             }
         }

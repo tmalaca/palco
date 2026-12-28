@@ -238,6 +238,9 @@ pub fn body_start(text: &str) -> usize {
     let mut n = 0;
     for l in text.lines() {
         let t = l.trim_start_matches('\u{feff}').trim();
+        if ["{title:", "{t:"].iter().any(|d| t.to_lowercase().starts_with(d)) {
+            names = 2; // the artist comes in braces too
+        }
         let directive = t.starts_with('{') && t.ends_with('}');
         let inside = if t.is_empty() {
             n == 0

@@ -43,6 +43,8 @@ mod tests;
 mod tests_layout;
 #[cfg(test)]
 mod tests_library;
+#[cfg(test)]
+mod tests_reader;
 
 use crate::i18n::tr;
 use crate::library::{self, ChordPosition, Library, SongSet, SortBy};
@@ -245,7 +247,7 @@ pub struct PalcoApp {
     tone_error: Option<String>,
     history_tab: usize,
     draft_kept: draft::Kept,
-    flow_song: Option<u64>,
+    flow_song: Option<(u64, String)>,
     flow_text: String,
     drawing: bool,
     pen_color: usize,
@@ -420,6 +422,7 @@ impl PalcoApp {
         let back = self.page == usize::MAX;
         self.page = if back { usize::MAX - 1 } else { 0 };
         self.current = Some(id);
+        self.page_starts.clear();
         self.set_scroll = Some(0.0);
         self.scroll_to = None;
         self.scroll_offset = 0.0;
@@ -685,17 +688,7 @@ impl PalcoApp {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.0) + 0.02));
             }
         }
-        if self.full_screen {
-            let screen = safe_rect(ctx);
-            egui::Area::new(Id::new("fs_exit")).order(Order::Foreground).fixed_pos(pos2(screen.right() - 52.0, screen.top() + 8.0)).show(ctx, |ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(44.0, 32.0), Sense::click());
-                ui.painter().rect_filled(r, CornerRadius::same(8), RAISED_BG);
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, "×", FontId::proportional(16.0), Color32::WHITE);
-                if resp.clicked() {
-                    self.full_screen = false;
-                }
-            });
-        }
+        self.full_screen_exit(ctx);
     }
 
     fn handle_screenshot(&mut self, ctx: &egui::Context) {
@@ -755,7 +748,7 @@ impl eframe::App for PalcoApp {
             ctx.input_mut(|i| i.events.extend(typed));
         }
         self.inject_pending_text(ctx);
-        extras::LEFT_HANDED.store(self.lib.settings.left_handed, std::sync::atomic::Ordering::Relaxed);
+        extras::LEFT_HANDED.set(self.lib.settings.left_handed);
         #[cfg(feature = "studio")]
         let behind = self.studio.open;
         #[cfg(not(feature = "studio"))]
@@ -809,9 +802,9 @@ impl eframe::App for PalcoApp {
         // pinch with two fingers (or Ctrl + wheel) on the song: text size
         if reading && self.current.is_some() && self.panel.is_none() && !self.songs_open && !self.drawing {
             let z = ctx.input(|i| i.zoom_delta());
-            if (z - 1.0).abs() > 0.001 {
+            if z != 1.0 {
                 let now_scale = self.current_song().and_then(|s| s.zoom).unwrap_or(self.lib.settings.font_scale);
-                self.set_song_zoom(now_scale * z);
+                self.pinch_song_zoom(now_scale * z);
             }
         }
         if reading && self.live_bar_visible() {

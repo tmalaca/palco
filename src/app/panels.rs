@@ -259,7 +259,7 @@ impl PalcoApp {
                 self.toast(tr("Guardado na música"), now);
             }
             ui.label(
-                RichText::new(tr("O metrónomo pisca na barra de menus e na barra inferior: verde-água no 1.º tempo, cinzento nos outros."))
+                RichText::new(tr("O metrónomo pisca na barra de menus e na barra inferior: mais forte no 1.º tempo."))
                     .size(12.0)
                     .color(DARK_LABEL),
             );
@@ -335,51 +335,23 @@ impl PalcoApp {
 
     /// Replace, insert or (with an empty value) remove a "Name: value" line in the current song.
     pub(super) fn edit_meta(&mut self, name: &str, value: &str) {
-        let Some(id) = self.current else { return };
-        let Some(song) = self.lib.song_mut(id) else { return };
-        let mut lines: Vec<String> = song.text.lines().map(|l| l.to_string()).collect();
-        let lname = name.to_lowercase();
-        // also as ChordPro writes it: "{tempo: 90}"
-        let named = |l: &String| !l.contains('[') && l.trim_start().trim_start_matches('{').split_once(':').is_some_and(|(k, _)| k.trim().to_lowercase() == lname);
-        let found = lines.iter().position(named);
-        // the value is this one, not this one and those of other lines
-        if let Some(i) = found {
-            let mut n = 0;
-            lines.retain(|l| {
-                n += 1;
-                n <= i + 1 || !named(l)
-            });
+        let Some(song) = self.current.and_then(|id| self.lib.song_mut(id)) else { return };
+        let text = crate::header::set(&song.text, name, value);
+        if text != song.text {
+            song.text = text;
+            self.dirty = true;
         }
-        match found {
-            Some(i) if value.is_empty() => {
-                lines.remove(i);
-            }
-            Some(i) if lines[i].trim_start().starts_with('{') => lines[i] = format!("{{{lname}: {value}}}"),
-            Some(i) => lines[i] = format!("{name}: {value}"),
-            None if !value.is_empty() => {
-                let mut at = 0;
-                for (i, l) in lines.iter().enumerate().take(12) {
-                    if l.trim().is_empty() {
-                        break;
-                    }
-                    at = i + 1;
-                }
-                lines.insert(at.min(lines.len()), format!("{name}: {value}"));
-            }
-            None => {}
-        }
-        song.text = lines.join("\n") + "\n";
-        self.dirty = true;
     }
 
     fn pedals_panel(&mut self, ui: &mut Ui) {
         ui.label(tr("Pedais Bluetooth e teclados funcionam como teclas. Ligue o pedal ao telemóvel e use:"));
         ui.add_space(6.0);
+        let paged = self.page_mode_on();
         for (k, a) in [
             (tr("Page Down · Espaço · ↓"), tr("Avançar página")),
             (tr("Page Up · ↑"), tr("Recuar página")),
-            ("→", tr("Música seguinte")),
-            ("←", tr("Música anterior")),
+            ("→", if paged { tr("Avançar página") } else { tr("Música seguinte") }),
+            ("←", if paged { tr("Recuar página") } else { tr("Música anterior") }),
             ("Home / End", tr("Início / fim")),
             ("M", tr("Metrónomo")),
             ("A", tr("Rolagem automática")),
@@ -391,13 +363,17 @@ impl PalcoApp {
         }
         group_label(ui, tr("Deslocamento por toque"));
         let mut p = self.lib.settings.scroll_percentage;
-        ui.add(egui::Slider::new(&mut p, 0.25..=1.0).text(tr("do ecrã")).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+        ui.add_enabled(!paged, egui::Slider::new(&mut p, 0.25..=1.0).text(tr("do ecrã")).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
         if p != self.lib.settings.scroll_percentage {
             self.lib.settings.scroll_percentage = p;
             self.dirty = true;
         }
         ui.label(
-            RichText::new(tr("Também pode tocar no quarto de cima ou de baixo da página para recuar ou avançar, e no meio para ecrã inteiro."))
+            RichText::new(if paged {
+                tr("Também pode tocar no lado esquerdo ou direito da página para recuar ou avançar, e no meio para ecrã inteiro.")
+            } else {
+                tr("Também pode tocar no quarto de cima ou de baixo da página para recuar ou avançar, e no meio para ecrã inteiro.")
+            })
                 .size(12.0)
                 .color(DARK_LABEL),
         );
@@ -465,6 +441,9 @@ impl PalcoApp {
         }
         if toggle_row(ui, tr("Mostrar a música seguinte na barra de baixo"), &mut self.lib.settings.show_next_song) {
             self.dirty = true;
+        }
+        if safe_rect(ui.ctx()).width() < bars::NEXT_SONG_W {
+            ui.label(RichText::new(tr("Precisa de um ecrã mais largo do que este. No modo Palco, a seguinte aparece sempre em baixo.")).size(12.0).color(DARK_LABEL));
         }
         if toggle_row(ui, tr("Reabrir o alinhamento ao iniciar"), &mut self.lib.settings.resume_set) {
             self.dirty = true;
@@ -606,6 +585,7 @@ impl PalcoApp {
                 });
             }
             2 => {
+                let own_size = self.current_song().and_then(|s| s.zoom).map(|z| (z * 100.0).round());
                 let st = &mut self.lib.settings;
                 group_label(ui, tr("Tamanho do texto"));
                 ui.horizontal_wrapped(|ui| {
@@ -617,6 +597,9 @@ impl PalcoApp {
                         st.font_scale = (st.font_scale + 0.1).min(2.0);
                     }
                 });
+                if let Some(own) = own_size {
+                    ui.label(RichText::new(crate::tf!("Esta música tem o seu próprio tamanho ({own}%): mude-o na lupa da barra de cima.")).size(12.5).color(DARK_LABEL));
+                }
                 group_label(ui, tr("Tipo de letra"));
                 let mut f = if st.monospace { 2 } else if st.classic_font { 1 } else { 0 };
                 segmented(ui, &[tr("Moderna"), tr("Clássica"), tr("Monoespaçada")], &mut f, w);
@@ -632,19 +615,21 @@ impl PalcoApp {
                     ui.label(RichText::new(tr("A secção enche o ecrã dentro de uma caixa e a seguinte aparece em baixo; toque nos lados, deslize ou use o pedal para mudar. Com o projetor ligado, ele acompanha a secção.")).size(12.5).color(DARK_LABEL));
                 }
                 group_label(ui, tr("Páginas"));
-                toggle_row(ui, tr("Dividir a música em páginas pelas secções"), &mut st.page_mode);
+                if toggle_row(ui, tr("Dividir a música em páginas pelas secções"), &mut st.page_mode) {
+                    st.stage_mode = false; // or it would change nothing on the screen
+                }
                 if st.page_mode {
                     ui.label(RichText::new(tr("Cada secção (intro, verso, refrão…) fica inteira numa página; deslize ou toque nos lados para mudar de página.")).size(12.5).color(DARK_LABEL));
                     group_label(ui, tr("Colunas por página"));
                     segmented(ui, &[tr("Auto"), "1", "2", "3"], &mut st.page_columns, w);
                     toggle_row(ui, tr("Ajustar a música a uma só página"), &mut st.fit_page);
-                    toggle_row(ui, tr("Setas suaves para virar a página"), &mut st.page_arrows);
-                    group_label(ui, tr("Partituras (PDF e imagens)"));
-                    toggle_row(ui, tr("Duas páginas lado a lado no ecrã deitado"), &mut st.sheet_two_pages);
-                    toggle_row(ui, tr("Virar meia página de cada vez"), &mut st.half_page);
-                    toggle_row(ui, tr("Cortar as margens brancas"), &mut st.sheet_crop);
-                    toggle_row(ui, tr("Inverter as cores com pouca luz"), &mut st.sheet_invert);
                 }
+                toggle_row(ui, tr("Setas suaves para virar a página"), &mut st.page_arrows);
+                group_label(ui, tr("Partituras (PDF e imagens)"));
+                toggle_row(ui, tr("Duas páginas lado a lado no ecrã deitado"), &mut st.sheet_two_pages);
+                toggle_row(ui, tr("Virar meia página de cada vez"), &mut st.half_page);
+                toggle_row(ui, tr("Cortar as margens brancas"), &mut st.sheet_crop);
+                toggle_row(ui, tr("Inverter as cores com pouca luz"), &mut st.sheet_invert);
             }
             _ => {
                 let st = &mut self.lib.settings;
@@ -701,7 +686,7 @@ impl PalcoApp {
                         .min_size(vec2(40.0, 34.0));
                     if ui.add(b).clicked() {
                         let t = if i > 6 { i - 12 } else { i };
-                        self.set_current_transpose(t);
+                        self.choose_transpose(t);
                     }
                 }
             });
@@ -737,10 +722,13 @@ impl PalcoApp {
                 if ui.button(tr("Repor")).clicked() {
                     self.set_current_transpose(0);
                 }
-                if ui.button(tr("Gravar na música")).on_hover_text(tr("Reescreve os acordes e o tom no texto")).clicked() && song.transpose != 0 {
-                    if let Some(id) = self.current {
-                        self.lib.write_transpose(id, pref);
+                if ui.button(tr("Gravar na música")).on_hover_text(tr("Reescreve os acordes e o tom no texto")).clicked() {
+                    // the key in use: the set's own, when it has one
+                    let t = in_set.and_then(|si| self.lib.sets[si].keys.get(&song.id).copied()).unwrap_or(song.transpose);
+                    if let Some(s) = self.lib.song_mut(song.id) {
+                        s.transpose = t;
                     }
+                    self.lib.write_transpose(song.id, pref);
                     self.dirty = true;
                 }
             });
@@ -776,7 +764,12 @@ impl PalcoApp {
 
     fn change_transpose(&mut self, d: i32) {
         let Some(song) = self.current_song() else { return };
-        let t = self.song_transpose(&song) + d;
+        self.choose_transpose(self.song_transpose(&song) + d);
+    }
+
+    /// A key chosen by hand is shown, so it turns transposition on.
+    fn choose_transpose(&mut self, t: i32) {
+        self.lib.settings.perform_transposition = true;
         self.set_current_transpose(t);
     }
 
@@ -899,9 +892,6 @@ impl PalcoApp {
                 });
             }
             if changed {
-                // one line only: drop "Tags:"/"Etiquetas:" lines, keep "Keywords:" (OnSong's name)
-                self.edit_meta("Tags", "");
-                self.edit_meta("Etiquetas", "");
                 self.edit_meta("Keywords", &tags.join(", "));
             }
             ui.horizontal(|ui| {

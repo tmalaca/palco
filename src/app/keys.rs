@@ -111,6 +111,9 @@ impl PalcoApp {
             if m {
                 self.toggle_metronome(now);
             }
+            if a {
+                self.toggle_autoscroll(now);
+            }
             if esc && self.performance() { self.desk.exit = !self.desk.exit; return; }
             if esc {
                 self.songs_open = false;
@@ -145,11 +148,7 @@ impl PalcoApp {
             self.toggle_metronome(now);
         }
         if a {
-            if self.auto.running {
-                self.auto.running = false;
-            } else {
-                self.start_autoscroll(now, 0.0);
-            }
+            self.toggle_autoscroll(now);
         }
         if esc {
             self.songs_open = false;

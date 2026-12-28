@@ -1,7 +1,7 @@
 //! Colours and sizes of the interface.
 
 use eframe::egui::{self, Color32, FontFamily, FontId};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
 
 /// Stage light: whatever is on, chosen or playing. Text over it is black.
 pub const APP_COLOR: Color32 = Color32::from_rgb(0xFF, 0xB3, 0x40);
@@ -77,8 +77,11 @@ static INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 static INTER_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
 static TITLES: &[u8] = include_bytes!("../assets/fonts/BricolageGrotesque-ExtraBold.ttf");
 
-/// The classic typeface (egui's own) is in use: it has no bold.
-static CLASSIC: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// The classic typeface (egui's own) is in use: it has no bold. (All the drawing is done
+    /// in one thread.)
+    static CLASSIC: Cell<bool> = const { Cell::new(false) };
+}
 
 /// How long egui's own fades take.
 pub const FADES: f32 = 0.15;
@@ -102,7 +105,7 @@ pub fn set_fonts(ctx: &egui::Context, classic: bool) {
         let faces = if classic { base.iter().cloned().chain(own).collect() } else { own.chain(base.iter().cloned()).collect() };
         f.families.insert(family.clone(), faces);
     }
-    CLASSIC.store(classic, Ordering::Relaxed);
+    CLASSIC.set(classic);
     ctx.set_fonts(f);
 }
 
@@ -117,7 +120,7 @@ pub fn title(size: f32) -> FontId {
 }
 
 fn face(name: &str, size: f32) -> FontId {
-    let family = if CLASSIC.load(Ordering::Relaxed) { FontFamily::Proportional } else { FontFamily::Name(name.into()) };
+    let family = if CLASSIC.get() { FontFamily::Proportional } else { FontFamily::Name(name.into()) };
     FontId::new(size, family)
 }
 

@@ -130,15 +130,22 @@ pub fn quality(suffix: &str) -> (Quality, bool) {
         "mmaj7" | "mM7" | "m^7" | "mΔ" | "mΔ7" | "-maj7" | "minmaj7" | "m7M" => MinorMajor7,
         "5" => Power,
         _ => {
-            let minor = (s.starts_with('m') && !s.starts_with("maj")) || s.starts_with('-');
-            let q = if s.contains("maj7") || s.contains("M7") || s.contains("7M") {
+            let minor = song::is_minor_suffix(&s);
+            let q = if ["maj", "Maj", "ma7", "ma9", "ma1", "M7", "7M", "M9", "M1", "Δ", "^"].iter().any(|m| s.contains(m)) {
                 if minor {
                     MinorMajor7
                 } else {
                     Major7
                 }
+            } else if s.contains("add") && !s.contains(['6', '7']) {
+                // the note added is left out, not turned into a seventh
+                if minor {
+                    Minor
+                } else {
+                    Major
+                }
             } else if s.contains("sus") {
-                if s.contains('7') {
+                if s.contains(['7', '9', '1']) {
                     Seven7Sus4
                 } else {
                     Sus4
@@ -421,6 +428,24 @@ mod tests {
     }
 
     #[test]
+    fn every_shape_can_be_drawn_and_has_every_note() {
+        use Quality::*;
+        for quality in [Major, Minor, Seven, Minor7, Major7, Sus4, Sus2, Add9, Six, Minor6, Nine, Seven7Sus4, Dim, Dim7, Aug, HalfDim, MinorMajor7, Power] {
+            for root in 0..12 {
+                let c = ChordInfo { name: String::new(), root, bass: None, quality, exact: true };
+                for (f, t) in [(guitar(&c), &GUITAR_TUNING[..]), (ukulele(&c), &UKULELE_TUNING), (cavaquinho(&c), &CAVAQUINHO_TUNING), (mandolin(&c), &MANDOLIN_TUNING)] {
+                    let heard = sounding(&f, t);
+                    let fifth = (root + 7) % 12;
+                    let missing: Vec<i32> = c.tones().into_iter().filter(|n| !heard.contains(n) && !(c.tones().len() > 3 && *n == fifth)).collect();
+                    assert!(missing.is_empty() && !heard.is_empty(), "{quality:?} on {root}: {:?} misses {missing:?}", f.frets);
+                    let first = if f.highest() <= 4 { 1 } else { f.lowest_fretted() };
+                    assert!(f.highest() < first + 5, "{quality:?} on {root}: {:?} goes off the diagram", f.frets);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn known_guitar_chords() {
         let g = |n: &str| guitar(&ChordInfo::from_name(n).unwrap()).frets;
         assert_eq!(g("C"), vec![-1, 3, 2, 0, 1, 0]);
@@ -466,5 +491,10 @@ mod tests {
         assert_eq!(quality("sus").0, Quality::Sus4);
         assert_eq!(quality("m7b5").0, Quality::HalfDim);
         assert_eq!(quality("m11"), (Quality::Minor7, false));
+        // the nearest one never has a note that clashes with the chord
+        use Quality::*;
+        for (s, q) in [("maj9", Major7), ("M9", Major7), ("ma9", Major7), ("maj13", Major7), ("Δ9", Major7), ("mmaj9", MinorMajor7), ("madd9", Minor), ("add11", Major), ("9sus4", Seven7Sus4), ("13", Seven), ("7#5", Seven), ("m9", Minor7)] {
+            assert_eq!(quality(s), (q, false), "{s}");
+        }
     }
 }

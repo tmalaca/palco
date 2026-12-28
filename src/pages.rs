@@ -31,6 +31,27 @@ pub fn blocks(section_starts: &[f32], height: f32) -> Vec<(f32, f32)> {
     cuts.windows(2).filter(|w| w[1] - w[0] > 0.5).map(|w| (w[0], w[1])).collect()
 }
 
+/// Tops of the pages, and the sections as the layout gives them.
+pub type Pages = (Vec<f32>, Vec<(String, f32, f32)>);
+
+/// The page of `new` with what page `page` of `old` started with: the same song after the
+/// device was turned, or with another text size or view.
+pub fn same_place(old: &Pages, page: usize, new: &Pages) -> usize {
+    if old.0 == new.0 || old.1.len() != new.1.len() {
+        return page;
+    }
+    let Some(top) = old.0.get(page).filter(|_| page > 0) else { return page };
+    let y = match old.1.iter().rposition(|s| s.1 <= *top + 6.0) {
+        Some(i) => {
+            let (was, is) = (&old.1[i], &new.1[i]);
+            is.1 + (top - was.1).max(0.0) / (was.2 - was.1).max(1.0) * (is.2 - is.1)
+        }
+        // no names to go by: as far into the song as before
+        None => return page * new.0.len() / old.0.len(),
+    };
+    new.0.iter().rposition(|start| *start <= y + 1.0).unwrap_or(0)
+}
+
 /// A section that is only its name (followed at once by another section)
 /// stays with the next one, so the name is not left alone at the bottom of a
 /// page. Only when its first line then fits in the same column.
@@ -118,6 +139,22 @@ pub fn column_count(setting: usize, width: f32, height: f32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_place_is_kept_when_the_pages_change() {
+        let sections = |h: f32| (0..4).map(|i| (String::new(), 100.0 + i as f32 * h, 100.0 + (i + 1) as f32 * h)).collect::<Vec<_>>();
+        let tall: Pages = (vec![0.0, 296.0], sections(100.0));
+        let wide: Pages = (vec![0.0, 96.0, 146.0, 196.0, 246.0, 296.0, 396.0], sections(100.0));
+        assert_eq!(same_place(&tall, 1, &wide), 5);
+        assert_eq!(same_place(&wide, 5, &tall), 1);
+        assert_eq!(same_place(&wide, 3, &tall), 0);
+        assert_eq!(same_place(&tall, 0, &wide), 0);
+        // just opened from the end, or nothing known of the pages before
+        assert_eq!(same_place(&tall, usize::MAX - 1, &wide), usize::MAX - 1);
+        assert_eq!(same_place(&(vec![], vec![]), 2, &wide), 2);
+        // no sections
+        assert_eq!(same_place(&(vec![0.0, 9.0], vec![]), 1, &(vec![0.0, 5.0, 9.0, 15.0], vec![])), 2);
+    }
 
     #[test]
     fn sections_move_whole_to_the_next_column() {

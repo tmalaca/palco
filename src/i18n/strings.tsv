@@ -262,7 +262,7 @@ Tem a certeza? Apagar	Are you sure? Delete	Vous êtes sûr ? Supprimer	¿Seguro?
 Limpar histórico	Clear history	Effacer l'historique	Borrar historial
 Esta música já não está na biblioteca	This song is no longer in the library	Cette chanson n'est plus dans la bibliothèque	Esta canción ya no está en la biblioteca
 Abra uma música para definir a ordem das secções.	Open a song to set the order of its sections.	Ouvrez une chanson pour définir l'ordre des sections.	Abra una canción para definir el orden de las secciones.
-Seguir a ordem definida	Follow the set order	Suivre l'ordre défini	Seguir el orden definido
+Seguir a ordem definida	Follow this order	Suivre l'ordre défini	Seguir el orden definido
 Toque nas secções pela ordem em que são tocadas (pode repetir). A página mostra-as nessa ordem; as que não entram ficam escondidas.	Tap the sections in the order they are played (repeats allowed). The page shows them in that order; the ones left out are hidden.	Touchez les sections dans l'ordre où elles sont jouées (répétitions possibles). La page les affiche dans cet ordre ; les autres sont masquées.	Toque las secciones en el orden en que se tocan (puede repetir). La página las muestra en ese orden; las que no entran quedan ocultas.
 Secções da música	Song sections	Sections de la chanson	Secciones de la canción
 Esta música não tem secções (linhas como "Refrão:").	This song has no sections (lines like "Chorus:").	Cette chanson n'a pas de sections (lignes comme « Refrain: »).	Esta canción no tiene secciones (líneas como «Estribillo:»).
@@ -468,7 +468,7 @@ Som	Sound	Son	Sonido
 Esquerda / direita	Left / right	Gauche / droite	Izquierda / derecha
 Guardar BPM e compasso na música	Save BPM and time signature to the song	Enregistrer BPM et mesure dans la chanson	Guardar BPM y compás en la canción
 Guardado na música	Saved to the song	Enregistré dans la chanson	Guardado en la canción
-O metrónomo pisca na barra de menus e na barra inferior: verde-água no 1.º tempo, cinzento nos outros.	The metronome flashes in the menu bar and the bottom bar: teal on beat 1, grey on the others.	Le métronome clignote dans la barre de menus et la barre du bas : turquoise au 1er temps, gris aux autres.	El metrónomo parpadea en la barra de menús y en la barra inferior: verde agua en el 1.er tiempo, gris en los demás.
+O metrónomo pisca na barra de menus e na barra inferior: mais forte no 1.º tempo.	The metronome flashes in the menu bar and the bottom bar: stronger on beat 1.	Le métronome clignote dans la barre de menus et la barre du bas : plus fort au 1er temps.	El metrónomo parpadea en la barra de menús y en la barra inferior: más fuerte en el 1.er tiempo.
 Duração	Duration	Durée	Duración
 Voltar ao início	Back to the start	Revenir au début	Volver al inicio
 Guardar duração na música	Save duration to the song	Enregistrer la durée dans la chanson	Guardar duración en la canción
@@ -1054,3 +1054,10 @@ Não consegui guardar a biblioteca: {e}. Se fechar agora, perde as últimas alte
 (por arranjar)	(still to get)	(à trouver)	(pendiente)
 A app fechou enquanto escrevia "{title}". O que estava escrito foi guardado.	The app closed while you were writing "{title}". What was written has been saved.	L'app s'est fermée pendant que vous écriviez « {title} ». Ce qui était écrit a été enregistré.	La app se cerró mientras escribía «{title}». Lo que estaba escrito se guardó.
 Apagar?	Delete?	Supprimer ?	¿Borrar?
+Também pode tocar no lado esquerdo ou direito da página para recuar ou avançar, e no meio para ecrã inteiro.	You can also tap the left or right side of the page to go back or forward, and the middle for full screen.	Vous pouvez aussi toucher le côté gauche ou droit de la page pour reculer ou avancer, et le milieu pour le plein écran.	También puede tocar el lado izquierdo o derecho de la página para retroceder o avanzar, y el centro para pantalla completa.
+Precisa de um ecrã mais largo do que este. No modo Palco, a seguinte aparece sempre em baixo.	It needs a wider screen than this one. In Stage mode, the next one always shows at the bottom.	Il faut un écran plus large que celui-ci. En mode Scène, la suivante s'affiche toujours en bas.	Necesita una pantalla más ancha que esta. En el modo Escenario, la siguiente aparece siempre abajo.
+Esta música tem o seu próprio tamanho ({own}%): mude-o na lupa da barra de cima.	This song has its own size ({own}%): change it with the magnifier in the top bar.	Cette chanson a sa propre taille ({own} %) : changez-la avec la loupe de la barre du haut.	Esta canción tiene su propio tamaño ({own}%): cámbielo con la lupa de la barra superior.
+Dó	Do	Do	Do
+Ré	Re	Ré	Re
+Fá	Fa	Fa	Fa
+Lá	La	La	La

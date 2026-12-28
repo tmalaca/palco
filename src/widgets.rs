@@ -108,7 +108,7 @@ pub fn split_words(t: &str) -> Vec<String> {
 pub fn abbreviate_section(name: &str) -> String {
     let lower = name.to_lowercase();
     let num: String = name.chars().filter(|c| c.is_ascii_digit()).collect();
-    let base = if lower.starts_with("verse") || lower.starts_with("verso") || lower.starts_with("couplet") || lower.starts_with("estrofa") {
+    let base = if lower.starts_with("verse") || lower.starts_with("verso") || lower.starts_with("couplet") || lower.starts_with("estrof") {
         "V"
     } else if lower.starts_with("pre") || lower.starts_with("pré") {
         "PR"

@@ -17,7 +17,12 @@ pub(super) struct SongLayout {
     pub(super) rows: Vec<f32>,
     /// where every blank line (a break between stanzas) starts
     pub(super) breaks: Vec<f32>,
+    /// lines with a word broken for being wider than the page
+    pub(super) torn: Vec<f32>,
 }
+
+/// Between the columns of a page.
+const COLUMN_GAP: f32 = 40.0;
 
 impl PalcoApp {
     /// Swipe left/right on the page to go to the next/previous song.
@@ -68,6 +73,8 @@ impl PalcoApp {
             };
             self.sheet.active = false;
             if Self::has_sheet(&song) && !self.drawing {
+                self.sections_y.clear();
+                self.page_starts.clear();
                 self.sheet_view(ui, &song, now);
                 return;
             }
@@ -83,11 +90,17 @@ impl PalcoApp {
                 self.page_view(ui, &song, &parsed, now);
                 return;
             }
+            self.page_starts.clear();
+            // drawn on in the width its pages have, or the strokes would miss their words there
+            let as_page = (self.drawing && self.s().page_mode).then(|| {
+                let (_, _, width) = self.page_frame(ui.max_rect());
+                (width, self.fit_cache.filter(|_| self.s().fit_page).map_or(1.0, |c| c.1))
+            });
             let (opacity, slide) = self.page_entrance(ctx);
             let mut sa = ScrollArea::vertical().id_salt("viewer").auto_shrink([false, false]).drag_to_scroll(!self.drawing);
             if let Some(target) = self.scroll_to {
-                // a finger, the wheel or autoscroll takes over
-                let taken = self.auto.running || ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.is_decidedly_dragging());
+                // a finger or the wheel takes over
+                let taken = ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.is_decidedly_dragging());
                 if taken {
                     self.scroll_to = None;
                 } else {
@@ -102,18 +115,18 @@ impl PalcoApp {
                     ctx.request_repaint();
                 }
             }
-            if let Some(y) = self.set_scroll.take() {
-                let max = (self.content_h - self.view_h).max(0.0);
-                sa = sa.vertical_scroll_offset(y.clamp(0.0, max));
+            let asked = self.set_scroll.take().map(|y| y.clamp(0.0, (self.content_h - self.view_h).max(0.0)));
+            if let Some(y) = asked {
+                sa = sa.vertical_scroll_offset(y);
             }
             let out = sa.show(ui, |ui| {
                 let avail = ui.available_width();
                 let wide = avail >= WIDE;
                 let margin = if wide { 36.0 } else { 18.0 };
-                let content_w = (avail - margin * 2.0).min(900.0);
+                let (content_w, mul) = as_page.unwrap_or(((avail - margin * 2.0).min(900.0), 1.0));
                 let left = ui.max_rect().left() + (avail - content_w) / 2.0;
                 let top = ui.max_rect().top();
-                let SongLayout { ops, height, sections, diagrams, key_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, 1.0);
+                let SongLayout { ops, height, sections, diagrams, key_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, mul);
                 let sense = if self.drawing { Sense::click_and_drag() } else { Sense::click() };
                 let (rect, resp) = ui.allocate_exact_size(vec2(avail, height + 80.0), sense);
                 let mut painter = ui.painter_at(rect);
@@ -148,7 +161,8 @@ impl PalcoApp {
                         let ly = p.y - origin.y;
                         let hit = sections.iter().position(|(_, y0, y1)| ly >= *y0 && ly <= *y1);
                         let rel = (ly - self.scroll_offset) / self.view_h.max(1.0);
-                        if let Some(i) = hit.filter(|_| p.x < left + content_w * 0.5) {
+                        let projecting = self.present.on || self.present.window;
+                        if let Some(i) = hit.filter(|_| projecting && p.x < left + content_w * 0.5) {
                             self.selected_section = Some(i);
                             // OpenSong hybrid: a tapped section goes to the projector
                             self.present_follow_section(i, 0);
@@ -157,7 +171,7 @@ impl PalcoApp {
                         } else if rel > 0.75 {
                             self.glide_by(self.view_h * self.s().scroll_percentage);
                         } else {
-                            self.full_screen = !self.full_screen;
+                            self.toggle_full_screen();
                         }
                     }
                 }
@@ -169,36 +183,15 @@ impl PalcoApp {
             self.content_h = out.content_size.y;
             self.view_h = out.inner_rect.height();
 
-            // autoscroll: linear over the song's duration
-            if self.auto.running && self.auto.page.is_some() {
-                self.auto.running = false; // it was turning pages: the view changed
-            }
-            if self.auto.running {
-                self.auto.long = true;
-                let t = (now - self.auto.start) as f32 - self.auto.delay;
-                let max = (self.content_h - self.view_h).max(0.0);
-                self.auto.progress = if max > 0.0 { self.scroll_offset / max } else { 0.0 };
-                if t >= 0.0 && max > 0.0 {
-                    let speed = max / self.auto.duration.max(1) as f32;
-                    let y = self.auto.from + speed * t;
-                    if y >= max {
-                        self.auto.running = false;
-                        self.set_scroll = Some(max);
-                    } else {
-                        self.set_scroll = Some(y);
-                    }
-                } else if max <= 0.0 && t >= 0.0 {
-                    self.auto.running = false;
-                }
-                ctx.request_repaint();
-            }
+            let by_hand = ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.is_decidedly_dragging());
+            self.auto_scroll(ctx, asked, by_hand, now);
         });
     }
 
-    /// Page view (or stage mode, whose pages are sections) is on, and not
+    /// Page view (or stage mode, whose pages are sections; or sheet music) is on, and not
     /// while drawing, which needs the long page.
     pub(super) fn page_mode_on(&self) -> bool {
-        (self.performance() || self.s().page_mode || self.s().stage_mode) && !self.drawing
+        (self.performance() || self.s().page_mode || self.s().stage_mode || self.sheet.active) && !self.drawing
     }
 
     /// Go one page forward or back; past the last/first page, to the
@@ -219,26 +212,43 @@ impl PalcoApp {
         } else if self.page > 0 {
             self.page -= 1;
         } else {
-            let before = self.current;
+            let before = (self.current, self.set_pos);
             self.page = usize::MAX;
             self.step_song(-1, now);
-            if self.current == before {
+            if (self.current, self.set_pos) == before {
                 self.page = 0;
             }
         }
+    }
+
+    /// The pages (or, on stage, the parts) of the song on the screen now. When they are no
+    /// longer the same ones, the page shown is the one with what was being read.
+    pub(super) fn keep_place(&mut self, starts: Vec<f32>, sections: Vec<(String, f32, f32)>) {
+        let old = (std::mem::take(&mut self.page_starts), std::mem::take(&mut self.sections_y));
+        let new = (starts, sections);
+        let page = crate::pages::same_place(&old, self.page, &new).min(new.0.len().max(1) - 1);
+        if page != self.page {
+            self.page = page;
+            self.page_shown = None; // it is where it was: nothing turns
+        }
+        (self.page_starts, self.sections_y) = new;
+    }
+
+    /// Where the columns of a page go: their place, how many and how wide.
+    fn page_frame(&self, full: Rect) -> (Rect, usize, f32) {
+        let margin = if full.width() >= WIDE { 36.0 } else { 16.0 };
+        let footer = 34.0;
+        let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + 8.0), pos2(full.right() - margin, full.bottom() - footer));
+        let ncols = crate::pages::column_count(self.s().page_columns, area.width(), area.height());
+        (area, ncols, ((area.width() - COLUMN_GAP * (ncols as f32 - 1.0)) / ncols as f32).min(900.0))
     }
 
     /// SongbookPro-style pages: sections fill columns of the screen's height
     /// (never cut in two unless taller than a column), columns make pages.
     pub(super) fn page_view(&mut self, ui: &mut Ui, song: &Song, parsed: &Parsed, now: f64) {
         let full = ui.max_rect();
-        let wide = full.width() >= WIDE;
-        let margin = if wide { 36.0 } else { 16.0 };
-        let gap = 40.0;
-        let footer = 34.0;
-        let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + 8.0), pos2(full.right() - margin, full.bottom() - footer));
-        let ncols = crate::pages::column_count(self.s().page_columns, area.width(), area.height());
-        let col_w = ((area.width() - gap * (ncols as f32 - 1.0)) / ncols as f32).min(900.0);
+        let gap = COLUMN_GAP;
+        let (area, ncols, col_w) = self.page_frame(full);
         let col_h = area.height();
         // "Fit to one page": the largest text size (down to 45 %) that needs one page
         let mut mul = 1.0;
@@ -279,9 +289,7 @@ impl PalcoApp {
         let cols = crate::pages::columns(&crate::pages::blocks(&starts, l.height), &l.rows, col_h);
         let pages = cols.len().div_ceil(ncols).max(1);
         self.page_count = pages;
-        self.page_starts = cols.iter().step_by(ncols).map(|c| c.y0).collect();
-        self.page = self.page.min(pages - 1);
-        self.sections_y = l.sections.clone();
+        self.keep_place(cols.iter().step_by(ncols).map(|c| c.y0).collect(), l.sections.clone());
 
         let resp = ui.interact(full, Id::new("page_view"), Sense::click());
         let painter = ui.painter_at(full);
@@ -370,7 +378,7 @@ impl PalcoApp {
                 } else if rel > 0.7 {
                     self.turn_page(1, now);
                 } else {
-                    self.full_screen = !self.full_screen;
+                    self.toggle_full_screen();
                 }
             }
         }
@@ -434,7 +442,10 @@ impl PalcoApp {
             }
             if capo_used > 0 {
                 match &m.key {
-                    Some(k) => right.push(crate::tf!("Capo {capo_used} (formas em {})", song::transpose_key(k, shift, s.enharmonic))),
+                    Some(k) => {
+                        let shapes = song::transpose_key(k, shift, s.enharmonic);
+                        right.push(crate::tf!("Capo {capo_used} (formas em {})", if s.chord_style == song::ChordStyle::Solfege { song::solfege(&shapes) } else { shapes }))
+                    }
                     None => right.push(crate::tf!("Capo {capo_used}")),
                 }
             } else if let Some(c) = m.capo.filter(|c| *c > 0) {
@@ -452,13 +463,15 @@ impl PalcoApp {
         }
         // the key (first line, when there is one) stands out from the rest
         let meta_f = |i: usize| if i == 0 && m.key.is_some() { strong(20.0 * sc) } else { FontId::new(16.0 * sc, fam.clone()) };
-        let mut right_w: f32 = 0.0;
+        let right_w = right.iter().map(|line| measure(line, &plain(21.0))).fold(0.0, f32::max);
+        let title_w = if right.is_empty() { width } else { (width - right_w - 24.0).max(width * 0.45) };
         let mut right_bottom = y + 4.0;
         let mut key_rect = None;
         for (i, line) in right.iter().enumerate() {
-            let f = meta_f(i);
+            // written smaller when it would run into the title
+            let mut f = meta_f(i);
+            f.size *= ((width - title_w - 10.0) / measure(line, &f)).min(1.0);
             let w = measure(line, &f);
-            right_w = right_w.max(measure(line, &plain(21.0)));
             let is_key = i == 0 && m.key.is_some();
             let at = pos2(width - w, right_bottom);
             right_bottom += ui.fonts(|fs| fs.row_height(&FontId::new(21.0 * sc, fam.clone())));
@@ -469,14 +482,16 @@ impl PalcoApp {
             }
             ops.push(Op::Text { pos: at, text: line.clone(), font: f, color: if is_key { label_col } else { sub_col }, bold: is_key, italic: false });
         }
-        let title_w = if right.is_empty() { width } else { (width - right_w - 24.0).max(width * 0.45) };
         let row = |size: f32| ui.fonts(|fs| fs.row_height(&plain(size)));
         let height = |t: &str, size: f32| ui.fonts(|fs| fs.layout(t.to_string(), plain(size), text_col, title_w)).size().y;
         let lay = |size: f32| ui.fonts(|fs| fs.layout(m.title.clone(), title(size * sc), text_col, title_w));
         let th = height(&m.title, 34.0);
         // as large as fits the place of the plain title; one line may rise a little above it
         let room = if th < row(34.0) * 1.5 { th + 11.0 * sc } else { th + 1.0 };
-        let g = [42.0, 38.0, 34.0, 30.0, 26.0].into_iter().map(lay).find(|g| g.size().y <= room).unwrap_or_else(|| lay(22.0));
+        // (no word of it broken in two)
+        let longest = m.title.split_whitespace().map(|w| measure(w, &title(sc * 22.0))).fold(1.0, f32::max) / 22.0;
+        let whole = title_w / longest;
+        let g = [42.0, 38.0, 34.0, 30.0, 26.0].into_iter().filter(|s| *s <= whole).map(lay).find(|g| g.size().y <= room).unwrap_or_else(|| lay(whole.clamp(10.0, 22.0)));
         // a title that now needs fewer lines leaves the room below the artist, not above
         let spare = if th - g.size().y > row(34.0) * 0.5 { th - g.size().y } else { 0.0 };
         ops.push(Op::Galley { pos: pos2(0.0, y + th - spare - g.size().y), galley: g, color: text_col, bold: true });
@@ -528,6 +543,7 @@ impl PalcoApp {
 
         let mut sections: Vec<(String, f32, f32)> = Vec::new();
         let mut breaks: Vec<f32> = Vec::new();
+        let mut torn: Vec<f32> = Vec::new();
         let gap = 0.3 * chord_f.size;
         let inline = s.chord_position == ChordPosition::Inline;
         let (lyrics_only, chords_only) = (s.show_mode == 1, s.show_mode == 2);
@@ -559,13 +575,19 @@ impl PalcoApp {
                     y += 4.0;
                     sections.push((name.clone(), y, y));
                     let shown = name.trim_end_matches(':').to_string();
-                    ops.push(Op::Text { pos: pos2(0.0, y), text: shown, font: label_f.clone(), color: label_col, bold: true, italic: false });
+                    let mut f = label_f.clone();
+                    f.size *= (width / measure(&shown, &f)).min(1.0);
+                    ops.push(Op::Text { pos: pos2(0.0, y), text: shown, font: f, color: label_col, bold: true, italic: false });
                     y += row(21.0) + 4.0;
                 }
                 Block::Comment(c) => {
                     rows_y.push(y);
-                    ops.push(Op::Text { pos: pos2(0.0, y), text: c.clone(), font: lyric_f.clone(), color: sub_col, bold: false, italic: true });
-                    y += lyric_h * s.line_spacing;
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append(c, 0.0, egui::TextFormat { font_id: lyric_f.clone(), color: sub_col, italics: true, ..Default::default() });
+                    job.wrap.max_width = width;
+                    let g = ui.fonts(|fs| fs.layout_job(job));
+                    y += (g.size().y - lyric_h).max(0.0) + lyric_h * s.line_spacing;
+                    ops.push(Op::Galley { pos: pos2(0.0, rows_y[rows_y.len() - 1]), galley: g, color: sub_col, bold: false });
                 }
                 Block::Tab(_) if lyrics_only => {}
                 Block::Tab(tab) if s.show_tabs && !chords_only => {
@@ -666,6 +688,7 @@ impl PalcoApp {
                     // flow into rows
                     #[allow(clippy::type_complexity)] // x, chord, words, width
                     let mut rows: Vec<Vec<(f32, Option<String>, String, f32)>> = vec![Vec::new()];
+                    let mut broken = false;
                     let mut x = 0.0;
                     for tok in tokens {
                         let mut parts = Vec::new();
@@ -688,6 +711,7 @@ impl PalcoApp {
                         if w > width && w - parts.last().map_or(0.0, |p| tail(&p.2)) > width {
                             // one word wider than the screen (a link, "hallelu-u-u-u…"):
                             // broken between its chords, and inside when that is not enough
+                            broken = true;
                             for (_, mut ch, t, mut adv) in parts {
                                 let mut rest = t.as_str();
                                 loop {
@@ -718,6 +742,9 @@ impl PalcoApp {
                             rows.last_mut().unwrap().push((x + dx, ch, t, adv));
                         }
                         x += w;
+                    }
+                    if broken {
+                        torn.push(y);
                     }
                     for row in rows {
                         if row.is_empty() {
@@ -760,7 +787,7 @@ impl PalcoApp {
             last.2 = y;
         }
         close_tint(&mut ops, &mut tint, y);
-        SongLayout { ops, height: y + 20.0, sections, diagrams, key_rect, rows: rows_y, breaks }
+        SongLayout { ops, height: y + 20.0, sections, diagrams, key_rect, rows: rows_y, breaks, torn }
     }
 
     // ------------------------------------------------------------ songs menu
