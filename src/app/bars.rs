@@ -271,6 +271,39 @@ impl PalcoApp {
         }
     }
 
+    /// The same, a little at a time: a slow pinch counts too.
+    pub(super) fn pinch_song_zoom(&mut self, scale: f32) {
+        if let Some(s) = self.current.and_then(|id| self.lib.song_mut(id)) {
+            s.zoom = Some(scale.clamp(0.6, 2.0));
+            self.dirty = true;
+        }
+    }
+
+    /// The middle of the page touched. On stage there is nothing more to hide.
+    pub(super) fn toggle_full_screen(&mut self) {
+        self.full_screen = !self.full_screen && !self.performance();
+    }
+
+    /// The × that leaves full screen. It goes away when nothing is touched for a while: it
+    /// stands over the song's key.
+    pub(super) fn full_screen_exit(&mut self, ctx: &egui::Context) {
+        const SHOWN: f32 = 3.0;
+        let still = ctx.input(|i| i.pointer.time_since_last_movement().min(i.pointer.time_since_last_click()));
+        if !self.full_screen || still >= SHOWN {
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(SHOWN - still));
+        let screen = safe_rect(ctx);
+        egui::Area::new(Id::new("fs_exit")).order(Order::Foreground).fixed_pos(pos2(screen.right() - 52.0, screen.top() + 8.0)).show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(vec2(44.0, 32.0), Sense::click());
+            ui.painter().rect_filled(r, CornerRadius::same(8), RAISED_BG);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, "×", FontId::proportional(16.0), Color32::WHITE);
+            if resp.clicked() {
+                self.full_screen = false;
+            }
+        });
+    }
+
     pub(super) fn menubar_button(&mut self, ui: &mut Ui, r: Rect, icon: Icon, panel: Panel) {
         let mut resp = ui.interact(r, Id::new(("mb", icon as u8)), Sense::click());
         if panel == Panel::Editor {

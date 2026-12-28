@@ -21,6 +21,9 @@ pub(super) struct SongLayout {
     pub(super) torn: Vec<f32>,
 }
 
+/// Between the columns of a page.
+const COLUMN_GAP: f32 = 40.0;
+
 impl PalcoApp {
     /// Swipe left/right on the page to go to the next/previous song.
     pub(super) fn swipe(&mut self, ctx: &egui::Context, page: Rect, now: f64) {
@@ -70,6 +73,8 @@ impl PalcoApp {
             };
             self.sheet.active = false;
             if Self::has_sheet(&song) && !self.drawing {
+                self.sections_y.clear();
+                self.page_starts.clear();
                 self.sheet_view(ui, &song, now);
                 return;
             }
@@ -85,11 +90,17 @@ impl PalcoApp {
                 self.page_view(ui, &song, &parsed, now);
                 return;
             }
+            self.page_starts.clear();
+            // drawn on in the width its pages have, or the strokes would miss their words there
+            let as_page = (self.drawing && self.s().page_mode).then(|| {
+                let (_, _, width) = self.page_frame(ui.max_rect());
+                (width, self.fit_cache.filter(|_| self.s().fit_page).map_or(1.0, |c| c.1))
+            });
             let (opacity, slide) = self.page_entrance(ctx);
             let mut sa = ScrollArea::vertical().id_salt("viewer").auto_shrink([false, false]).drag_to_scroll(!self.drawing);
             if let Some(target) = self.scroll_to {
-                // a finger, the wheel or autoscroll takes over
-                let taken = self.auto.running || ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.is_decidedly_dragging());
+                // a finger or the wheel takes over
+                let taken = ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.is_decidedly_dragging());
                 if taken {
                     self.scroll_to = None;
                 } else {
@@ -104,18 +115,18 @@ impl PalcoApp {
                     ctx.request_repaint();
                 }
             }
-            if let Some(y) = self.set_scroll.take() {
-                let max = (self.content_h - self.view_h).max(0.0);
-                sa = sa.vertical_scroll_offset(y.clamp(0.0, max));
+            let asked = self.set_scroll.take().map(|y| y.clamp(0.0, (self.content_h - self.view_h).max(0.0)));
+            if let Some(y) = asked {
+                sa = sa.vertical_scroll_offset(y);
             }
             let out = sa.show(ui, |ui| {
                 let avail = ui.available_width();
                 let wide = avail >= WIDE;
                 let margin = if wide { 36.0 } else { 18.0 };
-                let content_w = (avail - margin * 2.0).min(900.0);
+                let (content_w, mul) = as_page.unwrap_or(((avail - margin * 2.0).min(900.0), 1.0));
                 let left = ui.max_rect().left() + (avail - content_w) / 2.0;
                 let top = ui.max_rect().top();
-                let SongLayout { ops, height, sections, diagrams, key_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, 1.0);
+                let SongLayout { ops, height, sections, diagrams, key_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, mul);
                 let sense = if self.drawing { Sense::click_and_drag() } else { Sense::click() };
                 let (rect, resp) = ui.allocate_exact_size(vec2(avail, height + 80.0), sense);
                 let mut painter = ui.painter_at(rect);
@@ -150,7 +161,8 @@ impl PalcoApp {
                         let ly = p.y - origin.y;
                         let hit = sections.iter().position(|(_, y0, y1)| ly >= *y0 && ly <= *y1);
                         let rel = (ly - self.scroll_offset) / self.view_h.max(1.0);
-                        if let Some(i) = hit.filter(|_| p.x < left + content_w * 0.5) {
+                        let projecting = self.present.on || self.present.window;
+                        if let Some(i) = hit.filter(|_| projecting && p.x < left + content_w * 0.5) {
                             self.selected_section = Some(i);
                             // OpenSong hybrid: a tapped section goes to the projector
                             self.present_follow_section(i, 0);
@@ -159,7 +171,7 @@ impl PalcoApp {
                         } else if rel > 0.75 {
                             self.glide_by(self.view_h * self.s().scroll_percentage);
                         } else {
-                            self.full_screen = !self.full_screen;
+                            self.toggle_full_screen();
                         }
                     }
                 }
@@ -171,36 +183,15 @@ impl PalcoApp {
             self.content_h = out.content_size.y;
             self.view_h = out.inner_rect.height();
 
-            // autoscroll: linear over the song's duration
-            if self.auto.running && self.auto.page.is_some() {
-                self.auto.running = false; // it was turning pages: the view changed
-            }
-            if self.auto.running {
-                self.auto.long = true;
-                let t = (now - self.auto.start) as f32 - self.auto.delay;
-                let max = (self.content_h - self.view_h).max(0.0);
-                self.auto.progress = if max > 0.0 { self.scroll_offset / max } else { 0.0 };
-                if t >= 0.0 && max > 0.0 {
-                    let speed = max / self.auto.duration.max(1) as f32;
-                    let y = self.auto.from + speed * t;
-                    if y >= max {
-                        self.auto.running = false;
-                        self.set_scroll = Some(max);
-                    } else {
-                        self.set_scroll = Some(y);
-                    }
-                } else if max <= 0.0 && t >= 0.0 {
-                    self.auto.running = false;
-                }
-                ctx.request_repaint();
-            }
+            let by_hand = ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.is_decidedly_dragging());
+            self.auto_scroll(ctx, asked, by_hand, now);
         });
     }
 
-    /// Page view (or stage mode, whose pages are sections) is on, and not
+    /// Page view (or stage mode, whose pages are sections; or sheet music) is on, and not
     /// while drawing, which needs the long page.
     pub(super) fn page_mode_on(&self) -> bool {
-        (self.performance() || self.s().page_mode || self.s().stage_mode) && !self.drawing
+        (self.performance() || self.s().page_mode || self.s().stage_mode || self.sheet.active) && !self.drawing
     }
 
     /// Go one page forward or back; past the last/first page, to the
@@ -221,26 +212,43 @@ impl PalcoApp {
         } else if self.page > 0 {
             self.page -= 1;
         } else {
-            let before = self.current;
+            let before = (self.current, self.set_pos);
             self.page = usize::MAX;
             self.step_song(-1, now);
-            if self.current == before {
+            if (self.current, self.set_pos) == before {
                 self.page = 0;
             }
         }
+    }
+
+    /// The pages (or, on stage, the parts) of the song on the screen now. When they are no
+    /// longer the same ones, the page shown is the one with what was being read.
+    pub(super) fn keep_place(&mut self, starts: Vec<f32>, sections: Vec<(String, f32, f32)>) {
+        let old = (std::mem::take(&mut self.page_starts), std::mem::take(&mut self.sections_y));
+        let new = (starts, sections);
+        let page = crate::pages::same_place(&old, self.page, &new).min(new.0.len().max(1) - 1);
+        if page != self.page {
+            self.page = page;
+            self.page_shown = None; // it is where it was: nothing turns
+        }
+        (self.page_starts, self.sections_y) = new;
+    }
+
+    /// Where the columns of a page go: their place, how many and how wide.
+    fn page_frame(&self, full: Rect) -> (Rect, usize, f32) {
+        let margin = if full.width() >= WIDE { 36.0 } else { 16.0 };
+        let footer = 34.0;
+        let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + 8.0), pos2(full.right() - margin, full.bottom() - footer));
+        let ncols = crate::pages::column_count(self.s().page_columns, area.width(), area.height());
+        (area, ncols, ((area.width() - COLUMN_GAP * (ncols as f32 - 1.0)) / ncols as f32).min(900.0))
     }
 
     /// SongbookPro-style pages: sections fill columns of the screen's height
     /// (never cut in two unless taller than a column), columns make pages.
     pub(super) fn page_view(&mut self, ui: &mut Ui, song: &Song, parsed: &Parsed, now: f64) {
         let full = ui.max_rect();
-        let wide = full.width() >= WIDE;
-        let margin = if wide { 36.0 } else { 16.0 };
-        let gap = 40.0;
-        let footer = 34.0;
-        let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + 8.0), pos2(full.right() - margin, full.bottom() - footer));
-        let ncols = crate::pages::column_count(self.s().page_columns, area.width(), area.height());
-        let col_w = ((area.width() - gap * (ncols as f32 - 1.0)) / ncols as f32).min(900.0);
+        let gap = COLUMN_GAP;
+        let (area, ncols, col_w) = self.page_frame(full);
         let col_h = area.height();
         // "Fit to one page": the largest text size (down to 45 %) that needs one page
         let mut mul = 1.0;
@@ -281,9 +289,7 @@ impl PalcoApp {
         let cols = crate::pages::columns(&crate::pages::blocks(&starts, l.height), &l.rows, col_h);
         let pages = cols.len().div_ceil(ncols).max(1);
         self.page_count = pages;
-        self.page_starts = cols.iter().step_by(ncols).map(|c| c.y0).collect();
-        self.page = self.page.min(pages - 1);
-        self.sections_y = l.sections.clone();
+        self.keep_place(cols.iter().step_by(ncols).map(|c| c.y0).collect(), l.sections.clone());
 
         let resp = ui.interact(full, Id::new("page_view"), Sense::click());
         let painter = ui.painter_at(full);
@@ -372,7 +378,7 @@ impl PalcoApp {
                 } else if rel > 0.7 {
                     self.turn_page(1, now);
                 } else {
-                    self.full_screen = !self.full_screen;
+                    self.toggle_full_screen();
                 }
             }
         }

@@ -120,6 +120,9 @@ impl PalcoApp {
         let blocks1 = stage_blocks(&l1, &cuts);
         let n = blocks1.len().max(1);
         self.page_count = n;
+        if self.page_starts.len() != n {
+            self.keep_place(blocks1.iter().map(|b| b.1 + 4.0).collect(), l1.sections.clone()); // coming from pages
+        }
         self.page = self.page.min(n - 1);
         let sec = self.page;
         // the height at normal size is part of the key: on the very first frame the
@@ -244,7 +247,7 @@ impl PalcoApp {
                 } else if rel > 0.7 {
                     self.turn_page(1, now);
                 } else {
-                    self.full_screen = !self.full_screen;
+                    self.toggle_full_screen();
                 }
             }
         }

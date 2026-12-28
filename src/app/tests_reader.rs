@@ -270,6 +270,112 @@ fn stage_mode_shrinks_a_part_before_breaking_a_word() {
 
 // ------------------------------------------------ keys, pedals, taps and fingers
 
+/// Several pages of song.
+fn long() -> String {
+    format!("Longa\nAna\nKey: C\nDuration: 1:00\n\n{}", (1..9).map(|i| format!("Verso {i}:\n[C]uma linha\noutra linha\nmais uma\nquarta\nquinta\n\n")).collect::<String>())
+}
+
+#[test]
+fn the_autoscroll_key_works_in_pages_too() {
+    let mut h = app();
+    open(&mut h, &long());
+    for paged in [false, true] {
+        h.state_mut().lib.settings.page_mode = paged;
+        h.run_steps(2);
+        key(&mut h, Key::A);
+        assert!(h.state().auto.running, "pages: {paged}");
+        key(&mut h, Key::A);
+        assert!(!h.state().auto.running, "pages: {paged}");
+    }
+}
+
+#[test]
+fn a_pedal_or_the_wheel_moves_a_page_that_scrolls_by_itself() {
+    let mut h = app();
+    open(&mut h, &long());
+    let now = time(&h);
+    h.state_mut().start_autoscroll(now, 0.);
+    h.run_steps(4);
+    let before = h.state().scroll_offset;
+    key(&mut h, Key::PageDown);
+    h.run_steps(8);
+    let after = h.state().scroll_offset;
+    assert!(after > before + 300., "{before} -> {after}");
+    assert!(h.state().auto.running);
+    h.run_steps(4);
+    assert!(h.state().scroll_offset > after, "and it goes on from there");
+    h.input_mut().events.push(Event::PointerMoved(pos2(200., 400.)));
+    h.input_mut().events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0., 250.), modifiers: Default::default() });
+    h.run_steps(6);
+    assert!(h.state().scroll_offset < after - 100., "back by hand: {}", h.state().scroll_offset);
+}
+
+#[test]
+fn the_quarters_of_the_page_scroll_on_both_sides() {
+    let mut h = app();
+    open(&mut h, &long());
+    for x in [60., 370.] {
+        h.state_mut().set_scroll = Some(0.);
+        h.run_steps(2);
+        tap(&mut h, pos2(x, 780.));
+        h.run_steps(8);
+        assert!(h.state().scroll_offset > 300., "{x}: {}", h.state().scroll_offset);
+        tap(&mut h, pos2(x, 90.));
+        h.run_steps(8);
+        assert!(h.state().scroll_offset < 10., "{x}: {}", h.state().scroll_offset);
+        tap(&mut h, pos2(x, 400.));
+        assert!(h.state().full_screen, "{x}");
+        tap(&mut h, pos2(x, 400.));
+        assert!(!h.state().full_screen, "{x}");
+    }
+}
+
+#[test]
+fn a_slow_pinch_changes_the_size() {
+    let mut h = app();
+    open(&mut h, &long());
+    for _ in 0..60 {
+        h.input_mut().events.push(Event::Zoom(1.003));
+        h.run_steps(1);
+    }
+    let z = h.state().current_song().unwrap().zoom;
+    assert!(z.is_some_and(|z| z > 1.1), "{z:?}");
+}
+
+#[test]
+fn sheet_music_turns_with_the_pedal_whatever_the_view_of_the_charts() {
+    let mut h = app();
+    open(&mut h, &long());
+    let a = h.state_mut();
+    let dir = std::env::temp_dir().join(format!("palco-sheet-{}", crate::sync::new_uid()));
+    std::fs::create_dir_all(&dir).unwrap();
+    a.files_dir = Some(dir.clone());
+    let (_, pdf) = a.make_pdf(None).unwrap();
+    let pdf2 = dir.join("mais.pdf");
+    std::fs::copy(&pdf, &pdf2).unwrap();
+    let id = a.lib.song_from_file(&pdf, &dir).unwrap();
+    for name in ["b.pdf", "c.pdf", "d.pdf"] {
+        a.lib.attach_copy(id, &pdf2, name, &dir).unwrap();
+    }
+    a.lib.song_mut(id).unwrap().sheet = true;
+    a.open_song(id, 0.);
+    h.run_steps(3);
+    let n = h.state().page_count;
+    assert!(n >= 4, "{n}");
+    assert!(h.state().sections_y.is_empty(), "no buttons for the parts of the song before");
+    key(&mut h, Key::PageDown);
+    assert_eq!((h.state().current, h.state().page), (Some(id), 1));
+    // two by two when the screen lies down: pairs stay pairs
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(2);
+    assert_eq!((h.state().sheet.two_up, h.state().page), (true, 0));
+    h.state_mut().panel = Some(Panel::Style);
+    h.state_mut().style_tab = 2;
+    h.run_steps(3);
+    assert!(find(&h, tr("Virar meia página de cada vez")).is_some(), "its settings are there too");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // ------------------------------------------------ switches that must do something
 
 #[test]
@@ -308,7 +414,167 @@ fn every_section_can_be_put_in_the_order() {
 
 // ------------------------------------------------ sets
 
+#[test]
+fn going_back_to_the_same_song_in_a_set_lands_on_its_last_page() {
+    let mut h = app();
+    let id = open(&mut h, &long());
+    let a = h.state_mut();
+    a.lib.settings.page_mode = true;
+    let si = a.lib.push_set("Bis", false, vec![id, id]);
+    a.active_set = Some(si);
+    a.set_pos = 1;
+    a.page = 0;
+    h.run_steps(3);
+    key(&mut h, Key::PageUp);
+    h.run_steps(2);
+    let a = h.state();
+    assert_eq!((a.set_pos, a.page), (0, a.page_count - 1));
+}
+
+#[test]
+fn a_drawing_is_made_on_the_page_it_is_shown_on() {
+    let mut h = app();
+    open(&mut h, &long());
+    h.state_mut().lib.settings.page_mode = true;
+    for size in [vec2(430., 900.), vec2(1280., 800.)] {
+        h.set_size(size);
+        h.state_mut().drawing = false;
+        h.run_steps(8);
+        // the key is at the right edge: where it stands tells how wide the page is
+        let wide = |h: &App| (find(h, &crate::tf!("Tom de {sounding}", sounding = "C")).unwrap().right() - find(h, "Verso 1").unwrap().left()).round();
+        let page = wide(&h);
+        h.state_mut().drawing = true;
+        h.run_steps(8);
+        assert_eq!(wide(&h), page, "{size}");
+    }
+}
+
 // ------------------------------------------------ what already worked
+
+#[test]
+fn swipes_and_side_taps_turn_pages_and_change_song() {
+    let mut h = app();
+    let id = open(&mut h, &long());
+    let swipe = |h: &mut App, from: f32, to: f32| {
+        for (x, pressed) in [(from, Some(true)), ((from + to) / 2., None), (to, None), (to, Some(false))] {
+            let pos = pos2(x, 500.);
+            h.input_mut().events.push(Event::PointerMoved(pos));
+            if let Some(pressed) = pressed {
+                h.input_mut().events.push(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            }
+            h.run_steps(1);
+        }
+        h.run_steps(8);
+    };
+    h.state_mut().lib.settings.page_mode = true;
+    h.run_steps(2);
+    swipe(&mut h, 350., 100.);
+    assert_eq!((h.state().current, h.state().page), (Some(id), 1));
+    swipe(&mut h, 100., 350.);
+    assert_eq!((h.state().current, h.state().page), (Some(id), 0));
+    tap(&mut h, pos2(400., 500.));
+    assert_eq!(h.state().page, 1);
+    tap(&mut h, pos2(20., 500.));
+    assert_eq!(h.state().page, 0);
+    tap(&mut h, pos2(215., 500.));
+    assert!(h.state().full_screen);
+    tap(&mut h, pos2(215., 500.));
+    h.state_mut().lib.settings.page_mode = false;
+    h.run_steps(2);
+    swipe(&mut h, 350., 100.);
+    assert_ne!(h.state().current, Some(id), "in one long page a swipe changes song");
+}
+
+#[test]
+fn from_home_to_the_stage_and_back() {
+    let mut h = app();
+    crate::i18n::set_language(h.state().lib.settings.language);
+    h.state_mut().go_home();
+    h.run_steps(4);
+    tap_text(&mut h, tr("Preparar"));
+    assert!(h.state().desk.inspection.is_some());
+    tap_text(&mut h, tr("Entrar em palco"));
+    let a = h.state();
+    assert!(a.desk.mode == desk::Mode::Live && a.active_set == a.featured() && a.set_pos == 0);
+    let set = a.active_set.unwrap();
+    let ids = a.lib.sets[set].songs.clone();
+    for _ in 0..40 {
+        tap_text(&mut h, "›");
+    }
+    let a = h.state();
+    assert_eq!((a.current, a.set_pos), (ids.last().copied(), ids.len() - 1), "through every section to the last song");
+    // the middle hides nothing more there
+    let now = h.ctx.screen_rect().center();
+    tap(&mut h, now);
+    assert!(!h.state().full_screen);
+    tap_text(&mut h, tr("Em palco"));
+    tap_text(&mut h, tr("Sair"));
+    assert!(h.state().desk.mode == desk::Mode::Home);
+    tap_text(&mut h, tr("Ensaiar"));
+    assert!(h.state().desk.mode == desk::Mode::Practice);
+    let bpm = h.state().metro.bpm;
+    tap_text(&mut h, "+5");
+    assert_eq!(h.state().metro.bpm, bpm + 5.);
+    tap_text(&mut h, tr("Repetir secção"));
+    let page = h.state().page;
+    key(&mut h, Key::PageDown);
+    assert_eq!(h.state().page, page, "the section is held");
+    tap_text(&mut h, tr("Fim"));
+    tap_text(&mut h, tr("Sair"));
+    tap_text(&mut h, tr("Abrir"));
+    assert!(h.state().desk.mode == desk::Mode::Read);
+}
+
+#[test]
+fn the_song_opens_scrolling_after_the_time_asked_for() {
+    let mut h = app();
+    let id = open(&mut h, &long());
+    assert_eq!(h.state().auto.duration, 60);
+    h.state_mut().lib.settings.autoscroll_auto_start = 1.;
+    let now = time(&h);
+    h.state_mut().open_song(id, now);
+    h.run_steps(3);
+    assert!(h.state().auto.running && h.state().scroll_offset == 0.);
+    h.run_steps(40);
+    let y = h.state().scroll_offset;
+    let max = h.state().content_h - h.state().view_h;
+    let expect = max / 60. * (time(&h) - now - 1.) as f32;
+    assert!((y - expect).abs() < max / 60., "{y} for {expect}");
+    h.run_steps(300);
+    assert!(!h.state().auto.running && (h.state().scroll_offset - max).abs() < 1.);
+}
 
 // ------------------------------------------------ panels, bars and turning the device
 
+#[test]
+fn turning_the_device_keeps_the_place() {
+    let mut h = app();
+    let id = open(&mut h, &long());
+    h.state_mut().lib.settings.page_mode = true;
+    h.set_size(vec2(360., 780.));
+    h.run_steps(4);
+    h.state_mut().page = h.state().page_count - 1;
+    h.run_steps(4);
+    let shows = |h: &App, name: &str| find(h, name).is_some();
+    assert!(shows(&h, "Verso 7"));
+    let page = h.state().page;
+    h.set_size(vec2(780., 360.));
+    h.run_steps(4);
+    assert!(shows(&h, "Verso 7"), "page {} of {}", h.state().page, h.state().page_count);
+    h.set_size(vec2(360., 780.));
+    h.run_steps(4);
+    assert_eq!(h.state().page, page, "and back");
+    // another size of text, and the stage
+    h.state_mut().lib.song_mut(id).unwrap().zoom = Some(1.6);
+    h.run_steps(4);
+    assert!(shows(&h, "Verso 7"));
+    h.state_mut().lib.settings.stage_mode = true;
+    h.run_steps(8);
+    assert!(shows(&h, "Verso 7"));
+    // the next song starts at its beginning
+    let now = time(&h);
+    let other = h.state().lib.songs[0].id;
+    h.state_mut().open_song(other, now);
+    h.run_steps(4);
+    assert_eq!(h.state().page, 0);
+}

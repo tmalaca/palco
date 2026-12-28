@@ -48,6 +48,41 @@ impl PalcoApp {
         self.auto.progress = 0.0;
     }
 
+    pub(super) fn toggle_autoscroll(&mut self, now: f64) {
+        if self.auto.running {
+            self.auto.running = false;
+        } else {
+            self.start_autoscroll(now, 0.0);
+        }
+    }
+
+    /// The long page while it scrolls by itself. `asked` is where it was told to be and
+    /// `by_hand` whether a finger or the wheel is moving it: then it goes on from there.
+    pub(super) fn auto_scroll(&mut self, ctx: &egui::Context, asked: Option<f32>, by_hand: bool, now: f64) {
+        if self.auto.running && self.auto.page.is_some() {
+            self.auto.running = false; // it was turning pages: the view changed
+        }
+        if !self.auto.running {
+            return;
+        }
+        self.auto.long = true;
+        let max = (self.content_h - self.view_h).max(0.0);
+        let mut t = (now - self.auto.start) as f32 - self.auto.delay;
+        self.auto.progress = if max > 0.0 { self.scroll_offset / max } else { 0.0 };
+        if t < 0.0 {
+            self.auto.from = self.scroll_offset;
+        } else if by_hand || self.scroll_to.is_some() || asked.is_some_and(|y| (y - self.scroll_offset).abs() > 2.0) {
+            (self.auto.from, self.auto.start, self.auto.delay, t) = (self.scroll_offset, now, 0.0, 0.0);
+        }
+        if t >= 0.0 && self.scroll_to.is_none() {
+            // linear over the song's duration
+            let y = self.auto.from + max / self.auto.duration.max(1) as f32 * t;
+            self.auto.running = y < max;
+            self.set_scroll = (max > 0.0).then_some(y.min(max));
+        }
+        ctx.request_repaint();
+    }
+
     /// Autoscroll where there are pages instead of one long page: each page
     /// stays for its share of the song's duration, then turns by itself. It
     /// stops at the last page and never goes on to the next song.
