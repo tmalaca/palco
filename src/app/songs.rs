@@ -916,7 +916,9 @@ impl PalcoApp {
             }
             ui.add_space(16.0);
             Frame::NONE.inner_margin(Margin::symmetric(14, 0)).show(ui, |ui| {
-                if ui.button(RichText::new(crate::tf!("Apagar {what}")).color(Color32::from_rgb(0xFF, 0x5A, 0x50))).clicked() {
+                let red = |ui: &mut Ui, t: &str| ui.button(RichText::new(t).color(Color32::from_rgb(0xFF, 0x5A, 0x50)));
+                // a set does not go to the recycle bin
+                if asks_first(ui, Id::new(("delete-set", &set.uid)), &crate::tf!("Apagar {what}"), tr("Tem a certeza? Apagar"), red) {
                     action = Some((usize::MAX, 0));
                 }
             });

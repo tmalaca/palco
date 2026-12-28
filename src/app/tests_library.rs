@@ -253,7 +253,58 @@ fn what_is_being_written_survives_the_app_being_killed() {
     }
 }
 
+#[test]
+fn what_cannot_be_undone_asks_first() {
+    let (mut h, ids) = playing(PHONE);
+    tap(&mut h, "Apagar alinhamento");
+    assert_eq!(h.state().lib.sets.len(), 1, "one touch is not enough");
+    tap(&mut h, "Tem a certeza? Apagar");
+    assert!(h.state().lib.sets.is_empty());
+    // the bin: one song, and all of it
+    let (mut h, _) = with(&["Um\n", "Dois\n", "Tres\n"], PHONE);
+    for id in ids.iter().take(3) {
+        h.state_mut().lib.delete_song(*id);
+    }
+    h.state_mut().panel = Some(Panel::Trash);
+    h.run_steps(4);
+    tap(&mut h, "Apagar de vez");
+    assert_eq!(h.state().lib.trash.len(), 3);
+    tap(&mut h, "Apagar?");
+    assert_eq!(h.state().lib.trash.len(), 2);
+    tap(&mut h, "Esvaziar reciclagem");
+    assert_eq!(h.state().lib.trash.len(), 2);
+    // left there, the question goes away
+    h.run_steps(40);
+    tap(&mut h, "Esvaziar reciclagem");
+    tap(&mut h, "Tem a certeza? Apagar");
+    assert!(h.state().lib.trash.is_empty());
+}
 
+#[test]
+fn in_the_bin_and_the_history_every_title_can_be_read() {
+    let long = "Uma canção com um título mesmo muito comprido que não cabe\n";
+    let (mut h, ids) = with(&["It Is Well With My Soul\n", long, "Fica\n"], PHONE);
+    let apart = |h: &App, title: &str| {
+        let all: Vec<_> = texts(h).into_iter().filter(|t| t.1.top() > 60. && !t.0.is_empty()).collect();
+        let r = all.iter().find(|t| t.0.starts_with(title)).unwrap().1.shrink(1.);
+        for (t, o) in all.iter().filter(|t| !t.0.starts_with(title)) {
+            assert!(!r.intersects(*o), "{t:?} over {title:?}");
+        }
+    };
+    for id in &ids[..2] {
+        let title = library::song_title(h.state().lib.song(*id).unwrap());
+        h.state_mut().lib.history.push(library::HistoryEntry { song: *id, title, at: 1_790_000_000, set: Some("Ensaio de domingo de manhã".into()) });
+    }
+    h.state_mut().panel = Some(Panel::History);
+    h.run_steps(4);
+    apart(&h, "It Is Well");
+    apart(&h, "Uma canção");
+    ids[..2].iter().for_each(|id| h.state_mut().lib.delete_song(*id));
+    h.state_mut().panel = Some(Panel::Trash);
+    h.run_steps(4);
+    apart(&h, "It Is Well");
+    apart(&h, "Uma canção");
+}
 
 #[test]
 fn a_chart_pasted_is_still_there_when_the_panel_opens_again() {
