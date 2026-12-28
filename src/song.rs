@@ -190,11 +190,17 @@ pub fn format_duration(s: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// "120", "120 bpm", "120bpm" -> the number
+fn first_number(v: &str) -> Option<f32> {
+    let v = &v[v.find(|c: char| c.is_ascii_digit())?..];
+    v[..v.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(v.len())].trim_end_matches('.').parse().ok()
+}
+
 fn apply_meta(meta: &mut Meta, k: &str, v: &str) -> bool {
     let v = v.trim();
     match k {
         "key" => meta.key = if v.is_empty() { None } else { Some(v.to_string()) },
-        "tempo" => meta.tempo = v.split_whitespace().next().and_then(|x| x.parse().ok()),
+        "tempo" => meta.tempo = first_number(v).filter(|t| *t > 0.0),
         "time" => meta.time = parse_time_sig(v),
         "capo" => meta.capo = v.parse().ok(),
         "duration" | "length" => meta.duration = parse_duration(v),
@@ -272,6 +278,8 @@ pub fn parse(text: &str) -> Parsed {
     let mut blocks: Vec<Block> = Vec::new();
     let mut header_lines = 0usize; // title + artist slots
     let mut in_header = true;
+    // {title: …}: the artist comes in braces too, and is not the first line of the song
+    let title_in_braces = text.lines().map(|l| l.trim_start().to_lowercase()).any(|l| l.starts_with("{title:") || l.starts_with("{t:"));
 
     let mut lines = text.lines().peekable();
     // chords read from the line right above a staff
@@ -363,13 +371,12 @@ pub fn parse(text: &str) -> Parsed {
         }
 
         if in_header && header_lines < 2 && !trimmed.contains('[') {
-            if header_lines == 0 && meta.title.is_empty() {
-                meta.title = trimmed.to_string();
-            } else if meta.artist.is_empty() {
-                meta.artist = trimmed.to_string();
+            let name = if header_lines == 0 && meta.title.is_empty() { Some(&mut meta.title) } else { Some(&mut meta.artist).filter(|a| a.is_empty() && !title_in_braces) };
+            if let Some(name) = name {
+                *name = trimmed.to_string();
+                header_lines += 1;
+                continue;
             }
-            header_lines += 1;
-            continue;
         }
         in_header = false;
         blocks.push(Block::Line(parse_line(line)));
@@ -531,7 +538,7 @@ pub fn parse_chord(raw: &str) -> Option<Chord> {
         return None;
     }
     // Cifra Club writes "Bº" (the ordinal sign) and "E7(13–)" as well
-    let suffix = suffix.replace('º', "°").replace(['–', '−'], "-");
+    let suffix = plain_signs(&suffix).replace('º', "°").replace(['–', '−'], "-");
     // A chord suffix only uses chord-quality letters, digits and signs.
     if let Some(f) = suffix.chars().next() {
         if f.is_ascii_alphabetic() && !"mMadsu".contains(f) {
@@ -568,7 +575,14 @@ fn is_quality(suffix: &str) -> bool {
 }
 
 pub fn is_minor_suffix(suffix: &str) -> bool {
-    (suffix.starts_with('m') && !suffix.starts_with("maj")) || suffix.starts_with("min") || suffix.starts_with('-')
+    // "Cma7" is major and "Cmadd9" is minor
+    let major = suffix.strip_prefix("ma").is_some_and(|r| !r.starts_with('d'));
+    (suffix.starts_with('m') && !major) || suffix.starts_with('-')
+}
+
+/// The suffix of a minor chord without what says it is minor: "m7", "min7", "-7" -> "7".
+fn without_minor(suffix: &str) -> &str {
+    ["min", "mi", "m", "-"].iter().find_map(|m| suffix.strip_prefix(m)).unwrap_or(suffix)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
@@ -576,7 +590,7 @@ pub enum ChordStyle {
     Alpha,
     Numeric,
     Roman,
-    /// Dó Ré Mi Fá Sol Lá Si (fixed do, as written in Portugal and Brazil)
+    /// Do Re Mi Fa Sol La Si (fixed do), spelled as the chosen language does
     Solfege,
 }
 
@@ -619,17 +633,17 @@ fn note_name(pc: i32, flats: bool) -> &'static str {
     }
 }
 
-/// "C#" -> "Dó#", "Bb" -> "Sib"
+/// "C#" -> "Do#" ("Dó#" in Portuguese), "Bb" -> "Sib"
 pub fn solfege(name: &str) -> String {
     let mut it = name.chars();
     let Some(l) = it.next() else { return String::new() };
     let s = match l {
-        'C' => "Dó",
-        'D' => "Ré",
+        'C' => tr("Dó"),
+        'D' => tr("Ré"),
         'E' => "Mi",
-        'F' => "Fá",
+        'F' => tr("Fá"),
         'G' => "Sol",
-        'A' => "Lá",
+        'A' => tr("Lá"),
         'B' => "Si",
         _ => return name.to_string(),
     };
@@ -651,7 +665,7 @@ pub fn render_chord(raw: &str, o: &ChordOpts) -> String {
                 } else {
                     let r = ROMAN[deg];
                     if minor {
-                        r.to_lowercase() + ch.suffix.trim_start_matches('m')
+                        r.to_lowercase() + without_minor(&ch.suffix)
                     } else {
                         r.to_string() + &ch.suffix
                     }
@@ -672,7 +686,7 @@ pub fn render_chord(raw: &str, o: &ChordOpts) -> String {
                     None => acc == Acc::Flat,
                 };
                 let mut s = if same && o.flats.is_none() {
-                    raw.trim().to_string()
+                    plain_signs(raw.trim())
                 } else {
                     let mut s = note_name(ch.root + o.shift, flats_for(ch.acc)) + &ch.suffix;
                     if let Some((b, bacc)) = ch.bass {
@@ -684,10 +698,10 @@ pub fn render_chord(raw: &str, o: &ChordOpts) -> String {
                 if o.lowercase_minor > 0 && is_minor_suffix(&ch.suffix) {
                     if o.lowercase_minor == 1 {
                         // note only: lowercase the root letter, drop the "m"
-                        let root_len = note_name(ch.root + o.shift, flats_for(ch.acc)).len().min(s.len());
+                        let as_written = parse_note(&s).filter(|_| same && o.flats.is_none()).map(|n| n.1);
+                        let root_len = as_written.unwrap_or_else(|| note_name(ch.root + o.shift, flats_for(ch.acc)).len());
                         let (r, rest) = s.split_at(root_len);
-                        let rest = rest.strip_prefix('m').unwrap_or(rest);
-                        s = r.to_lowercase() + rest;
+                        s = r.to_lowercase() + without_minor(rest);
                     } else {
                         s = s.to_lowercase();
                     }
@@ -698,6 +712,11 @@ pub fn render_chord(raw: &str, o: &ChordOpts) -> String {
     };
     let (a, b) = DECORATIONS[o.decoration.min(4)];
     format!("{a}{body}{b}")
+}
+
+/// "F♯m" as the fonts of the app can draw it: they have no ♯.
+fn plain_signs(chord: &str) -> String {
+    chord.replace('♯', "#").replace('♭', "b")
 }
 
 /// Key string transposed, e.g. ("G", 2) -> "A"
@@ -892,6 +911,12 @@ mod tests {
     #[test]
     fn numbers() {
         let sol = ChordOpts { shift: 0, flats: None, style: ChordStyle::Solfege, key_root: Some(7), lowercase_minor: 0, decoration: 0 };
+        let scale = |language: usize| {
+            crate::i18n::set_language(language);
+            ["C", "D", "E", "F", "G", "A", "B"].map(|c| render_chord(c, &sol)).join(" ")
+        };
+        assert_eq!([0, 1, 2, 3].map(scale), ["Do Re Mi Fa Sol La Si", "Dó Ré Mi Fá Sol Lá Si", "Do Ré Mi Fa Sol La Si", "Do Re Mi Fa Sol La Si"]);
+        crate::i18n::set_language(crate::i18n::PORTUGUESE);
         assert_eq!(render_chord("G7", &sol), "Sol7");
         assert_eq!(render_chord("Bb/F", &sol), "Sib/Fá");
         assert_eq!(render_chord("C#m", &sol), "Dó#m");

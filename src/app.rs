@@ -760,7 +760,7 @@ impl eframe::App for PalcoApp {
             ctx.input_mut(|i| i.events.extend(typed));
         }
         self.inject_pending_text(ctx);
-        extras::LEFT_HANDED.store(self.lib.settings.left_handed, std::sync::atomic::Ordering::Relaxed);
+        extras::LEFT_HANDED.set(self.lib.settings.left_handed);
         #[cfg(feature = "studio")]
         let behind = self.studio.open;
         #[cfg(not(feature = "studio"))]

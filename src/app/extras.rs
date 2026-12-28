@@ -33,12 +33,14 @@ pub(crate) fn diagram_size(instrument: usize) -> Vec2 {
     }
 }
 
-/// Mirror string diagrams for left-handed players (SongbookPro "Left handed
-/// chord charts"); set from the settings every frame.
-pub(crate) static LEFT_HANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    /// Mirror string diagrams for left-handed players (SongbookPro "Left handed
+    /// chord charts"); set from the settings every frame. (All the drawing is done in one thread.)
+    pub(crate) static LEFT_HANDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 fn hand(mut f: chords::Fingering) -> chords::Fingering {
-    if LEFT_HANDED.load(std::sync::atomic::Ordering::Relaxed) {
+    if LEFT_HANDED.get() {
         f.frets.reverse();
     }
     f
@@ -59,7 +61,12 @@ pub(crate) fn draw_diagram(p: &egui::Painter, rect: Rect, name: &str, instrument
         4 => chords::draw_fretboard(p, body, &hand(chords::mandolin(&c)), fg, accent),
         _ => chords::draw_fretboard(p, body, &hand(chords::guitar(&c)), fg, accent),
     }
-    if !c.exact {
+    // the guitar's lowest string plays the root, whatever bass the chord asks for
+    let bass = instrument == 0 && c.bass.is_some_and(|b| {
+        let low = chords::guitar(&c).frets.iter().zip(chords::GUITAR_TUNING).find(|(f, _)| **f >= 0).map(|(f, t)| (f + t).rem_euclid(12));
+        low != Some(b)
+    });
+    if !c.exact || bass {
         p.text(rect.right_top(), Align2::RIGHT_TOP, "~", FontId::proportional(13.0), fg);
     }
 }
