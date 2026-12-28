@@ -813,7 +813,7 @@ impl PalcoApp {
         match crate::audio::Recorder::start(&path) {
             Ok(r) => {
                 self.recorder = Some(r);
-                self.rec_song = Some(song.id);
+                self.rec_song = Some(song.uid);
             }
             Err(e) => self.toast(crate::tf!("Não foi possível gravar: {e} (o microfone tem de estar autorizado)"), now),
         }
@@ -825,7 +825,10 @@ impl PalcoApp {
         match r.finish() {
             Ok((path, cut)) => {
                 let dir = self.files_dir();
-                let kept = self.rec_song.map(|id| self.lib.attach(id, &path, &dir));
+                // the same song may have another id by now, and the id another song
+                let uid = self.rec_song.take().map(|uid| crate::names::current(&self.lib.renamed, &uid).to_string());
+                let id = self.lib.songs.iter().find(|s| Some(&s.uid) == uid.as_ref()).map(|s| s.id);
+                let kept = id.map(|id| self.lib.attach(id, &path, &dir));
                 self.dirty = true;
                 match (kept, cut) {
                     (Some(Ok(_)), Some(e)) => self.toast(crate::tf!("A gravação parou ({e}); guardei {} nos ficheiros da música", song::format_duration(secs as u32)), now),

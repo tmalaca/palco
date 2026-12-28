@@ -678,6 +678,8 @@ impl Library {
         if kind == crate::sheet::FileKind::Other {
             return Err(tr("tipo de ficheiro não suportado (PDF, imagem ou áudio)").into());
         }
+        // before the file is moved: without the song it stays where it was
+        let at = self.songs.iter().position(|s| s.id == id).ok_or(tr("música não encontrada"))?;
         let raw = src.file_name().and_then(|n| n.to_str()).unwrap_or("ficheiro");
         // our temporary copy of a file picked on a computer
         let raw = raw.strip_prefix("palco-in-").unwrap_or(raw).to_string();
@@ -698,7 +700,7 @@ impl Library {
         if std::fs::rename(src, &dest).is_err() {
             std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
         }
-        let song = self.song_mut(id).ok_or(tr("música não encontrada"))?;
+        let song = &mut self.songs[at];
         song.files.push(song::Attachment { name, path: dest.to_string_lossy().into_owned(), kind });
         if matches!(kind, crate::sheet::FileKind::Pdf | crate::sheet::FileKind::Image) {
             // first sheet on a song without a chart of its own: show it

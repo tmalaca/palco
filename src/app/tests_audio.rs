@@ -482,7 +482,7 @@ fn recording(h: &mut App, d: &Folder, sound: Vec<i16>, lost: bool) {
     let a = h.state_mut();
     a.files_dir = Some(d.0.join("files"));
     a.recorder = Some(crate::audio::Recorder::fed(&d.0.join("Ensaio.wav"), 48_000, sound, lost));
-    a.rec_song = a.current;
+    a.rec_song = a.current_song().map(|s| s.uid);
 }
 
 #[test]
@@ -505,6 +505,31 @@ fn a_recording_ends_in_the_songs_files_however_it_stops() {
         let (_, total) = crate::player::open_source(Path::new(&f[0].path), 48_000).unwrap();
         assert!((total - 2.0).abs() < 0.01, "{how}: {total}");
     }
+}
+
+/// The song was deleted, or a sync gave its number to another one.
+#[test]
+fn a_recording_never_goes_to_another_song_and_is_never_lost() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Song\n\nla");
+    recording(&mut h, &d, vec![900; 48_000], false);
+    let a = h.state_mut();
+    a.lib.delete_song(id);
+    let other = a.lib.add_song("Other\n".into());
+    a.lib.song_mut(other).unwrap().id = id;
+    a.rec_stop(1.0);
+    assert!(a.lib.song(id).unwrap().files.is_empty());
+    let there = d.0.join("Ensaio.wav");
+    assert!(a.lib.attach(777, &there, &d.0.join("files")).is_err(), "no such song");
+    assert!(there.is_file() && said(&h).contains(&*there.to_string_lossy()), "{}", said(&h));
+    // the same song under another number
+    recording(&mut h, &d, vec![900; 48_000], false);
+    let a = h.state_mut();
+    let song = a.lib.add_song("Song\n".into());
+    a.rec_song = a.lib.song(song).map(|s| s.uid.clone());
+    a.lib.song_mut(song).unwrap().id = 99_999;
+    a.rec_stop(2.0);
+    assert_eq!(a.lib.song(99_999).unwrap().files.len(), 1);
 }
 
 #[test]
