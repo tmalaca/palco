@@ -73,6 +73,9 @@ pub(crate) struct ConnState {
     #[cfg(not(target_os = "android"))]
     midi_out: Vec<midir::MidiOutputConnection>,
     midi_rx: Option<Receiver<Vec<u8>>>,
+    /// what would have gone out
+    #[cfg(test)]
+    pub midi_sent: Vec<Vec<u8>>,
     pub midi_devices: Vec<String>,
     pub midi_learn: u8, // 0 no, 1 next, 2 previous
     pub midi_last: String,
@@ -162,11 +165,16 @@ pub fn midi_messages(text: &str, channel: u8) -> Vec<Vec<u8>> {
                 let mut msg = Vec::new();
                 while i < words.len() && words[i].len() == 2 {
                     let Ok(b) = u8::from_str_radix(words[i], 16) else { break };
-                    if b >= 0x80 && !msg.is_empty() {
+                    // a system exclusive message (F0) takes its own end (F7)
+                    let end = b == 0xF7 && msg.first() == Some(&0xF0);
+                    if b >= 0x80 && !msg.is_empty() && !end {
                         break;
                     }
                     msg.push(b);
                     i += 1;
+                    if end {
+                        break;
+                    }
                 }
                 if !msg.is_empty() {
                     out.push(msg);
@@ -304,8 +312,12 @@ impl PalcoApp {
                     self.toast(tr("Para sincronizar ao abrir, carregue primeiro uma vez em \"Sincronizar\", nas definições da nuvem."), now);
                 }
             }
-            if self.lib.settings.midi_next.is_some() || self.lib.settings.midi_prev.is_some() {
+            let channel = self.lib.settings.midi_channel;
+            if self.lib.settings.midi_next.is_some() || self.lib.settings.midi_prev.is_some() || self.lib.songs.iter().any(|s| !midi_messages(&s.text, channel).is_empty()) {
                 self.midi_start();
+            }
+            if let Some(song) = self.current_song() {
+                self.midi_song_opened(&song);
             }
         }
     }
@@ -464,6 +476,9 @@ impl PalcoApp {
             return;
         }
         self.conn.midi_started = true;
+        if cfg!(test) {
+            return; // no real device in a test
+        }
         #[cfg(target_os = "android")]
         {
             if crate::ime::midi::start() {
@@ -507,6 +522,8 @@ impl PalcoApp {
     }
 
     pub(super) fn midi_send(&mut self, msg: &[u8]) {
+        #[cfg(test)]
+        self.conn.midi_sent.push(msg.to_vec());
         #[cfg(target_os = "android")]
         crate::ime::midi::send(msg);
         #[cfg(not(target_os = "android"))]
@@ -517,11 +534,13 @@ impl PalcoApp {
 
     /// A song opened: send its "MIDI:" messages (program changes...).
     pub(super) fn midi_song_opened(&mut self, song: &Song) {
-        if !self.conn.midi_started {
-            return;
+        let msgs = midi_messages(&song.text, self.lib.settings.midi_channel);
+        // not while the app is still being made
+        if !msgs.is_empty() && self.conn.cloud_started {
+            self.midi_start();
         }
-        for m in midi_messages(&song.text, self.lib.settings.midi_channel) {
-            self.midi_send(&m);
+        if self.conn.midi_started {
+            msgs.iter().for_each(|m| self.midi_send(m));
         }
     }
 
@@ -531,12 +550,15 @@ impl PalcoApp {
         match self.conn.midi_learn {
             1 => {
                 self.lib.settings.midi_next = Some(t);
+                // one pedal does one thing
+                self.lib.settings.midi_prev = self.lib.settings.midi_prev.filter(|p| *p != t);
                 self.conn.midi_learn = 0;
                 self.dirty = true;
                 self.toast(crate::tf!("Avançar: {}", trigger_name(t)), now);
             }
             2 => {
                 self.lib.settings.midi_prev = Some(t);
+                self.lib.settings.midi_next = self.lib.settings.midi_next.filter(|p| *p != t);
                 self.conn.midi_learn = 0;
                 self.dirty = true;
                 self.toast(crate::tf!("Recuar: {}", trigger_name(t)), now);
@@ -553,12 +575,17 @@ impl PalcoApp {
         }
     }
 
-    /// Like a page-turn pedal: pages in page/sheet view, else next/previous song.
+    /// Like a page-turn pedal: pages in page/sheet view, else down (or up) the song, and at
+    /// its end the next (or previous) one.
     fn turn_or_scroll(&mut self, dir: i32, now: f64) {
         if self.sheet.active || self.page_mode_on() {
             self.turn_page(dir, now);
+        } else if dir > 0 {
+            self.scroll_on(now);
+        } else if self.scroll_to.unwrap_or(self.scroll_offset) > 1.0 {
+            self.glide_by(-self.view_h * self.s().scroll_percentage);
         } else {
-            self.step_song(dir, now);
+            self.step_song(-1, now);
         }
     }
 

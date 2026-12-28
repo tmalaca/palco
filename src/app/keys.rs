@@ -64,6 +64,16 @@ impl PalcoApp {
         true
     }
 
+    /// Down the song, and at its end the next one.
+    pub(super) fn scroll_on(&mut self, now: f64) {
+        let max = (self.content_h - self.view_h).max(0.0);
+        if self.scroll_to.unwrap_or(self.scroll_offset) >= max - 1.0 {
+            self.step_song(1, now);
+        } else {
+            self.glide_by(self.view_h * self.s().scroll_percentage);
+        }
+    }
+
     pub(super) fn keyboard(&mut self, ctx: &egui::Context, now: f64) {
         // F11: the song fills the whole screen; again, Esc or × goes back
         if ctx.input(|i| i.key_pressed(Key::F11)) {
@@ -118,12 +128,7 @@ impl PalcoApp {
             return;
         }
         if down {
-            let max = (self.content_h - self.view_h).max(0.0);
-            if self.scroll_to.unwrap_or(self.scroll_offset) >= max - 1.0 {
-                self.step_song(1, now);
-            } else {
-                self.glide_by(page);
-            }
+            self.scroll_on(now);
         }
         if up {
             self.glide_by(-page);

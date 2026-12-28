@@ -939,3 +939,84 @@ fn the_slides_follow_the_order_only_when_asked() {
     d.h.run_steps(2);
     assert_eq!(d.a().present.slides[1].lines, ["verso"]);
 }
+
+// ------------------------------------------------------------ MIDI
+
+#[test]
+fn a_songs_midi_lines_are_sent_when_it_opens() {
+    let mut d = device(&["Um\n", "Dois\nMIDI: PC5 CC7:100\nMIDI: F0 43 10 4C F7\nlinha\n"]);
+    // the app was opened again and nobody went to the MIDI screen
+    d.a().shot_mode = false;
+    d.a().panel = None;
+    d.h.run_steps(2);
+    let two = d.a().lib.songs[1].id;
+    d.a().open_song(two, 1.0);
+    assert_eq!(d.a().conn.midi_sent, [vec![0xC0, 4], vec![0xB0, 7, 100], vec![0xF0, 0x43, 0x10, 0x4C, 0xF7]]);
+    // the first song with such a line, written after opening the app
+    let mut e = device(&["Um\n"]);
+    e.a().shot_mode = false;
+    e.a().panel = None;
+    e.h.run_steps(2);
+    let new = e.a().lib.add_song("Novo\nMIDI: PC2\n".into());
+    e.a().open_song(new, 1.0);
+    assert_eq!(e.a().conn.midi_sent, [[0xC0, 1]]);
+    // and the line is not on the page, nor on the projector
+    let slides = present::song_slides(&d.a().lib.songs[1].text, false, 4);
+    assert!(slides.iter().all(|s| s.lines.iter().all(|l| !l.contains("PC5"))), "{slides:?}");
+}
+
+#[test]
+fn pedals_are_learned_and_turn_the_pages() {
+    let long = format!("Um\n{}", "linha\n".repeat(200));
+    let mut d = device(&[&long, "Vinte\n"]);
+    d.a().panel = Some(Panel::Midi);
+    d.h.run_steps(2);
+    d.h.get_all_by_label(tr("Aprender")).next().unwrap().click();
+    d.h.run_steps(2);
+    d.a().on_midi(&[0xF8], 1.0); // the clock some keyboards send all the time
+    d.a().on_midi(&[0xB0, 64, 0], 1.0);
+    d.a().on_midi(&[0xB0, 64, 127], 1.0);
+    assert_eq!(d.a().lib.settings.midi_next, Some(192));
+    d.h.run_steps(2);
+    d.h.get_all_by_label(tr("Aprender")).nth(1).unwrap().click();
+    d.h.run_steps(2);
+    d.a().on_midi(&[0x90, 60, 90], 1.0);
+    assert_eq!(d.a().lib.settings.midi_prev, Some(60));
+    d.a().panel = None;
+    // pages
+    d.h.run_steps(3);
+    d.a().on_midi(&[0xB0, 64, 127], 2.0);
+    d.a().on_midi(&[0xB0, 64, 0], 2.0);
+    assert_eq!(d.a().page, 1);
+    d.a().on_midi(&[0x90, 60, 90], 3.0);
+    assert_eq!(d.a().page, 0);
+    // one long page: down the song first, the next song only at its end
+    let first = d.a().current;
+    d.a().lib.settings.page_mode = false;
+    d.h.run_steps(4);
+    d.a().on_midi(&[0xB0, 64, 127], 4.0);
+    d.h.run_steps(8);
+    assert_eq!(d.a().current, first, "the rest of the song is not skipped");
+    assert!(d.a().scroll_offset > 100.0);
+    for n in 0..60 {
+        d.a().on_midi(&[0xB0, 64, 127], 5.0 + n as f64);
+        d.h.run_steps(4);
+    }
+    assert_ne!(d.a().current, first);
+    // one pedal does one thing
+    d.a().conn.midi_learn = 2;
+    d.a().on_midi(&[0xB0, 64, 127], 90.0);
+    assert_eq!((d.a().lib.settings.midi_next, d.a().lib.settings.midi_prev), (None, Some(192)));
+}
+
+#[test]
+fn the_midi_screen_sends_and_looks_again() {
+    let mut d = device(&["Um\nMIDI: PC5\n"]);
+    d.a().panel = Some(Panel::Midi);
+    d.press("Enviar agora");
+    assert_eq!(d.a().conn.midi_sent, [[0xC0, 4]]);
+    d.a().lib.settings.midi_channel = 3;
+    d.press("Procurar outra vez");
+    d.press("Enviar agora");
+    assert_eq!(d.a().conn.midi_sent[1], [0xC2, 4]);
+}
