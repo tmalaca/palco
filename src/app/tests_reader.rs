@@ -947,3 +947,46 @@ fn what_is_sent_is_in_the_key_on_the_screen() {
     assert!(sent(a).contains("[C]la"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The key each set plays the song in, and the song outside them.
+fn keys(h: &mut App, id: u64) -> Vec<String> {
+    let a = h.state_mut();
+    let (set, pos) = (a.active_set, a.current);
+    a.current = Some(id);
+    let song = a.lib.song(id).unwrap().clone();
+    let key = song::parse(&song.text).meta.key.unwrap();
+    let holds: Vec<usize> = (0..a.lib.sets.len()).filter(|i| a.lib.sets[*i].songs.contains(&id)).collect();
+    let mut out = Vec::new();
+    for si in [None].into_iter().chain(holds.into_iter().map(Some)) {
+        a.active_set = si;
+        out.push(song::transpose_key(&key, a.song_transpose(&song), Enharmonic::Auto));
+    }
+    (a.active_set, a.current) = (set, pos);
+    out
+}
+
+#[test]
+fn writing_the_key_in_the_song_leaves_every_set_in_its_key() {
+    let mut h = app();
+    let id = open(&mut h, "Amor\nAna\nKey: C\n\n[C]la\n");
+    let a = h.state_mut();
+    a.lib.sets.clear();
+    a.lib.song_mut(id).unwrap().transpose = 2;
+    for (name, key) in [("Missa", Some(5)), ("Baile", None), ("Festa", Some(0))] {
+        let si = a.lib.push_set(name, false, vec![id]);
+        a.lib.sets[si].keys.extend(key.map(|k| (id, k)));
+    }
+    a.active_set = Some(0);
+    assert_eq!(keys(&mut h, id), ["D", "F", "D", "C"]);
+    panel(&mut h, Panel::Style);
+    tap_text(&mut h, tr("Gravar na música"));
+    assert!(text_of(&h).contains("Key: F\n\n[F]la"));
+    assert_eq!(keys(&mut h, id), ["F", "F", "D", "C"]);
+    // in a set that plays it as it is written there is nothing to write: the song keeps its key
+    let a = h.state_mut();
+    a.lib.song_mut(id).unwrap().transpose = 2;
+    a.lib.sets[0].keys.insert(id, 0);
+    let before = keys(&mut h, id);
+    tap_text(&mut h, tr("Gravar na música"));
+    assert_eq!(keys(&mut h, id), before);
+}

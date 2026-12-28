@@ -723,10 +723,7 @@ impl PalcoApp {
                 if ui.button(tr("Gravar na música")).on_hover_text(tr("Reescreve os acordes e o tom no texto")).clicked() {
                     // the key in use: the set's own, when it has one
                     let t = in_set.and_then(|si| self.lib.sets[si].keys.get(&song.id).copied()).unwrap_or(song.transpose);
-                    if let Some(s) = self.lib.song_mut(song.id) {
-                        s.transpose = t;
-                    }
-                    self.lib.write_transpose(song.id, pref);
+                    self.lib.write_transpose(song.id, t, pref);
                     self.dirty = true;
                 }
             });

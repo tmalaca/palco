@@ -710,18 +710,18 @@ impl Library {
         Ok(kind)
     }
 
-    /// Rewrite a song's chords and key in its text by its transposition. The keys sets
-    /// gave it are relative to the old text, so they move the other way: each set still
-    /// plays the song in the same key.
-    pub fn write_transpose(&mut self, id: u64, pref: song::Enharmonic) {
-        let Some(s) = self.songs.iter_mut().find(|s| s.id == id) else { return };
-        let t = s.transpose;
-        if t == 0 {
-            return;
-        }
+    /// Rewrite a song's chords and key in its text, `t` semitones away: from then on that is
+    /// the song's own key. The keys sets gave it are relative to the old text, so they move
+    /// the other way, and a set that went by the song's own key keeps that one: each set
+    /// still plays the song in the same key.
+    pub fn write_transpose(&mut self, id: u64, t: i32, pref: song::Enharmonic) {
+        let Some(s) = self.songs.iter_mut().find(|s| s.id == id).filter(|_| t != 0) else { return };
         s.text = song::transpose_text(&s.text, t, pref);
-        s.transpose = 0;
+        let own = std::mem::take(&mut s.transpose);
         for set in &mut self.sets {
+            if own != t && set.songs.contains(&id) {
+                set.keys.entry(id).or_insert(own);
+            }
             if let Some(k) = set.keys.get_mut(&id) {
                 // same pitch, from the new text: -6..=5 semitones
                 *k = (*k - t + 6).rem_euclid(12) - 6;
@@ -1084,7 +1084,7 @@ mod tests {
         lib.sets[a].keys.insert(id, 2); // D in one set
         lib.sets[b].keys.insert(id, -3); // A in the other
         lib.song_mut(id).unwrap().transpose = 5; // F elsewhere
-        lib.write_transpose(id, song::Enharmonic::Auto);
+        lib.write_transpose(id, 5, song::Enharmonic::Auto);
         let s = lib.song(id).unwrap();
         assert_eq!(s.transpose, 0);
         assert!(s.text.contains("Key: F") && s.text.contains("[F]"), "{}", s.text);
