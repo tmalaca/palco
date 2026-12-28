@@ -168,6 +168,36 @@ fn a_folder_that_is_not_there_yet_is_made() {
     let mut b = device(&["Um\n"]).on_cloud(&format!("{}engano/Palco", sv.url));
     b.sync();
     assert!(b.said().contains("folder"), "{}", b.said());
+    // and what this device had seen in the right one stays, on disk too
+    let seen = |l: &Library| (l.songs[0].synced, l.synced_with.clone());
+    let before = seen(&a.a().lib);
+    assert!(before.0.is_some());
+    a.a().lib.settings.cloud_url = format!("{}engano/Palco", sv.url);
+    a.sync();
+    a.a().save_now().unwrap();
+    assert!(a.said().contains("folder"), "{}", a.said());
+    assert_eq!((seen(&a.a().lib), seen(&Library::load(&a.dir.join("library.json")).unwrap())), (before.clone(), before));
+}
+
+/// One device types the address wrong and puts it right: its old version of a song does not
+/// win over the newer one the other device sent meanwhile.
+#[test]
+fn a_mistyped_address_does_not_bring_an_old_version_back() {
+    let sv = Server::start();
+    let (mut a, mut b) = (device(&["X1\n"]).on_cloud(&sv.url), device(&[]).on_cloud(&sv.url));
+    a.sync();
+    b.sync();
+    for (from, to) in [("X1\n", "X2\n"), ("X2\n", "X3\n")] {
+        b.edit(from, to);
+        b.sync();
+    }
+    a.a().lib.settings.cloud_url = format!("{}engano/Palco", sv.url);
+    a.sync();
+    a.a().lib.settings.cloud_url = sv.url.clone();
+    a.sync();
+    assert_eq!((a.texts(), a.a().lib.trash.len()), (vec!["X3\n".to_string()], 0), "{}", a.said());
+    b.sync();
+    assert_eq!((b.texts(), b.a().lib.trash.len()), (vec!["X3\n".to_string()], 0), "{}", b.said());
 }
 
 /// What the server refuses is said in words, never as a code, and nothing here changes.
@@ -260,6 +290,12 @@ fn a_slow_line_brings_the_file_and_a_silent_server_gives_up() {
     assert!(failed.is_empty());
     assert_eq!(std::fs::read(into.join(crate::sync::file_name(&lib.songs[0].files[0].path))).unwrap(), vec![7; 400_000]);
     sv.state().faults.push(("GET", "biblioteca", Fault::Slow(1, patience * 5)));
+    let t = Instant::now();
+    let e = crate::cloud::get(&dav, &into).err().unwrap();
+    assert!(t.elapsed() < patience * 4 && e.contains("network"), "{:?} {e}", t.elapsed());
+    // nor does one that sends a byte now and then: at this pace the library takes minutes
+    let size = sv.state().files["/palco-biblioteca.json"].0.len();
+    sv.state().faults.last_mut().unwrap().2 = Fault::Slow(size, patience / 10);
     let t = Instant::now();
     let e = crate::cloud::get(&dav, &into).err().unwrap();
     assert!(t.elapsed() < patience * 4 && e.contains("network"), "{:?} {e}", t.elapsed());
