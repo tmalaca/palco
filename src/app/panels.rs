@@ -126,23 +126,25 @@ impl PalcoApp {
             return;
         };
         let title = song::parse(&song.text).meta.title;
+        // in the key it is on the screen
+        let text = self.shared_text(&song);
         group_label(ui, &title);
         let mut copied = None;
         if menu_row(ui, tr("Copiar como ChordPro"), "").clicked() {
-            ui.ctx().copy_text(song::to_chordpro(&song.text));
+            ui.ctx().copy_text(song::to_chordpro(&text));
             copied = Some(tr("ChordPro copiado"));
         }
         if menu_row(ui, tr("Copiar como texto com acordes"), "").clicked() {
-            ui.ctx().copy_text(song.text.clone());
+            ui.ctx().copy_text(text.clone());
             copied = Some(tr("Texto copiado"));
         }
         if menu_row(ui, tr("Copiar só a letra"), "").clicked() {
-            ui.ctx().copy_text(song::to_plain_lyrics(&song.text));
+            ui.ctx().copy_text(song::to_plain_lyrics(&text));
             copied = Some(tr("Letra copiada"));
         }
         if menu_row(ui, tr("Enviar para o Cifra Club"), "›").on_hover_text(tr("Copia a cifra com os acordes por cima da letra e abre a página do Cifra Club onde se enviam cifras: cole-a lá.")).clicked() {
             // chord sites take charts only through their own page: to paste it there
-            ui.ctx().copy_text(crate::formats::to_chords_over_lyrics(&song.text));
+            ui.ctx().copy_text(crate::formats::to_chords_over_lyrics(&text));
             let url = "https://www.cifraclub.com.br/enviar/";
             if !self.shot_mode && !crate::ime::open_url(url) {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -154,9 +156,9 @@ impl PalcoApp {
         }
         group_label(ui, tr("Exportar ficheiro"));
         for (label, ext, body) in [
-            (tr("Guardar .onsong"), "onsong", song.text.clone()),
-            (tr("Guardar .chordpro"), "chordpro", song::to_chordpro(&song.text)),
-            (tr("Guardar .txt (só letra)"), "txt", song::to_plain_lyrics(&song.text)),
+            (tr("Guardar .onsong"), "onsong", text.clone()),
+            (tr("Guardar .chordpro"), "chordpro", song::to_chordpro(&text)),
+            (tr("Guardar .txt (só letra)"), "txt", song::to_plain_lyrics(&text)),
         ] {
             if menu_row(ui, label, "").clicked() {
                 let mime = if ext == "txt" { "text/plain" } else { "application/octet-stream" };
@@ -165,16 +167,10 @@ impl PalcoApp {
         }
         self.share_extras(ui, now);
         group_label(ui, tr("Alinhamento"));
-        if let Some(set) = self.active_set.and_then(|i| self.lib.sets.get(i)) {
+        if let Some(si) = self.active_set.filter(|i| *i < self.lib.sets.len()) {
             if menu_row(ui, tr("Copiar lista do alinhamento"), "").clicked() {
-                let mut t = format!("{}\n\n", set.name);
-                for (i, id) in set.songs.iter().enumerate() {
-                    if let Some(s) = self.lib.song(*id) {
-                        let m = song::parse(&s.text).meta;
-                        t += &format!("{}. {} ({})\n", i + 1, m.title, m.key.unwrap_or_default());
-                    }
-                }
-                ui.ctx().copy_text(t);
+                // (with the keys the set plays them in)
+                ui.ctx().copy_text(self.lib.set_overview(si));
                 self.toast(tr("Lista copiada"), now);
             }
         } else {
@@ -1031,24 +1027,17 @@ impl PalcoApp {
         ui.add(egui::TextEdit::multiline(&mut self.import_text).margin(FIELD_MARGIN).font(FontId::monospace(14.0)).desired_rows(14).desired_width(f32::INFINITY));
         ui.checkbox(&mut self.import_convert, tr("Converter acordes escritos por cima da letra"));
         if primary_button(ui, tr("Adicionar à biblioteca"), APP_COLOR) {
-            let mut last = None;
-            let mut n = 0;
-            for chunk in self.import_text.split("\n---") {
-                let t = chunk.trim_matches(|c| c == '-' || c == '\n' || c == '\r' || c == ' ');
-                if t.is_empty() {
-                    continue;
-                }
-                let t = if self.import_convert { crate::overlyrics::convert_chords_over_lyrics(t) } else { t.to_string() };
-                last = Some(self.lib.add_song(t + "\n"));
-                n += 1;
+            let mut ids = Vec::new();
+            for t in crate::importer::pasted_songs(&self.import_text, self.import_convert) {
+                ids.extend(self.lib.add_imported(t).0);
             }
-            if let Some(id) = last {
+            if let Some(&id) = ids.last() {
                 self.dirty = true;
                 self.active_set = None;
                 self.open_song(id, now);
                 self.import_text.clear();
                 self.panel = None;
-                self.toast(crate::tf!("{n} música(s) adicionada(s)"), now);
+                self.toast(crate::tf!("{n} música(s) adicionada(s)", n = ids.len()), now);
             }
         }
     }
