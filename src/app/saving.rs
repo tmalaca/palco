@@ -54,6 +54,8 @@ impl PalcoApp {
     pub(super) fn save_before_leaving(&mut self) {
         // also what is in the editor
         self.keep_draft(0.0);
+        // a recording under way is kept too
+        self.rec_stop(self.saved_at);
         if self.dirty || self.conn.login_pending {
             if let Err(e) = self.save_now() {
                 eprintln!("could not save the library: {e}");

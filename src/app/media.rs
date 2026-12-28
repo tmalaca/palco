@@ -70,9 +70,45 @@ impl SheetState {
         self.errors.clear();
         self.counts.clear();
     }
+
+    /// Pages still being drawn.
+    #[cfg(test)]
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Pages kept ready.
+    #[cfg(test)]
+    pub fn shown(&self) -> usize {
+        self.tex.len()
+    }
 }
 
 const SHEET_BG: Color32 = WINDOW_BG;
+
+/// Height of the backing track's bar.
+pub(super) const TRACK_H: f32 = 44.0;
+
+/// A microphone that gives nothing at all.
+pub(super) const DEAF: &str = "O microfone não dá som nenhum: autorize o Palco nas definições de privacidade do sistema";
+
+/// `n` pages left the song's sheet music at `first`: its bookmarks and links go with them,
+/// and those of the pages after keep to their page.
+fn drop_pages(s: &mut Song, first: usize, n: usize) {
+    let moved = |p: usize| match p {
+        p if p < first => Some(p),
+        p if p < first + n => None,
+        p => Some(p - n),
+    };
+    s.bookmarks.retain_mut(|b| moved(b.page).map(|p| b.page = p).is_some());
+    s.links.retain_mut(|l| match (moved(l.a_page), moved(l.b_page)) {
+        (Some(a), Some(b)) => {
+            (l.a_page, l.b_page) = (a, b);
+            true
+        }
+        _ => false,
+    });
+}
 
 impl PalcoApp {
     /// Pages of a song's sheet music: (file, page) in order.
@@ -82,7 +118,7 @@ impl PalcoApp {
             if !matches!(f.kind, FileKind::Pdf | FileKind::Image) {
                 continue;
             }
-            let n = *self.sheet.counts.entry(f.path.clone()).or_insert_with(|| sheet::page_count(Path::new(&f.path)));
+            let n = *self.sheet.counts.entry(f.path.clone()).or_insert_with(|| sheet::page_count(Path::new(&f.path)).max(1)); // one to say what is wrong
             for p in 0..n {
                 out.push((f.path.clone(), p));
             }
@@ -155,6 +191,7 @@ impl PalcoApp {
         self.sheet.two_up = two;
         if two {
             self.page -= self.page % 2; // pairs start on the left
+            self.sheet.half = false;
         }
         let slots: Vec<(Rect, usize)> = if two {
             let w = (area.width() - 8.0) / 2.0;
@@ -229,10 +266,16 @@ impl PalcoApp {
                         Some(e) => crate::tf!("Página {} ilegível: {e}", pg + 1),
                         None => tr("A preparar a página…").to_string(),
                     };
-                    painter.text(slot.center(), Align2::CENTER_CENTER, msg, FontId::proportional(16.0), Color32::from_gray(220));
+                    let g = painter.layout(msg, FontId::proportional(16.0), Color32::from_gray(220), slot.width() - 24.0);
+                    painter.galley(slot.center() - g.size() / 2.0, g, Color32::WHITE);
                 }
             }
         }
+        // a long book: only the pages around this one stay in memory
+        let from = turn.and_then(|(_, _, from)| from);
+        self.sheet.tex.retain(|k, _| (k.3, k.4) == (crop, invert) && pages.iter().enumerate().any(|(i, p)| (i.abs_diff(self.page) <= 3 || from == Some(i)) && p.0 == k.0 && p.1 == k.1));
+        // the page takes the touches that its links, over it, do not
+        let resp = ui.interact(area, Id::new("sheet_page"), Sense::click());
         // link points: small teal rings; a tap jumps to the other end
         let mut jump: Option<usize> = None;
         let pointer = ui.ctx().input(|i| i.pointer.interact_pos());
@@ -251,8 +294,7 @@ impl PalcoApp {
                 }
             }
         }
-        let resp = ui.interact(area, Id::new("sheet_page"), Sense::click());
-        if let Some(p) = jump {
+        if let Some(p) = jump.filter(|_| !self.sheet.link_mode) {
             self.page = if two { p - p % 2 } else { p };
             self.sheet.half = false;
         } else if resp.clicked() {
@@ -323,6 +365,8 @@ impl PalcoApp {
         // and the floating buttons the bottom-right
         let menu_rect = Rect::from_min_size(pos2(full.center().x + 50.0, full.bottom() - footer + 2.0), vec2(160.0, footer - 4.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(menu_rect).layout(Layout::left_to_right(Align::Center)));
+        child.spacing_mut().button_padding.y = 2.0;
+        child.spacing_mut().interact_size.y = footer - 6.0;
         let (mut add_mark, mut goto, mut link, mut chart) = (false, None, false, false);
         child.menu_button(RichText::new(tr("Marcadores…")).size(13.0).color(Color32::WHITE), |ui| {
             for b in &song.bookmarks {
@@ -531,7 +575,8 @@ impl PalcoApp {
         };
         let title = song::parse(&song.text).meta.title;
         group_label(ui, &title);
-        let mut remove = None;
+        let (mut remove, mut take) = (None, None);
+        let track = Self::track_of(&song);
         for (i, f) in song.files.iter().enumerate() {
             let kind = match f.kind {
                 FileKind::Pdf => "PDF",
@@ -548,21 +593,35 @@ impl PalcoApp {
                 } else if ui.small_button(tr("Tirar")).clicked() {
                     remove = Some(i);
                 }
+                // the round bar plays one recording: this one instead
+                if f.kind == FileKind::Audio && track.as_ref().is_some_and(|t| *t != f.path) && Path::new(&f.path).is_file() && ui.small_button(tr("Usar")).clicked() {
+                    take = Some(i);
+                }
             });
+        }
+        if let Some(i) = take {
+            if let (Some(t), Some(s)) = (song.files.iter().position(|f| Some(&f.path) == track.as_ref()), self.lib.song_mut(song.id)) {
+                s.files.swap(t, i);
+            }
+            self.dirty = true;
+            self.load_track_for(song.id);
         }
         if song.files.is_empty() {
             ui.label(RichText::new(tr("Sem ficheiros anexados.")).color(DARK_LABEL));
         }
         if let Some(i) = remove {
+            let first = self.sheet_pages(&Song { files: song.files[..i].to_vec(), ..song.clone() }).len();
+            let pages = self.sheet_pages(&Song { files: vec![song.files[i].clone()], ..song.clone() }).len();
             let gone = self.lib.song_mut(song.id).map(|s| s.files.remove(i));
             if let (Some(f), Some(s)) = (gone, self.lib.song_mut(song.id)) {
+                drop_pages(s, first, pages);
                 if !s.files.iter().any(|f| matches!(f.kind, FileKind::Pdf | FileKind::Image)) {
                     s.sheet = false;
                     s.bookmarks.clear();
                     s.links.clear();
                 }
                 if f.kind == FileKind::Audio {
-                    if let Some(p) = self.player.as_mut() {
+                    if let Some(p) = self.player.as_mut().filter(|p| p.loaded.as_deref() == Some(Path::new(&f.path))) {
                         p.unload();
                     }
                 }
@@ -639,17 +698,16 @@ impl PalcoApp {
         if self.player.is_some() {
             return true;
         }
-        if self.shot_mode || self.player_failed {
+        if self.shot_mode {
             return false;
         }
         match Player::open() {
             Ok(p) => {
-                p.set_gain(self.track_gain);
+                p.set_gain(self.s().levels.track);
                 self.player = Some(p);
                 true
             }
             Err(e) => {
-                self.player_failed = true;
                 self.toast(crate::tf!("Sem som: {e}"), now);
                 false
             }
@@ -664,7 +722,8 @@ impl PalcoApp {
     pub(super) fn load_track_for(&mut self, id: u64) {
         let Some(path) = self.lib.song(id).and_then(Self::track_of) else { return };
         if let Some(p) = self.player.as_mut() {
-            if p.loaded.as_deref() != Some(Path::new(&path)) {
+            // (again, if it could not be played: it may be there now)
+            if p.loaded.as_deref() != Some(Path::new(&path)) || p.failed() {
                 p.load(Path::new(&path));
             }
         }
@@ -706,9 +765,9 @@ impl PalcoApp {
     /// Pad on the key the song is played in.
     pub(super) fn update_pad(&mut self, on: bool) {
         let Some(song) = self.current_song() else { return };
-        let key = song::parse(&song.text).meta.key.map(|k| song::transpose_key(&k, self.song_transpose(&song), self.lib.settings.enharmonic));
+        let key = self.meta_of(&song).key.map(|k| song::transpose_key(&k, self.song_transpose(&song), self.lib.settings.enharmonic));
         let (hz, minor) = key.as_deref().and_then(crate::player::pad_root).unwrap_or((196.0, false));
-        let g = self.pad_gain;
+        let g = self.s().levels.pad;
         if let Some(p) = &self.player {
             p.pad(on, hz, minor, g);
         }
@@ -716,16 +775,21 @@ impl PalcoApp {
 
     /// Tempo and groove of the open song for the drum machine.
     pub(super) fn drum_setup(&self) -> (f32, usize) {
-        let meta = self.current_song().map(|s| song::parse(&s.text).meta);
-        let bpm = meta.as_ref().and_then(|m| m.tempo).unwrap_or(self.lib.settings.metronome_bpm);
-        let style = self.drum_style.unwrap_or_else(|| crate::drums::style_for_time(meta.and_then(|m| m.time)));
+        let time = self.current_song().and_then(|s| self.meta_of(&s).time);
+        let style = self.drum_style.unwrap_or_else(|| crate::drums::style_for_time(time));
+        // in 6/8 the tempo counts quavers, as the metronome does; the groove counts groups of three
+        let bpm = self.song_tempo() / if crate::drums::in_threes(time) { 3.0 } else { 1.0 };
         (bpm, style)
+    }
+
+    fn song_tempo(&self) -> f32 {
+        self.current_song().and_then(|s| self.meta_of(&s).tempo).unwrap_or(self.lib.settings.metronome_bpm)
     }
 
     pub(super) fn update_drums(&mut self, on: bool) {
         let (bpm, style) = self.drum_setup();
         if let Some(p) = &self.player {
-            p.drums(on, bpm, style, self.drum_gain);
+            p.drums(on, bpm, style, self.s().levels.drums);
         }
     }
 
@@ -755,17 +819,48 @@ impl PalcoApp {
         let Some(r) = self.recorder.take() else { return };
         let secs = r.seconds();
         match r.finish() {
-            Ok(path) => {
+            Ok((path, cut)) => {
                 let dir = self.files_dir();
-                match self.rec_song.and_then(|id| self.lib.attach(id, &path, &dir).ok()) {
-                    Some(_) => {
-                        self.dirty = true;
+                let kept = self.rec_song.map(|id| self.lib.attach(id, &path, &dir));
+                self.dirty = true;
+                match (kept, cut) {
+                    (Some(Ok(_)), Some(e)) => self.toast(crate::tf!("A gravação parou ({e}); guardei {} nos ficheiros da música", song::format_duration(secs as u32)), now),
+                    (Some(Ok(_)), None) => {
                         self.toast(crate::tf!("Gravação de {} guardada nos ficheiros da música", song::format_duration(secs as u32)), now);
                     }
-                    None => self.toast(crate::tf!("Gravação guardada em {}", path.display()), now),
+                    _ => self.toast(crate::tf!("Gravação guardada em {}", path.display()), now),
                 }
             }
             Err(e) => self.toast(crate::tf!("A gravação falhou: {e}"), now),
+        }
+    }
+
+    /// Each frame: the sounds follow the song as it is now, and what went wrong is said.
+    pub(super) fn sound_tick(&mut self, ctx: &egui::Context, now: f64) {
+        if self.player.as_ref().is_some_and(|p| p.lost()) {
+            self.player = None;
+            self.toast(crate::tf!("Sem som: {e}", e = tr("a saída de som desligou-se")), now);
+        }
+        if let Some(p) = &self.player {
+            p.set_gain(self.s().levels.track);
+            let (pad, drums, error) = (p.pad_on(), p.drums_on(), p.error.lock().ok().and_then(|mut e| e.take()));
+            if pad {
+                self.update_pad(true);
+            }
+            if drums {
+                self.update_drums(true);
+            }
+            if let Some(e) = error {
+                self.toast(crate::tf!("Faixa: {e}"), now);
+            }
+        }
+        if let Some(r) = &self.recorder {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            if r.failed() {
+                self.rec_stop(now);
+            } else if r.deaf() {
+                self.toast(tr(DEAF), now);
+            }
         }
     }
 
@@ -856,6 +951,11 @@ impl PalcoApp {
         }
     }
 
+    /// On a phone the bar of the backing track does not fit beside the pill: it goes over it.
+    pub(super) fn track_above(&self, ctx: &egui::Context) -> bool {
+        self.pill_visible() && safe_rect(ctx).width() < PILL_W + 36.0 + 220.0 && self.current.and_then(|id| self.lib.song(id)).and_then(Self::track_of).is_some()
+    }
+
     /// Small bar for the backing track, bottom left of the song.
     pub(super) fn track_bar(&mut self, ctx: &egui::Context, now: f64, bottom: f32) {
         if self.drawing || self.songs_open || self.panel.is_some() {
@@ -865,9 +965,10 @@ impl PalcoApp {
         let Some(path) = Self::track_of(&song) else { return };
         let name = song.files.iter().find(|f| f.path == path).map(|f| f.name.clone()).unwrap_or_default();
         let screen = safe_rect(ctx);
-        let bottom = bottom.min(screen.bottom()) - 10.0;
-        let beside = if self.pill_visible() { PILL_W + 36.0 } else { 0.0 };
-        let size = vec2((screen.width() * 0.5).min(380.0).min(screen.width() - beside), 44.0);
+        let above = self.track_above(ctx);
+        let bottom = bottom.min(screen.bottom()) - if above { PILL_H + 12.0 } else { 10.0 };
+        let beside = if self.pill_visible() && !above { PILL_W + 36.0 } else { 20.0 };
+        let size = vec2((screen.width() * 0.5).clamp(300.0, 380.0).min(screen.width() - beside), TRACK_H);
         let rect = Rect::from_min_size(pos2(screen.left() + 10.0, bottom - size.y), size);
         let (playing, pos, total) = match &self.player {
             Some(p) if p.loaded.as_deref() == Some(Path::new(&path)) => {
@@ -941,9 +1042,6 @@ impl PalcoApp {
                 }
             }
         }
-        if let Some(e) = self.player.as_ref().and_then(|p| p.error.lock().ok().and_then(|mut e| e.take())) {
-            self.toast(crate::tf!("Faixa: {e}"), now);
-        }
     }
 
     /// Backing track and pad controls (Playback panel).
@@ -965,13 +1063,7 @@ impl PalcoApp {
                     }
                 }
             }
-            let mut g = self.track_gain;
-            if ui.add(egui::Slider::new(&mut g, 0.0..=1.5).text(tr("Volume da faixa")).show_value(false)).changed() {
-                self.track_gain = g;
-                if let Some(p) = &self.player {
-                    p.set_gain(g);
-                }
-            }
+            self.dirty |= ui.add(egui::Slider::new(&mut self.lib.settings.levels.track, 0.0..=1.5).text(tr("Volume da faixa")).show_value(false)).changed();
             if toggle_row(ui, tr("Tocar a faixa logo ao abrir a música"), &mut self.lib.settings.track_autoplay) {
                 self.dirty = true;
             }
@@ -989,13 +1081,7 @@ impl PalcoApp {
                 }
                 ui.label(RichText::new(crate::tf!("Tom de {key}")).size(18.0).strong());
             });
-            let mut g = self.pad_gain;
-            if ui.add(egui::Slider::new(&mut g, 0.0..=1.0).text(tr("Volume do pad")).show_value(false)).changed() {
-                self.pad_gain = g;
-                if on {
-                    self.update_pad(true);
-                }
-            }
+            self.dirty |= ui.add(egui::Slider::new(&mut self.lib.settings.levels.pad, 0.0..=1.0).text(tr("Volume do pad")).show_value(false)).changed();
             ui.label(RichText::new(tr("Acorde suave e contínuo que acompanha o tom da música (muda sozinho ao mudar de música; entra e sai devagar).")).size(12.0).color(DARK_LABEL));
         });
         group_label(ui, tr("Gravar o ensaio"));
@@ -1026,7 +1112,7 @@ impl PalcoApp {
         group_label(ui, tr("Bateria"));
         card(ui, |ui| {
             let on = self.player.as_ref().map(|p| p.drums_on()).unwrap_or(false);
-            let (bpm, style) = self.drum_setup();
+            let (bpm, style) = (self.song_tempo(), self.drum_setup().1);
             ui.horizontal_wrapped(|ui| {
                 if primary_button(ui, if on { tr("■ Parar bateria") } else { tr("▶ Bateria") }, if on { SECONDARY } else { APP_COLOR }) && self.ensure_player(now) {
                     self.update_drums(!on);
@@ -1053,17 +1139,8 @@ impl PalcoApp {
             });
             if let Some(p) = pick {
                 self.drum_style = p;
-                if on {
-                    self.update_drums(true);
-                }
             }
-            let mut g = self.drum_gain;
-            if ui.add(egui::Slider::new(&mut g, 0.0..=1.2).text(tr("Volume da bateria")).show_value(false)).changed() {
-                self.drum_gain = g;
-                if on {
-                    self.update_drums(true);
-                }
-            }
+            self.dirty |= ui.add(egui::Slider::new(&mut self.lib.settings.levels.drums, 0.0..=1.2).text(tr("Volume da bateria")).show_value(false)).changed();
             ui.label(RichText::new(tr("Segue o tempo (Tempo:) e o compasso da música; muda sozinha ao mudar de música.")).size(12.0).color(DARK_LABEL));
         });
     }

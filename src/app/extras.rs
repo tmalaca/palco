@@ -172,6 +172,7 @@ impl PalcoApp {
                     if ui.add(b).clicked() {
                         self.tone_midi = (octave + 1) * 12 + n as i32;
                         self.tone_on = true;
+                        self.tone_error = None;
                     }
                 }
             });
@@ -190,9 +191,10 @@ impl PalcoApp {
             let on = self.tone_on;
             if primary_button(ui, if on { tr("■ Parar") } else { tr("▶ Tocar") }, if on { SECONDARY } else { APP_COLOR }) {
                 self.tone_on = !on;
+                self.tone_error = None;
             }
         });
-        ui.add(egui::Slider::new(&mut self.tone_gain, 0.0..=1.0).text(tr("Volume")).show_value(false));
+        self.dirty |= ui.add(egui::Slider::new(&mut self.lib.settings.levels.tone, 0.0..=1.0).text(tr("Volume")).show_value(false)).changed();
         ui.horizontal(|ui| {
             ui.label(tr("Lá de referência"));
             let mut r = self.lib.settings.reference_hz;
@@ -220,15 +222,25 @@ impl PalcoApp {
         let open = self.panel == Some(Panel::Tones);
         if !open {
             self.tone_on = false;
+            self.tone_error = None;
         }
-        if self.tone_on && self.tone.is_none() && self.tone_error.is_none() && !self.shot_mode {
+        if self.tone.as_ref().is_some_and(|t| t.lost()) {
+            self.tone = None;
+            self.tone_on = false;
+            self.tone_error = Some(tr("a saída de som desligou-se").into());
+        }
+        if self.tone_on && self.tone.is_none() && !self.shot_mode {
             match crate::audio::ToneOut::open() {
                 Ok(t) => self.tone = Some(t),
-                Err(e) => self.tone_error = Some(e),
+                Err(e) => {
+                    // (touching a note tries again)
+                    self.tone_on = false;
+                    self.tone_error = Some(e);
+                }
             }
         }
         if let Some(t) = &self.tone {
-            t.set(self.tone_on, crate::audio::note_hz(self.tone_midi, self.lib.settings.reference_hz), self.tone_gain);
+            t.set(self.tone_on, crate::audio::note_hz(self.tone_midi, self.lib.settings.reference_hz), self.s().levels.tone);
         }
         // silent: give the audio device back once the note has faded
         if self.tone_on {
@@ -418,6 +430,22 @@ impl PalcoApp {
     }
 
     // ------------------------------------------------------------ drawing
+
+    /// Draw on the page being read. The pen needs the long page: it opens at the same place.
+    pub(super) fn start_drawing(&mut self, now: f64) {
+        self.panel = None;
+        if self.sheet.active {
+            self.toast(tr("O desenho fica na cifra, não na partitura"), now);
+        } else if let Some(y) = self.page_starts.get(self.page).copied().filter(|_| self.page_mode_on()) {
+            let section = self.sections_y.iter().rposition(|s| s.1 <= y + 8.0);
+            let part = match section {
+                Some(i) => (y - self.sections_y[i].1).max(0.0) / (self.sections_y[i].2 - self.sections_y[i].1).max(1.0),
+                None => y,
+            };
+            self.draw_from = Some((section, part));
+        }
+        self.drawing = true;
+    }
 
     pub(super) fn drawing_toolbar(&mut self, ctx: &egui::Context) {
         if !self.drawing {

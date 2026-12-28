@@ -192,7 +192,13 @@ impl PalcoApp {
                 }
                 ui.label(RichText::new("BPM").color(DARK_LABEL));
             });
-            ui.add(egui::Slider::new(&mut self.metro.bpm, lo..=hi).step_by(1.0).show_value(false));
+            // (a song may be slower or faster than the slider goes: only a touch changes it)
+            let near = self.metro.bpm.round().clamp(lo, hi);
+            let mut bpm = near;
+            ui.add(egui::Slider::new(&mut bpm, lo..=hi).step_by(1.0).show_value(false));
+            if bpm != near {
+                self.metro.bpm = bpm;
+            }
             ui.horizontal_wrapped(|ui| {
                 if ui.add(egui::Button::new(tr("Marcar o ritmo")).min_size(vec2(130.0, 40.0))).clicked() {
                     self.metro.taps.retain(|t| now - *t < 2.5);
@@ -236,11 +242,7 @@ impl PalcoApp {
                     ui.painter().circle_filled(r.center(), 8.0, c);
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut self.sound_on, tr("Som"));
-                ui.add(egui::Slider::new(&mut self.metro_gain, 0.0..=crate::audio::MIX_MAX_GAIN).text(tr("Volume")).show_value(false));
-            });
-            ui.add(egui::Slider::new(&mut self.metro_pan, -1.0..=1.0).text(tr("Esquerda / direita")).show_value(false));
+            self.metronome_levels(ui);
             let mut snd = self.lib.settings.metronome_sound;
             segmented(ui, &crate::audio::METRO_SOUNDS.map(tr), &mut snd, ui.available_width());
             if snd != self.lib.settings.metronome_sound {
@@ -248,8 +250,9 @@ impl PalcoApp {
                 self.dirty = true;
             }
             if self.current.is_some() && ui.button(tr("Guardar BPM e compasso na música")).clicked() {
-                let bpm = format!("{:.0}", self.metro.bpm);
-                let time = if self.metro.beats_per_bar == 6 { "6/8".to_string() } else { format!("{}/4", self.metro.beats_per_bar) };
+                let bpm = self.metro.bpm.to_string();
+                let own = self.current_song().and_then(|s| self.meta_of(&s).time);
+                let time = metronome::time_text(self.metro.beats_per_bar, own);
                 self.edit_meta("Tempo", &bpm);
                 self.edit_meta("Time", &time);
                 self.toast(tr("Guardado na música"), now);
@@ -476,8 +479,7 @@ impl PalcoApp {
             }
         }
         if menu_row(ui, tr("Desenhar na música"), "›").clicked() && self.current.is_some() {
-            self.drawing = true;
-            self.panel = None;
+            self.start_drawing(now);
         }
         for (label, p) in [
             (tr("Preferências de estilo"), Panel::Style),
@@ -770,6 +772,7 @@ impl PalcoApp {
     }
 
     fn annotations_panel(&mut self, ui: &mut Ui) {
+        let now = ui.input(|i| i.time);
         let Some(id) = self.current else {
             ui.label(RichText::new(tr("Abra uma música para lhe juntar notas.")).color(EMPTY_TEXT));
             return;
@@ -795,8 +798,7 @@ impl PalcoApp {
         group_label(ui, tr("Desenho à mão"));
         let n = self.lib.song(id).map(|s| s.drawings.len()).unwrap_or(0);
         if primary_button(ui, tr("Desenhar sobre a página"), APP_COLOR) {
-            self.drawing = true;
-            self.panel = None;
+            self.start_drawing(now);
         }
         ui.label(RichText::new(crate::tf!("{n} traço(s) nesta música. Os desenhos acompanham a página quando ela rola.")).size(12.0).color(DARK_LABEL));
     }
@@ -1088,6 +1090,11 @@ impl PalcoApp {
                 }
             }
         }
+        if self.tuner.as_ref().is_some_and(|t| t.lost()) {
+            self.tuner = None;
+            self.tuner_smooth = Default::default();
+            self.tuner_error = Some(tr("sem microfone").into());
+        }
         if let Some(t) = &self.tuner {
             if now - self.tuner_last_poll >= TUNER_POLL_MS as f64 / 1000.0 {
                 self.tuner_last_poll = now;
@@ -1180,6 +1187,9 @@ impl PalcoApp {
                 p.text(pos2(center.x, rect.top() + 8.0), Align2::CENTER_TOP, "—", FontId::proportional(64.0), Color32::from_gray(90));
                 p.text(pos2(center.x, center.y + 20.0), Align2::CENTER_TOP, tr("Toque uma nota"), FontId::proportional(18.0), DARK_LABEL);
             }
+        }
+        if self.tuner.as_ref().is_some_and(|t| t.deaf()) {
+            ui.label(RichText::new(tr(media::DEAF)).color(SECONDARY));
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {

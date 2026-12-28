@@ -1,6 +1,7 @@
 //! The song on screen: scrolling view, pages, swipes and the chart's layout.
 
 use super::glow::cue_bars;
+use super::media::TRACK_H;
 use super::turning::{arriving, fit_chars};
 use super::*;
 
@@ -62,7 +63,13 @@ impl PalcoApp {
         let page_bg = if low { PAGE_DARK } else { PAGE_BG };
         if self.pill_visible() {
             // the pill has its own strip, in every view
-            egui::TopBottomPanel::bottom("pill_strip").exact_height(PILL_H + 14.0).show_separator_line(false).frame(Frame::default().fill(page_bg)).show(ctx, |_| {});
+            let track = if self.track_above(ctx) { TRACK_H + 6.0 } else { 0.0 };
+            egui::TopBottomPanel::bottom("pill_strip").exact_height(PILL_H + 14.0 + track).show_separator_line(false).frame(Frame::default().fill(page_bg)).show(ctx, |_| {});
+        }
+        if self.drawing {
+            // the pens have theirs, or the first words could not be written on
+            let bar = ctx.memory(|m| m.area_rect(Id::new("draw_bar"))).map_or(46.0, |r| r.height());
+            egui::TopBottomPanel::top("draw_strip").exact_height(bar + 14.0).show_separator_line(false).frame(Frame::default().fill(page_bg)).show(ctx, |_| {});
         }
         egui::CentralPanel::default().frame(Frame::default().fill(page_bg)).show(ctx, |ui| {
             let Some(song) = self.current_song() else {
@@ -128,7 +135,9 @@ impl PalcoApp {
                 let top = ui.max_rect().top();
                 let SongLayout { ops, height, sections, diagrams, key_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, mul);
                 let sense = if self.drawing { Sense::click_and_drag() } else { Sense::click() };
-                let (rect, resp) = ui.allocate_exact_size(vec2(avail, height + 80.0), sense);
+                // the pen writes down to the end of the screen, below the last line too
+                let least = if self.drawing { ui.clip_rect().height() } else { 0.0 };
+                let (rect, resp) = ui.allocate_exact_size(vec2(avail, (height + 80.0).max(least)), sense);
                 let mut painter = ui.painter_at(rect);
                 painter.multiply_opacity(opacity);
                 let origin = pos2(left + slide, top);
@@ -182,6 +191,14 @@ impl PalcoApp {
             self.scroll_offset = out.state.offset.y;
             self.content_h = out.content_size.y;
             self.view_h = out.inner_rect.height();
+            if let Some((section, part)) = self.draw_from.take() {
+                let y = match section.and_then(|i| self.sections_y.get(i)) {
+                    Some((_, y0, y1)) => y0 + (y1 - y0) * part,
+                    None => part,
+                };
+                self.set_scroll = Some(y - 8.0);
+                ctx.request_repaint();
+            }
 
             let by_hand = ctx.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.is_decidedly_dragging());
             self.auto_scroll(ctx, asked, by_hand, now);

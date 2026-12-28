@@ -216,6 +216,7 @@ pub struct Settings {
     pub language_chosen: bool,
     // metronome sound: 0 click, 1 wood, 2 bell, 3 hi-hat, 4 digital (OpenSong metronome sounds)
     pub metronome_sound: usize,
+    pub levels: crate::player::Levels,
     // tuner instrument (index into audio::TUNINGS; 0 chromatic)
     pub tuner_instrument: usize,
     // computer and tablet: this device's permanent code, the code others must type to
@@ -301,6 +302,7 @@ impl Default for Settings {
             language: 0,
             language_chosen: false,
             metronome_sound: 0,
+            levels: Default::default(),
             tuner_instrument: 0,
             lan_device: String::new(),
             lan_code: String::new(),

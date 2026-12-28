@@ -367,8 +367,7 @@ impl PalcoApp {
                             if action(ui, label, false) {
                                 self.metro.bpm = step_tempo(self.metro.bpm, step);
                                 self.desk.looping = None;
-                                self.metro.start = now;
-                                self.metro.epoch += 1;
+                                self.restart_bar(now);
                             }
                             if step < 0. {
                                 ui.label(RichText::new(format!("{:.0} BPM", self.metro.bpm)).font(bold(15.)));
@@ -388,8 +387,7 @@ impl PalcoApp {
                         let pass = match rehearse(self.desk.looping, self.page, now, length) {
                             Loop::Begin(pass) => {
                                 self.set_scroll = Some(0.);
-                                self.metro.start = now;
-                                self.metro.epoch += 1;
+                                self.restart_bar(now);
                                 pass
                             }
                             Loop::Again(pass) => {

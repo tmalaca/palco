@@ -22,6 +22,7 @@ mod launch;
 mod leader;
 mod lyrics_only;
 mod media;
+mod metronome;
 mod nets;
 mod panels;
 mod pcsync;
@@ -39,6 +40,8 @@ use bars::{PILL_H, PILL_W};
 use turning::Autoscroll;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_audio;
 #[cfg(test)]
 mod tests_import;
 #[cfg(test)]
@@ -112,7 +115,14 @@ pub(crate) enum Panel {
 pub(crate) struct Metronome {
     running: bool,
     bpm: f32,
+    /// when its bar count began, for `metro_phase`; it moves so that a new tempo goes on from the beat it is in
     start: f64,
+    /// the tempo `start` is counted in
+    paced: f32,
+    /// the frame before this one: a new tempo counts from there
+    last: f64,
+    /// when it was switched on or off
+    since: f64,
     taps: Vec<f64>,
     beats_per_bar: u32,
     epoch: u64,
@@ -227,12 +237,8 @@ pub struct PalcoApp {
     shot_requested: bool,
     /// Metronome sound (opened the first time the metronome starts).
     sound: Option<crate::audio::MetronomeOut>,
-    sound_failed: bool,
     /// when the tone generator was last sounding
     tone_last: f64,
-    sound_on: bool,
-    metro_gain: f32,
-    metro_pan: f32,
     tuner: Option<crate::audio::TunerIn>,
     tuner_error: Option<String>,
     tuner_smooth: crate::audio::TunerSmoother,
@@ -245,13 +251,14 @@ pub struct PalcoApp {
     tone: Option<crate::audio::ToneOut>,
     tone_on: bool,
     tone_midi: i32,
-    tone_gain: f32,
     tone_error: Option<String>,
     history_tab: usize,
     draft_kept: draft::Kept,
     flow_song: Option<(u64, String)>,
     flow_text: String,
     drawing: bool,
+    /// where in the song drawing starts: section (none: the whole song) and part of it, or points
+    draw_from: Option<(Option<usize>, f32)>,
     pen_color: usize,
     pen_width: usize,
     pen_stroke: Option<song::PenStroke>,
@@ -325,12 +332,8 @@ pub struct PalcoApp {
     pdf_set: Option<(Vec<u64>, String)>,
     pick_path: String,
     player: Option<crate::player::Player>,
-    player_failed: bool,
-    track_gain: f32,
-    pad_gain: f32,
     /// drum groove chosen by hand (None = from the time signature)
     drum_style: Option<usize>,
-    drum_gain: f32,
     /// microphone recording in progress, and the song it belongs to
     recorder: Option<crate::audio::Recorder>,
     rec_song: Option<u64>,
@@ -439,10 +442,6 @@ impl PalcoApp {
         }
         if let Some(song) = self.lib.song(id) {
             let p = song::parse(&song.text);
-            if !self.metro.running {
-                self.metro.bpm = p.meta.tempo.unwrap_or(self.lib.settings.metronome_bpm);
-            }
-            self.metro.beats_per_bar = p.meta.time.map(|t| t.0).unwrap_or(4).clamp(1, 16);
             self.auto.duration = p.meta.duration.unwrap_or(self.lib.settings.default_duration);
             if p.meta.duration.is_none() && self.lib.settings.autoscroll_track {
                 if let Some(path) = song.files.iter().find(|f| f.kind == crate::sheet::FileKind::Audio).map(|f| f.path.clone()) {
@@ -457,6 +456,9 @@ impl PalcoApp {
         let auto = self.lib.settings.autoscroll_auto_start;
         if auto > 0.0 && now > 0.0 {
             self.start_autoscroll(now, auto);
+        }
+        if let Some(meta) = self.lib.song(id).map(|s| self.meta_of(s)) {
+            self.metronome_for(&meta, now);
         }
         self.on_song_opened(id, now);
     }
@@ -602,41 +604,6 @@ impl PalcoApp {
         }
     }
 
-    fn metro_state(&self, now: f64) -> Option<(u32, bool)> {
-        self.metro_phase(now).map(|(beat, phase)| (beat, phase < 1.0 / self.s().blink_divisor.max(1.0)))
-    }
-
-    fn toggle_metronome(&mut self, now: f64) {
-        self.metro.running = !self.metro.running;
-        self.metro.start = now;
-        self.metro.epoch += 1;
-        if self.metro.running && self.sound.is_none() && !self.sound_failed && !self.shot_mode {
-            match crate::audio::MetronomeOut::open() {
-                Ok(o) => self.sound = Some(o),
-                Err(e) => {
-                    self.sound_failed = true;
-                    self.toast(crate::tf!("Metrónomo sem som: {e}"), now);
-                }
-            }
-        }
-        self.sync_sound();
-    }
-
-    /// Hand the current metronome settings to the audio callback.
-    fn sync_sound(&self) {
-        if let Some(o) = &self.sound {
-            o.set(crate::audio::MetroParams {
-                running: self.metro.running && self.sound_on,
-                bpm: self.metro.bpm,
-                beats_per_bar: self.metro.beats_per_bar,
-                gain: self.metro_gain,
-                pan: self.metro_pan,
-                epoch: self.metro.epoch,
-                sound: self.lib.settings.metronome_sound,
-            });
-        }
-    }
-
     // ------------------------------------------------------------ menubar
 
     /// Something about the library file, over everything until dismissed.
@@ -761,6 +728,8 @@ impl eframe::App for PalcoApp {
                 crate::ime::go_home();
             }
         }
+        self.metronome_tick(ctx, now);
+        self.sound_tick(ctx, now);
         self.pcsync_tick(ctx, now);
         if self.window_full && !self.full_screen {
             self.window_full = false;
@@ -842,26 +811,9 @@ impl eframe::App for PalcoApp {
             crate::ime::restart();
         }
         self.sync_sound();
-        // a stopped metronome gives the audio device back (after its last click)
-        if !self.metro.running && self.sound.is_some() {
-            if now - self.metro.start > SOUND_TAIL {
-                self.sound = None;
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(SOUND_TAIL));
-            }
-        }
         self.tuner_tick(ctx, now);
         self.tone_tick(ctx, now);
         self.web_tick(ctx, now);
-        if self.metro.running {
-            // SongbookPro "Metronome timeout"
-            let limit = self.s().metronome_timeout;
-            if limit > 0 && now - self.metro.start > limit as f64 {
-                self.toggle_metronome(now);
-                self.toast(tr("Metrónomo parado (tempo limite)"), now);
-            }
-            ctx.request_repaint();
-        }
         self.key_popup(ctx);
         self.language_question(ctx);
         self.save_if_dirty(ctx, now);
