@@ -494,8 +494,7 @@ impl PalcoApp {
             }
         }
         if menu_row(ui, tr("Desenhar na música"), "›").clicked() && self.current.is_some() {
-            self.drawing = true;
-            self.panel = None;
+            self.start_drawing(now);
         }
         for (label, p) in [
             (tr("Preferências de estilo"), Panel::Style),
@@ -774,6 +773,7 @@ impl PalcoApp {
     }
 
     fn annotations_panel(&mut self, ui: &mut Ui) {
+        let now = ui.input(|i| i.time);
         let Some(id) = self.current else {
             ui.label(RichText::new(tr("Abra uma música para lhe juntar notas.")).color(EMPTY_TEXT));
             return;
@@ -799,8 +799,7 @@ impl PalcoApp {
         group_label(ui, tr("Desenho à mão"));
         let n = self.lib.song(id).map(|s| s.drawings.len()).unwrap_or(0);
         if primary_button(ui, tr("Desenhar sobre a página"), APP_COLOR) {
-            self.drawing = true;
-            self.panel = None;
+            self.start_drawing(now);
         }
         ui.label(RichText::new(crate::tf!("{n} traço(s) nesta música. Os desenhos acompanham a página quando ela rola.")).size(12.0).color(DARK_LABEL));
     }

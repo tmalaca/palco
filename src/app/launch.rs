@@ -212,6 +212,7 @@ impl PalcoApp {
             flow_song: None,
             flow_text: String::new(),
             drawing: false,
+            draw_from: None,
             pen_color: 1,
             pen_width: 1,
             pen_stroke: None,
@@ -454,7 +455,7 @@ impl PalcoApp {
                 let e = tr("o site recusou o pedido (bloqueia aplicações)");
                 app.web_status = crate::tf!("Não foi possível importar: {e}");
             }
-            Some("drawing") => app.drawing = true,
+            Some("drawing") => app.start_drawing(0.0),
             Some("about") => app.panel = Some(Panel::About),
             Some("setpick") => {
                 if let Some(i) = app.lib.sets.iter().position(|s| !s.folder && s.parent.is_none()) {

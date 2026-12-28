@@ -499,3 +499,63 @@ fn a_microphone_that_gives_nothing_is_said() {
 }
 
 // ------------------------------------------------------------ drawing
+
+#[test]
+fn drawing_starts_on_the_page_being_read() {
+    let verse = (0..8).map(|i| format!("[C]line {i} of words\n")).collect::<String>();
+    let text = format!("Song\n\n{}", (1..6).map(|i| format!("Verse {i}:\n{verse}\n")).collect::<String>());
+    let (mut h, id) = with_song(&text);
+    h.state_mut().lib.settings.page_mode = true;
+    h.run_steps(3);
+    let t = now(&h);
+    h.state_mut().turn_page(1, t);
+    h.run_steps(5);
+    let y = h.state().page_starts[1];
+    h.state_mut().panel = Some(Panel::Annotations);
+    h.run_steps(2);
+    h.get_by_label(tr("Desenhar sobre a página")).click();
+    h.run_steps(5);
+    assert!((h.state().scroll_offset - y).abs() < 80.0, "at {} instead of {y}", h.state().scroll_offset);
+    drag(&mut h, &[pos2(100.0, 400.0), pos2(150.0, 420.0), pos2(200.0, 400.0)]);
+    let s = &h.state().lib.song(id).unwrap().drawings;
+    assert_eq!(s.len(), 1);
+    assert!(s[0].points[0][1] > y);
+    h.get_by_label(tr("Concluído")).click();
+    h.run_steps(3);
+    assert_eq!(h.state().page, 1, "and goes back to it");
+}
+
+#[test]
+fn drawing_with_the_sheet_on_screen_says_where_it_goes() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Song\n\nla");
+    attach(&mut h, id, &pdf(&d.0, "a.pdf", 1), FileKind::Pdf);
+    settle(&mut h);
+    h.state_mut().panel = Some(Panel::Annotations);
+    h.run_steps(2);
+    h.get_by_label(tr("Desenhar sobre a página")).click();
+    h.run_steps(2);
+    assert!(h.state().drawing);
+    assert_eq!(said(&h), tr("O desenho fica na cifra, não na partitura"));
+}
+
+#[test]
+fn pen_undo_clear_and_dot() {
+    let (mut h, id) = with_song("Song\n\nla");
+    h.state_mut().drawing = true;
+    h.run_steps(3);
+    let n = |h: &App| h.state().lib.song(id).unwrap().drawings.len();
+    drag(&mut h, &[pos2(60.0, 300.0), pos2(150.0, 320.0), pos2(250.0, 300.0)]);
+    press(&mut h, pos2(100.0, 700.0));
+    assert_eq!(n(&h), 2, "a stroke, and a dot below the last line");
+    h.get_by_label(tr("Desfazer")).click();
+    h.run_steps(2);
+    assert_eq!(n(&h), 1);
+    // it goes with the song's text size, reload and back
+    let json = serde_json::to_string(&h.state().lib).unwrap();
+    let back: Library = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.song(id).unwrap().drawings.len(), 1);
+    h.get_by_label(tr("Apagar tudo")).click();
+    h.run_steps(2);
+    assert_eq!(n(&h), 0);
+}

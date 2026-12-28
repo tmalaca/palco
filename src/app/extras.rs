@@ -429,6 +429,22 @@ impl PalcoApp {
 
     // ------------------------------------------------------------ drawing
 
+    /// Draw on the page being read. The pen needs the long page: it opens at the same place.
+    pub(super) fn start_drawing(&mut self, now: f64) {
+        self.panel = None;
+        if self.sheet.active {
+            self.toast(tr("O desenho fica na cifra, não na partitura"), now);
+        } else if let Some(y) = self.page_starts.get(self.page).copied().filter(|_| self.page_mode_on()) {
+            let section = self.sections_y.iter().rposition(|s| s.1 <= y + 8.0);
+            let part = match section {
+                Some(i) => (y - self.sections_y[i].1).max(0.0) / (self.sections_y[i].2 - self.sections_y[i].1).max(1.0),
+                None => y,
+            };
+            self.draw_from = Some((section, part));
+        }
+        self.drawing = true;
+    }
+
     pub(super) fn drawing_toolbar(&mut self, ctx: &egui::Context) {
         if !self.drawing {
             return;

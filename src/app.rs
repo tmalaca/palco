@@ -248,6 +248,8 @@ pub struct PalcoApp {
     flow_song: Option<u64>,
     flow_text: String,
     drawing: bool,
+    /// where in the song drawing starts: section (none: the whole song) and part of it, or points
+    draw_from: Option<(Option<usize>, f32)>,
     pen_color: usize,
     pen_width: usize,
     pen_stroke: Option<song::PenStroke>,
