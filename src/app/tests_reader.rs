@@ -903,3 +903,21 @@ fn turning_the_device_keeps_the_place() {
     h.run_steps(4);
     assert_eq!(h.state().page, 0);
 }
+
+#[test]
+fn details_without_a_colon_or_in_meta_change_where_they_are() {
+    for (line, after) in [("{capo 2}", "{capo 1}"), ("{meta: capo 2}", "{meta: capo 1}"), ("{meta capo: 2}", "{meta capo: 1}")] {
+        let mut h = app();
+        open(&mut h, &format!("{{title: Amor}}\n{line}\n\n[G]la la\n"));
+        panel(&mut h, Panel::Style);
+        tap_beside(&mut h, "−", &crate::tf!("Capo {capo}", capo = 2));
+        assert_eq!(text_of(&h), format!("{{title: Amor}}\n{after}\n\n[G]la la\n"));
+        tap_beside(&mut h, "−", &crate::tf!("Capo {capo}", capo = 1));
+        assert_eq!(text_of(&h), "{title: Amor}\n\n[G]la la\n");
+    }
+    // the last label goes too
+    let mut h = app();
+    open(&mut h, "{title: Amor}\n{keywords a}\n\n[G]la\n");
+    h.state_mut().edit_meta("Keywords", "");
+    assert_eq!(text_of(&h), "{title: Amor}\n\n[G]la\n");
+}
