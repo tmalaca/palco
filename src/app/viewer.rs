@@ -1,6 +1,7 @@
 //! The song on screen: scrolling view, pages, swipes and the chart's layout.
 
 use super::glow::cue_bars;
+use super::media::TRACK_H;
 use super::turning::{arriving, fit_chars};
 use super::*;
 
@@ -57,7 +58,8 @@ impl PalcoApp {
         let page_bg = if low { PAGE_DARK } else { PAGE_BG };
         if self.pill_visible() {
             // the pill has its own strip, in every view
-            egui::TopBottomPanel::bottom("pill_strip").exact_height(PILL_H + 14.0).show_separator_line(false).frame(Frame::default().fill(page_bg)).show(ctx, |_| {});
+            let track = if self.track_above(ctx) { TRACK_H + 6.0 } else { 0.0 };
+            egui::TopBottomPanel::bottom("pill_strip").exact_height(PILL_H + 14.0 + track).show_separator_line(false).frame(Frame::default().fill(page_bg)).show(ctx, |_| {});
         }
         if self.drawing {
             // the pens have theirs, or the first words could not be written on

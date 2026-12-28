@@ -86,6 +86,9 @@ impl SheetState {
 
 const SHEET_BG: Color32 = WINDOW_BG;
 
+/// Height of the backing track's bar.
+pub(super) const TRACK_H: f32 = 44.0;
+
 /// A microphone that gives nothing at all.
 pub(super) const DEAF: &str = "O microfone não dá som nenhum: autorize o Palco nas definições de privacidade do sistema";
 
@@ -931,6 +934,11 @@ impl PalcoApp {
         }
     }
 
+    /// On a phone the bar of the backing track does not fit beside the pill: it goes over it.
+    pub(super) fn track_above(&self, ctx: &egui::Context) -> bool {
+        self.pill_visible() && safe_rect(ctx).width() < PILL_W + 36.0 + 220.0 && self.current.and_then(|id| self.lib.song(id)).and_then(Self::track_of).is_some()
+    }
+
     /// Small bar for the backing track, bottom left of the song.
     pub(super) fn track_bar(&mut self, ctx: &egui::Context, now: f64, bottom: f32) {
         if self.drawing || self.songs_open || self.panel.is_some() {
@@ -940,9 +948,10 @@ impl PalcoApp {
         let Some(path) = Self::track_of(&song) else { return };
         let name = song.files.iter().find(|f| f.path == path).map(|f| f.name.clone()).unwrap_or_default();
         let screen = safe_rect(ctx);
-        let bottom = bottom.min(screen.bottom()) - 10.0;
-        let beside = if self.pill_visible() { PILL_W + 36.0 } else { 0.0 };
-        let size = vec2((screen.width() * 0.5).min(380.0).min(screen.width() - beside), 44.0);
+        let above = self.track_above(ctx);
+        let bottom = bottom.min(screen.bottom()) - if above { PILL_H + 12.0 } else { 10.0 };
+        let beside = if self.pill_visible() && !above { PILL_W + 36.0 } else { 20.0 };
+        let size = vec2((screen.width() * 0.5).clamp(300.0, 380.0).min(screen.width() - beside), TRACK_H);
         let rect = Rect::from_min_size(pos2(screen.left() + 10.0, bottom - size.y), size);
         let (playing, pos, total) = match &self.player {
             Some(p) if p.loaded.as_deref() == Some(Path::new(&path)) => {

@@ -559,3 +559,24 @@ fn pen_undo_clear_and_dot() {
     h.run_steps(2);
     assert_eq!(n(&h), 0);
 }
+
+#[test]
+fn nothing_covers_the_backing_track_or_the_words_on_a_phone() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Song\n\n[C]la");
+    h.set_size(PHONE);
+    attach(&mut h, id, &wav(&d.0, "track.wav", 1.0), FileKind::Audio);
+    h.run_steps(5);
+    let area = |h: &App, name: &str| h.ctx.memory(|m| m.area_rect(Id::new(name))).unwrap();
+    assert!(!area(&h, "track_bar").intersects(area(&h, "fab")));
+    let seek = h.ctx.read_response(Id::new("tb_play")).unwrap().rect;
+    assert!(seek.bottom() < area(&h, "fab").top());
+    // the pens stay clear of the page
+    let t = now(&h);
+    h.state_mut().start_drawing(t);
+    h.run_steps(5);
+    let bar = area(&h, "draw_bar");
+    drag(&mut h, &[pos2(60.0, bar.bottom() + 12.0), pos2(200.0, bar.bottom() + 12.0)]);
+    let first = h.state().lib.song(id).unwrap().drawings[0].points[0][1];
+    assert!((0.0..20.0).contains(&first), "the pen reaches the top of the page: {first}");
+}
