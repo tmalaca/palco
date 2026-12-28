@@ -74,7 +74,7 @@ impl PalcoApp {
                     let problem = crate::storage::save_apart(&self.lib, p, login)?;
                     self.conn.login_pending = problem.is_some();
                     if let Some(e) = problem {
-                        let msg = crate::tf!("Não consegui guardar a palavra-passe da nuvem: {e}");
+                        let msg = crate::tf!("Não consegui guardar as permissões e o acesso à nuvem: {e}");
                         if !self.conn.cloud_note.contains(&msg) {
                             self.add_cloud_note(msg.clone());
                             self.toast(msg, self.saved_at);

@@ -38,3 +38,4 @@ Add a line whenever something non-obvious costs time.
 | A database in a file from somebody else can hold views and queries that never end | Only real tables, with a time limit (`onsong_database`) |
 | The emulator of CI sometimes leaves the app's first picture empty ("Status: timeout", its own launcher does not answer either) | Run the `android` job again; twice in a row is a fault of the app |
 | Two lists matched with `find` inside a loop (songs and set items of an imported file) take minutes with a small file made on purpose | A `HashMap`, and each group taken out once (`onsong_within`) |
+| A sandbox can reject every loopback bind with PermissionDenied. Searching for another port forever stalls the suite | Retry only AddrInUse and report the original error for anything else. Run network tests in CI |

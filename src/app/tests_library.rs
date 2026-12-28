@@ -1292,3 +1292,26 @@ fn the_next_song_named_is_the_one_that_opens() {
     tap(&mut h, "‹");
     assert_eq!(h.state().current, Some(ids[2]));
 }
+
+#[test]
+fn draft_retries_and_recovers_the_right_song() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), PHONE);
+    tap(&mut h, "Português");
+    let id = h.state_mut().lib.add_song("First\n".into());
+    h.state_mut().lib.add_song("Second\n".into());
+    h.state_mut().dirty = true;
+    h.state_mut().save_now().unwrap();
+    let path = d.library().with_file_name("rascunho.json");
+    std::fs::create_dir(&path).unwrap();
+    h.state_mut().begin_edit(Some(id));
+    h.state_mut().editor_text = "Second\n".into();
+    let ctx = egui::Context::default();
+    h.state_mut().keep_draft_file(&ctx, 2.0);
+    std::fs::remove_dir(&path).unwrap();
+    h.state_mut().keep_draft_file(&ctx, 9.0);
+    assert!(path.is_file());
+    killed(h);
+    let h = start(&d, None, PHONE);
+    assert_eq!(h.state().lib.song(id).unwrap().text, "Second\n");
+}

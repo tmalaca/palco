@@ -9,6 +9,19 @@ use serde::{Deserialize, Serialize};
 pub struct Login {
     url: String,
     pass: String,
+    #[serde(default)]
+    device: Device,
+}
+
+#[derive(Serialize, Deserialize, Default, PartialEq)]
+struct Device {
+    id: String,
+    code: String,
+    serve: bool,
+    last: String,
+    songs: bool,
+    sysex: bool,
+    bases: std::collections::BTreeMap<String, crate::lan::Base>,
 }
 
 impl Settings {
@@ -114,15 +127,40 @@ impl Library {
 
     /// What `without_secrets` leaves out.
     pub fn login(&self) -> Login {
-        Login { url: self.settings.cloud_url.clone(), pass: self.settings.cloud_pass.clone() }
+        let s = &self.settings;
+        Login {
+            url: s.cloud_url.clone(),
+            pass: s.cloud_pass.clone(),
+            device: Device {
+                id: s.lan_device.clone(),
+                code: s.lan_code.clone(),
+                serve: s.lan_serve,
+                last: s.lan_last.clone(),
+                songs: s.midi_songs,
+                sysex: s.midi_sysex,
+                bases: self.lan_bases.clone(),
+            },
+        }
     }
 
     /// Put back a login kept apart: only for the server it was written for, and never over
     /// one that is already here.
     pub fn restore_login(&mut self, login: Login) {
-        if self.settings.cloud_pass.is_empty() && url_without_login(&login.url) == self.settings.cloud_url {
-            self.settings.cloud_url = login.url;
-            self.settings.cloud_pass = login.pass;
+        let d = login.device;
+        self.settings.lan_device = d.id;
+        self.settings.lan_code = d.code;
+        self.settings.lan_serve = d.serve;
+        self.settings.lan_last = d.last;
+        self.settings.midi_songs = d.songs;
+        self.settings.midi_sysex = d.sysex;
+        self.lan_bases = d.bases;
+        self.restore_password(login.url, login.pass);
+    }
+
+    pub(crate) fn restore_password(&mut self, url: String, pass: String) {
+        if self.settings.cloud_pass.is_empty() && url_without_login(&url) == self.settings.cloud_url {
+            self.settings.cloud_url = url;
+            self.settings.cloud_pass = pass;
             self.settings.tidy_login();
         }
     }
@@ -234,7 +272,7 @@ mod tests {
     fn a_password_kept_apart_by_an_earlier_version_is_tied_to_its_server() {
         let mut lib = with_url("https://nuvem.pt/");
         lib.upgrade();
-        lib.restore_login(Login { url: "https://nuvem.pt/".into(), pass: "x".into() });
+        lib.restore_login(Login { url: "https://nuvem.pt/".into(), pass: "x".into(), ..Default::default() });
         lib.settings.cloud_url = "https://outra.pt/".into();
         assert!(!lib.settings.password_fits() && lib.settings.cloud_pass.is_empty());
     }

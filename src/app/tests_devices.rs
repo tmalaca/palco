@@ -28,12 +28,15 @@ fn free_port() -> u16 {
     use std::sync::atomic::{AtomicU16, Ordering};
     static NEXT: AtomicU16 = AtomicU16::new(0);
     let first = std::process::id() as u16 % 200 * 50;
-    loop {
+    for _ in 0..10_000 {
         let port = 20_000 + first.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed)) % 10_000;
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
+        match std::net::TcpListener::bind(("127.0.0.1", port)) {
+            Ok(_) => return port,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(e) => panic!("cannot bind a test socket: {e}"),
         }
     }
+    panic!("no free test port")
 }
 
 fn device(songs: &[&str]) -> Device {

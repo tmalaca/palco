@@ -15,6 +15,7 @@ struct Draft {
 pub(crate) struct Kept {
     text: Option<String>,
     at: f64,
+    failed: bool,
 }
 
 impl PalcoApp {
@@ -37,16 +38,21 @@ impl PalcoApp {
             return;
         }
         let wait = self.draft_kept.at + 1.0 - now;
-        if self.draft_kept.text.is_some() && wait > 0.0 {
+        if (self.draft_kept.text.is_some() || self.draft_kept.failed) && wait > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
             return;
         }
         let draft = Draft { song: self.editor_song.clone(), text: self.editor_text.clone() };
-        // a disk that refuses is said when the library is saved
         if let Err(e) = crate::storage::write_beside(&draft, &file).and_then(|tmp| std::fs::rename(tmp, &file)) {
-            eprintln!("could not keep the draft: {e}");
+            if !self.draft_kept.failed {
+                self.toast(crate::tf!("Não consegui guardar o rascunho: {e}"), now);
+            }
+            self.draft_kept.failed = true;
+            self.draft_kept.at = now;
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            return;
         }
-        self.draft_kept = Kept { text: Some(draft.text), at: now };
+        self.draft_kept = Kept { text: Some(draft.text), at: now, failed: false };
     }
 
     /// The app was killed with the editor open: what was being written goes to the library.
@@ -55,7 +61,14 @@ impl PalcoApp {
         let Ok(Draft { song, text }) = serde_json::from_slice(&bytes) else { return };
         self.draft_kept.text = Some(text.clone()); // taken away after the next save
         let untouched = song.as_ref().is_some_and(|s| s.2 == text);
-        if text.trim().is_empty() || untouched || self.lib.songs.iter().any(|s| s.text == text) {
+        let saved = match &song {
+            Some((_, uid, _)) => {
+                let current = crate::names::current(&self.lib.renamed, uid);
+                self.lib.songs.iter().any(|s| s.uid == current && s.text == text)
+            }
+            None => self.lib.songs.iter().any(|s| s.text == text),
+        };
+        if text.trim().is_empty() || untouched || saved {
             return;
         }
         let id = match song {

@@ -136,6 +136,12 @@ impl PalcoApp {
         }
         let open = self.conn.midi_devices.len();
         let Some(w) = &mut self.conn.midi_wait else { return };
+        // Consent can change while Android is still opening the instruments.
+        if !self.lib.settings.midi_songs {
+            w.messages.clear();
+        } else if !self.lib.settings.midi_sysex {
+            w.messages = allowed(std::mem::take(&mut w.messages), false);
+        }
         if let Some(messages) = w.over(open, now) {
             self.conn.midi_wait = None;
             messages.iter().for_each(|m| self.midi_send(m));
@@ -367,6 +373,19 @@ mod tests {
     use super::*;
 
     /// Android opens the instruments one by one, after the song is on the screen.
+    #[test]
+    fn revoked_permissions_stop_queued_midi() {
+        for songs in [true, false] {
+            let mut h = crate::app::tests::app();
+            let a = h.state_mut();
+            a.lib.settings.midi_songs = songs;
+            a.lib.settings.midi_sysex = false;
+            a.conn.midi_wait = Some(Waiting { messages: vec![vec![0xC0, 4], vec![0xF0, 0x43, 0xF7]], ..Default::default() });
+            a.midi_tick(2.0);
+            assert_eq!(a.conn.midi_sent, if songs { vec![vec![0xC0, 4]] } else { vec![] });
+        }
+    }
+
     #[test]
     fn messages_wait_for_the_instruments_to_open() {
         let mut w = Waiting::begin(10.0);

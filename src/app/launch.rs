@@ -87,8 +87,13 @@ impl PalcoApp {
             launch.export_dir.clone().or_else(|| dirs::document_dir().map(|d| d.join("Palco Beta"))).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
         };
         let (mut lib, data_file, notice) = Self::open_library(data_file, export_dir.as_deref());
-        if let Some(login) = launch.login_file.as_deref().and_then(crate::storage::read_login) {
-            lib.restore_login(login);
+        if let Some(file) = launch.login_file.as_deref() {
+            // Old backups can contain permissions from another device. Trust only no_backup.
+            lib.settings.clear_lan();
+            lib.lan_bases.clear();
+            if let Some(login) = crate::storage::read_login(file) {
+                lib.restore_login(login);
+            }
         }
         let dirty = data_file.is_some();
         let bpm = lib.settings.metronome_bpm;

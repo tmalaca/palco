@@ -85,11 +85,12 @@ fn make_private(file: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Take the cloud password out of a backup made by an older version. Anything that is not
-/// a library with a password in it is left as it is.
+/// Scrub cloud credentials and device permissions from previous backups.
 pub fn clean_backup(file: &Path) -> std::io::Result<()> {
     let Some(lib) = Library::load(file) else { return Ok(()) };
-    if !lib.has_secrets() {
+    if !lib.has_secrets() && lib.lan_bases.is_empty() && std::iter::once(&lib.settings).chain(lib.profiles.iter().map(|p| &p.1)).all(|s| {
+        s.lan_device.is_empty() && s.lan_code.is_empty() && !s.lan_serve && s.lan_last.is_empty() && !s.midi_songs && !s.midi_sysex
+    }) {
         return Ok(());
     }
     std::fs::rename(write_beside(&lib.without_secrets(), file)?, file)
@@ -127,8 +128,6 @@ pub fn save_apart(lib: &Library, path: &Path, login: &Path) -> std::io::Result<O
     let kept = if read_login(login).as_ref() == Some(&account) { Ok(()) } else { write_beside(&account, login).and_then(|tmp| std::fs::rename(tmp, login)) };
     let mut copy = lib.without_secrets();
     copy.revisions.clone_from(&lib.revisions);
-    copy.settings.copy_lan(&lib.settings);
-    copy.lan_bases.clone_from(&lib.lan_bases);
     copy.seen_elsewhere.clone_from(&lib.seen_elsewhere);
     copy.brought.clone_from(&lib.brought);
     if kept.is_err() && lib.has_secrets() {
@@ -136,7 +135,7 @@ pub fn save_apart(lib: &Library, path: &Path, login: &Path) -> std::io::Result<O
         if let Some(mut old) = Library::load(path).or_else(|| Library::load(&previous_file(path))) {
             old.settings.tidy_login();
             if old.login() == account {
-                copy.restore_login(account);
+                copy.restore_password(lib.settings.cloud_url.clone(), lib.settings.cloud_pass.clone());
             }
         }
     }
@@ -315,6 +314,30 @@ mod tests {
         for f in std::fs::read_dir(&d).unwrap() {
             assert_eq!(f.unwrap().metadata().unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn device_permissions_stay_out_of_android_backups() {
+        let d = folder("device");
+        let p = d.join("files/library.json");
+        let login = d.join("no_backup/login.json");
+        let mut lib = with_song("Um\n");
+        lib.settings.lan_code = "local-code".into();
+        lib.settings.lan_serve = true;
+        lib.settings.midi_songs = true;
+        lib.settings.midi_sysex = true;
+        lib.lan_bases.insert("device".into(), Default::default());
+        save(&lib, &p).unwrap();
+        assert!(save_apart(&lib, &p, &login).unwrap().is_none());
+        for f in [&p, &previous_file(&p)] {
+            let copy = Library::load(f).unwrap();
+            assert!(copy.settings.lan_code.is_empty() && !copy.settings.lan_serve);
+            assert!(!copy.settings.midi_songs && !copy.settings.midi_sysex);
+            assert!(copy.lan_bases.is_empty() && !copy.songs.is_empty());
+        }
+        let mut back = Library::load(&p).unwrap();
+        back.restore_login(read_login(&login).unwrap());
+        assert!(back.settings.lan_serve && back.settings.midi_sysex && back.lan_bases.contains_key("device"));
     }
 
     #[test]
