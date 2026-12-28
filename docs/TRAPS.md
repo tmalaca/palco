@@ -29,3 +29,8 @@ Add a line whenever something non-obvious costs time.
 | A port taken with `bind(0)` and let go for a test is sometimes given to an outgoing connection of another test before it is used again | Take one below the system's own range (`free_port` in `app/tests_devices.rs`) |
 | `set_read_timeout` answers "Invalid argument" on macOS once the other side has closed | Set it right after connecting |
 | Something that arrives late (a download, a file opened from outside) takes the screen from an editor with unsaved text | Save the draft first (`keep_draft` in `files.rs`), and navigate only if the panel that asked is still open |
+| On Android (AAudio) the callback and playback times come from two clocks: their difference can be hours | Believe it only under one second, else use the buffer's length (`until_heard`) |
+| Tests that write a fixed name in the temporary folder pass alone and fail beside another test or another worktree | A name of its own for each (`sync::new_uid`), or one at a time (`SHEETS` in `tests/smoke.rs`) |
+| A drawing test that looks for "some red" also finds the orange of the buttons, and passes on a page that never came | Look at the picture once, and count a colour only the page has |
+| Two fixes that merge without a conflict can still disagree: one removed a file it could not attach, the other counted on it being there | After a merge, read every caller of a function that both sides changed |
+| Android opens MIDI instruments one by one after `start` returns: what is sent at once goes nowhere | Leave it in `midi_wait` (`app/midi.rs`) |

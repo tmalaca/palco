@@ -160,7 +160,7 @@ it reads common file formats (ChordPro, `.onsong` text, OpenSong songs) so libra
     PALCO_SHOTS=/tmp/shots cargo test --test smoke         # the same screens as PNG files
     git config core.hooksPath .githooks                    # run the fast part before each commit
 
-Rules for changes are in `CODING_STANDARDS.md`, known traps in `docs/TRAPS.md` and decisions in `docs/agents/adr/`.
+Rules for changes are in `CODING_STANDARDS.md`, known traps in `docs/TRAPS.md`, what was checked in 0.7.3-beta.1 in `docs/audit-0.7.3-beta.1.md` and decisions in `docs/agents/adr/`.
 
 ## Desktop
 
