@@ -255,6 +255,19 @@ fn without_a_network_the_person_is_told_in_words() {
     assert!(a.said().contains("network"), "{}", a.said());
 }
 
+/// Where the password goes is not for a server to say.
+#[test]
+fn a_redirect_to_another_server_is_not_recommended() {
+    let sv = Server::start();
+    let mut a = device(&["Um\n"]).on_cloud(&sv.url);
+    for to in ["https://engano.pt/dav/", "//engano.pt/dav/"] {
+        sv.state().faults.push(("GET", "biblioteca", Fault::Moved(302, to.into())));
+        a.sync();
+        assert!(a.said().contains("engano.pt") && a.said().contains("only if you know it"), "{}", a.said());
+        sv.state().faults.clear();
+    }
+}
+
 /// A server that answers "it is somewhere else" took nothing.
 #[test]
 fn a_redirect_is_not_taken_for_success() {
@@ -1003,6 +1016,8 @@ fn the_projector_is_led_from_the_song() {
     assert_eq!(d.a().present.idx, 1);
     bar(&mut d, "pb-black");
     assert_eq!(d.a().present.mode, 2);
+    // and nothing of the hidden slide goes out
+    assert!(d.a().present.last.title.is_empty() && d.a().present.last.lines.is_empty());
     bar(&mut d, "pb-black");
     assert_eq!((d.a().present.mode, d.a().present.idx), (0, 1));
     d.h.set_size(vec2(360.0, 1600.0));

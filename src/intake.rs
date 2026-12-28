@@ -86,15 +86,17 @@ impl Library {
                 })
             })
             .collect();
+        let fresh: std::collections::HashSet<u64> = added.songs.iter().copied().collect();
+        let places: HashMap<u64, usize> = self.songs.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
         for (i, k) in imp.shifts {
-            if let Some(s) = ids.get(i).filter(|id| added.songs.contains(id)).and_then(|id| self.song_mut(*id)) {
-                s.transpose = k;
+            if let Some(p) = ids.get(i).filter(|id| fresh.contains(id)).and_then(|id| places.get(id)) {
+                self.songs[*p].transpose = k;
             }
         }
         for (i, n) in imp.notes {
             let Some(id) = ids.get(i) else { continue };
-            let new = added.songs.contains(id);
-            if let Some(s) = self.song_mut(*id).filter(|s| new || (s.notes.trim().is_empty() && !n.trim().is_empty())) {
+            let new = fresh.contains(id);
+            if let Some(s) = places.get(id).map(|p| &mut self.songs[*p]).filter(|s| new || (s.notes.trim().is_empty() && !n.trim().is_empty())) {
                 s.notes = n;
                 added.notes += usize::from(!new);
             }

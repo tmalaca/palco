@@ -44,6 +44,10 @@ Bluetooth pedals, pinching, Android (battery, permissions, killed app, file pick
 
 - Deleting for good asks first.
 - A song's MIDI messages go out only after "Send the songs' MIDI messages" is switched on in Utilities ▸ MIDI; SysEx has a second switch.
-- The import folder brings only what is new. A set changed since it was imported comes in again beside it, as "Name (2)".
+- The import folder brings only what is new. A song corrected here since it came in stays as it is; a set whose songs were reordered here comes in again beside it, as "Name (2)".
 - A Palco backup in the import folder is not read as songs: use Restore.
+- Files of a package that are too large to read are counted and said.
+- After changing the cloud folder, the first sync is by hand; opening the app does not start it.
+- "Black screen" sends nothing of the hidden slide to the projector page.
+- The Studio takes recordings up to 45 minutes; a picture of a document takes up to 60 pages.
 - After the last song of a set, › stays there.

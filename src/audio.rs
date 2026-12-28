@@ -750,7 +750,7 @@ impl Recorder {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+        let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
         file.write_all(&wav_header(rate, 0)).map_err(|e| e.to_string())?;
         let (tx, rx) = std::sync::mpsc::channel::<Vec<i16>>();
         let writer = std::thread::spawn(move || write_wav(rx, &mut file, rate));

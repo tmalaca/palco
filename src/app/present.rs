@@ -102,11 +102,11 @@ fn same_place(old: &[Slide], idx: usize, new: &[Slide]) -> usize {
 
 /// What the projector page shows (sent as JSON).
 #[derive(Clone, Serialize, PartialEq, Default)]
-struct Screen {
+pub struct Screen {
     /// "letra", "titulo" or "preto"
     mode: &'static str,
-    title: String,
-    lines: Vec<String>,
+    pub title: String,
+    pub lines: Vec<String>,
     v: u64,
 }
 
@@ -121,7 +121,7 @@ pub(crate) struct PresentState {
     pub idx: usize,
     /// 0 lyrics, 1 title only, 2 black
     pub mode: usize,
-    last: Screen,
+    pub last: Screen,
     pub window: bool,
     pub error: String,
     /// last (song, section) sent by stage mode / a section tap
@@ -156,19 +156,53 @@ fn page() -> String {
     PAGE.replace("{lang}", lang).replace("{title}", tr("Projetor")).replace("{hint}", tr("Toque ou clique para ecrã inteiro"))
 }
 
+type Open = Arc<Mutex<Vec<std::net::IpAddr>>>;
+
+/// One connection being answered. Too many, or too many of one device, are not: each holds
+/// an open file, and the library needs one to be saved.
+struct Visit(Open, std::net::IpAddr);
+
+impl Visit {
+    fn begin(open: &Open, ip: std::net::IpAddr) -> Option<Self> {
+        let mut all = open.lock().ok()?;
+        if all.len() >= 48 || all.iter().filter(|x| **x == ip).count() >= 12 {
+            return None;
+        }
+        all.push(ip);
+        Some(Visit(open.clone(), ip))
+    }
+}
+
+impl Drop for Visit {
+    fn drop(&mut self) {
+        if let Ok(mut all) = self.0.lock() {
+            if let Some(i) = all.iter().position(|x| *x == self.1) {
+                all.swap_remove(i);
+            }
+        }
+    }
+}
+
 fn serve(door: super::nets::Port, page: String, shared: Arc<Mutex<String>>, stop: Arc<std::sync::atomic::AtomicBool>, ctx: egui::Context) {
     std::thread::spawn(move || {
         let listener = door.open(&stop);
         ctx.request_repaint(); // it may have failed
         let Some(listener) = listener else { return };
+        let open = Open::default();
         for conn in listener.incoming() {
             if stop.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
             }
-            let Ok(mut c) = conn else { continue };
+            let Ok(mut c) = conn else {
+                std::thread::sleep(super::nets::LOOK); // no more can be open: not at full speed
+                continue;
+            };
+            let Some(visit) = c.peer_addr().ok().and_then(|a| Visit::begin(&open, a.ip())) else { continue };
             let (shared, page) = (shared.clone(), page.clone());
             std::thread::spawn(move || {
+                let _visit = visit;
                 let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+                let _ = c.set_write_timeout(Some(std::time::Duration::from_secs(3)));
                 let mut buf = [0u8; 2048];
                 let n = c.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
@@ -317,10 +351,12 @@ impl PalcoApp {
         }
         self.present_cut();
         let title = self.present.slides.first().and_then(|s| s.lines.first()).cloned().unwrap_or_default();
+        // only what is shown leaves this device: anybody on the network can read it
+        let mode = self.present.mode.min(2);
         let mut screen = Screen {
-            mode: ["letra", "titulo", "preto"][self.present.mode.min(2)],
-            title,
-            lines: self.present.slides.get(self.present.idx).map(|s| s.lines.clone()).unwrap_or_default(),
+            mode: ["letra", "titulo", "preto"][mode],
+            title: if mode == 2 { String::new() } else { title },
+            lines: self.present.slides.get(self.present.idx).filter(|_| mode == 0).map(|s| s.lines.clone()).unwrap_or_default(),
             v: self.present.last.v,
         };
         if screen != self.present.last {
@@ -531,5 +567,15 @@ mod tests {
         };
         assert!(get("/").contains("/estado"));
         assert!(get("/estado").ends_with("{\"v\":7}"));
+        // idle visitors of one device do not take every file the app may open
+        let idle: Vec<_> = (0..40).map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+        let shut = |mut c: &std::net::TcpStream| {
+            let _ = c.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+            !matches!(c.read(&mut [0; 1]), Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
+        };
+        assert!(idle[20..].iter().all(shut));
+        drop(idle);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(get("/estado").ends_with("{\"v\":7}"), "the television is answered again");
     }
 }

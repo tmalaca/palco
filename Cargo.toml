@@ -45,7 +45,7 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav
 rustfft = "6"
 # Every network of this device: the sync also goes over a USB cable.
 if-addrs = "0.16"
-rusqlite = { version = "0.44.0", features = ["bundled", "serialize"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "hooks", "limits", "serialize"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # MIDI pedals and keyboards on computers and iPhone/iPad (Android uses its own MIDI service).

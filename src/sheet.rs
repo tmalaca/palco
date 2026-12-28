@@ -56,11 +56,17 @@ pub fn page_size(path: &Path, page: usize) -> Option<(f32, f32)> {
     }
 }
 
+const MOST_IN_PICTURE: usize = 60;
+
 /// All pages of a PDF, one under the other, as one PNG file (OpenSong "Export image").
 pub fn pdf_to_png(pdf: &Path, png: &Path, width: u32) -> Result<(), String> {
     let sheet = Sheet::open(pdf)?;
     if sheet.pages() == 0 {
         return Err(tr("PDF sem páginas").into());
+    }
+    // all of them are in memory at once
+    if sheet.pages() > MOST_IN_PICTURE {
+        return Err(crate::tf!("são {n} páginas e uma imagem leva até {most}: use o PDF", n = sheet.pages(), most = MOST_IN_PICTURE));
     }
     let pages: Vec<ColorImage> = (0..sheet.pages()).map(|i| sheet.draw(i, width)).collect::<Result<_, _>>()?;
     let w = pages.iter().map(|p| p.size[0]).max().unwrap_or(width as usize);

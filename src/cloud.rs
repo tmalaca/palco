@@ -133,11 +133,29 @@ fn no_answer(e: impl std::fmt::Display) -> String {
     crate::tf!("o servidor não respondeu: confirme a rede e o endereço ({e})")
 }
 
+/// The server's name in an address, without the port.
+fn host(url: &str) -> String {
+    // "//server/folder" keeps the scheme it came by
+    let whole = if url.starts_with("//") { format!("https:{url}") } else { url.to_string() };
+    let server = crate::login::server_of(&whole);
+    let name = server.rsplit('/').next().unwrap_or("");
+    name.split([':', '?', '#', '\\']).next().unwrap_or("").chars().take(80).collect()
+}
+
 /// The answer, if the server did what was asked; if not, why, in the person's words.
 fn taken(r: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, Refusal> {
     let (code, text) = match r {
         Ok(r) if r.status() < 300 => return Ok(r),
-        Ok(r) => (r.status(), crate::tf!("o servidor mudou de endereço para {}: escreva esse", r.header("Location").unwrap_or("?"))),
+        Ok(r) => {
+            let to = r.header("Location").unwrap_or("?");
+            // only its own server's word is taken for where to send the password
+            let text = if to.starts_with('/') && !to.starts_with("//") || host(to) == host(r.get_url()) {
+                crate::tf!("o servidor mudou de endereço para {}: escreva esse", to)
+            } else {
+                crate::tf!("o servidor manda para outro ({}): só o use se o conhece", host(to))
+            };
+            (r.status(), text)
+        }
         Err(ureq::Error::Status(code, _)) => {
             let text = match code {
                 401 => tr("o utilizador ou a palavra-passe não estão certos").into(),

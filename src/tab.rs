@@ -193,6 +193,18 @@ mod tests {
         assert_eq!(shown("{t: T}\n{sot}\n|--3--|\nSolo:\n|--5--|\n{eot}\nla"), ["tab  |--3--|/Solo:/|--5--|", "la"]);
     }
 
+    /// A song may come from anybody, and is read at each frame.
+    #[test]
+    fn a_text_full_of_one_mark_is_read_at_once() {
+        let marks = ["{sog}", "{sot}", "{eot}", "{soc}", "{c: x}", "{meta: title x}", "{title x}", "{comment: Verso}", "|--3--|", "[Am]", "[C] [G]", "Verso 1:", "a:", "Am C", "{sot}\n|-3-|", "{sot}\n[Am]", "{sog}\nla", "[", "{", "&red:", "*a", "Key: G", "---", "1a"];
+        for m in marks {
+            let text = format!("T\n{}", format!("{m}\n").repeat(100_000 / (m.len() + 1)));
+            let t = std::time::Instant::now();
+            parse(&text);
+            assert!(t.elapsed().as_secs_f32() < 2.0, "{m}: {:?}", t.elapsed());
+        }
+    }
+
     #[test]
     fn lines_of_chords_in_a_tab_are_all_kept() {
         let rows = "[Am] [F]\n[C] [G]\n[Dm]\n";

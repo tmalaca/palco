@@ -34,3 +34,5 @@ Add a line whenever something non-obvious costs time.
 | A drawing test that looks for "some red" also finds the orange of the buttons, and passes on a page that never came | Look at the picture once, and count a colour only the page has |
 | Two fixes that merge without a conflict can still disagree: one removed a file it could not attach, the other counted on it being there | After a merge, read every caller of a function that both sides changed |
 | Android opens MIDI instruments one by one after `start` returns: what is sent at once goes nowhere | Leave it in `midi_wait` (`app/midi.rs`) |
+| A look ahead in `song::parse` for each line of one kind makes a few KB of text freeze the app, at every start and on every synced device | Add the mark to `a_text_full_of_one_mark_is_read_at_once` (`tab.rs`) |
+| A database in a file from somebody else can hold views and queries that never end | Only real tables, with a time limit (`onsong_database`) |

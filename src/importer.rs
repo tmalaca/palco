@@ -728,20 +728,35 @@ pub fn onsong_database(mut db: Vec<u8>, read: &mut dyn FnMut(&str) -> Option<Vec
     let mut c = rusqlite::Connection::open_in_memory().ok()?;
     let n = db.len();
     c.deserialize_read_exact("main", &db[..], n, true).ok()?;
+    // the file may come from anybody, and a database can hold queries that never end
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    c.progress_handler(10_000, Some(move || std::time::Instant::now() > end)).ok()?;
+    c.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, 50 << 20).ok()?;
+    let room = std::cell::Cell::new(200usize << 20);
+    let plain = |table: &str| {
+        let sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%'";
+        c.query_row(sql, [table], |_| Ok(())).is_ok()
+    };
     // columns differ between versions (and iPad / Android): ask for the ones there
     let cols = |table: &str| -> Vec<String> {
         let Ok(mut st) = c.prepare(&format!("PRAGMA table_info({table})")) else { return Vec::new() };
         st.query_map([], |r| r.get::<_, String>(1)).map(|rows| rows.flatten().map(|s| s.to_lowercase()).collect()).unwrap_or_default()
     };
     let select = |table: &str, want: &[&str]| -> String {
-        let have = cols(table);
+        let have = if plain(table) { cols(table) } else { return String::new() };
         let list: Vec<String> = want.iter().map(|w| if have.contains(&w.to_lowercase()) { format!("CAST({w} AS TEXT)") } else { "NULL".into() }).collect();
         format!("SELECT {} FROM {table}", list.join(", "))
     };
     let rows = |sql: &str, n: usize| -> Vec<Vec<String>> {
         let Ok(mut st) = c.prepare(sql) else { return Vec::new() };
         st.query_map([], |r| Ok((0..n).map(|i| r.get::<_, Option<String>>(i).ok().flatten().unwrap_or_default()).collect::<Vec<_>>()))
-            .map(|it| it.flatten().collect())
+            .map(|it| {
+                let fits = |r: &Vec<String>| {
+                    let size = r.iter().map(|t| t.len() + 24).sum();
+                    room.get().checked_sub(size).map(|left| room.set(left)).is_some()
+                };
+                it.map_while(Result::ok).take_while(fits).collect()
+            })
             .unwrap_or_default()
     };
     let flag = |s: &str| !s.is_empty() && s != "0";
@@ -1109,6 +1124,21 @@ mod tests {
         // sets in their order, songs in theirs; the key of a song in a set
         assert_eq!(imp.sets, vec![("Domingo".to_string(), false, vec![1, 0, 2]), ("Ensaio".to_string(), false, vec![0]), ("Coro".to_string(), true, vec![1])]);
         assert_eq!(imp.set_keys, vec![(0, 0, 2), (1, 0, -2)]);
+    }
+
+    /// A database from anybody: a table that is a query without end is not asked.
+    #[test]
+    fn an_onsong_database_that_never_ends_is_refused() {
+        let made = |sql: &str| {
+            let mut c = rusqlite::Connection::open_in_memory().unwrap();
+            c.execute_batch(sql).unwrap();
+            c.serialize("main").unwrap().to_vec()
+        };
+        let songs = |db: Vec<u8>| onsong_database(db, &mut |_| None).map_or(0, |i| i.songs.len());
+        let t = std::time::Instant::now();
+        assert_eq!(songs(made("CREATE VIEW Song AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i AS ID, 'x' AS title, 'la' AS content FROM n;")), 0);
+        assert!(t.elapsed().as_secs_f32() < 2.0, "{:?}", t.elapsed());
+        assert_eq!(songs(made("CREATE TABLE song (ID TEXT, title TEXT, content TEXT); INSERT INTO song VALUES ('a', 'Um', 'la');")), 1);
     }
 
     /// PALCO_ONSONG_BACKUP=<a .backup file>

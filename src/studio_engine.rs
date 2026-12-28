@@ -139,11 +139,18 @@ pub fn decode(path: &Path) -> Result<(Vec<f32>, Vec<f32>), String> {
     decode_whole(path).map(|(l, r, _)| (l, r))
 }
 
+/// Minutes of sound kept in memory at once (a small file can hold hours of silence).
+const LONGEST: usize = 45;
+
 /// The same, and how many seconds the file says it has (0 = it does not say).
 fn decode_whole(path: &Path) -> Result<(Vec<f32>, Vec<f32>, f32), String> {
     let (mut src, says) = crate::player::open_source(path, RATE)?;
     let mut frames: Vec<[f32; 2]> = Vec::new();
-    while src.next(&mut frames).is_some() {}
+    while src.next(&mut frames).is_some() {
+        if frames.len() > LONGEST * 60 * RATE as usize {
+            return Err(crate::tf!("a gravação é longa demais: no máximo {} minutos", LONGEST));
+        }
+    }
     if frames.is_empty() {
         return Err(tr("sem som no ficheiro").into());
     }

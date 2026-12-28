@@ -802,7 +802,12 @@ impl PalcoApp {
         let t = library::unix_now();
         let (y, m, d, h, mi) = library::civil(t);
         let title = library::safe_file_name(&song::parse(&song.text).meta.title);
-        let path = self.files_dir().with_file_name("gravacoes").join(format!("Ensaio {title} {y}-{m:02}-{d:02} {h:02}h{mi:02}.wav"));
+        // (one that could not be attached may still be there)
+        let name = |n: u32| {
+            let again = if n > 1 { format!(" ({n})") } else { String::new() };
+            self.files_dir().with_file_name("gravacoes").join(format!("Ensaio {title} {y}-{m:02}-{d:02} {h:02}h{mi:02}{again}.wav"))
+        };
+        let path = (1..100).map(name).find(|p| !p.exists()).unwrap_or_else(|| name(100));
         match crate::audio::Recorder::start(&path) {
             Ok(r) => {
                 self.recorder = Some(r);

@@ -388,7 +388,8 @@ pub fn parse(text: &str) -> Parsed {
                 "sot" | "start_of_tab" | "sog" | "start_of_grid" => {
                     staff = matches!(k.as_str(), "sot" | "start_of_tab").then_some(false);
                     let mut marks = lines.clone().filter_map(|l| Some(directive(l.trim().strip_prefix('{')?.strip_suffix('}')?).0));
-                    closed = marks.find(|k| ["sot", "start_of_tab", "eot", "end_of_tab"].contains(&k.as_str())).is_some_and(|k| k.starts_with('e'));
+                    // (not for a grid: a text full of them would be read once for each)
+                    closed = staff.is_none() || marks.find(|k| ["sot", "start_of_tab", "eot", "end_of_tab"].contains(&k.as_str())).is_some_and(|k| k.starts_with('e'));
                     Some(part_label(v, "")).filter(|n| !n.is_empty())
                 }
                 "eot" | "end_of_tab" => {
