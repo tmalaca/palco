@@ -932,7 +932,11 @@ pub fn detect_beats(x: &[f32], rate: u32) -> (f32, Vec<f32>) {
     let beats: Vec<f32> = track_beats(&env, fps, bpm).iter().map(|t| t + 1024.0 / ONSET_RATE as f32).collect();
     // the tempo the beats actually keep
     let gaps: Vec<f32> = beats.windows(2).map(|w| w[1] - w[0]).collect();
+    // (beat times come in steps of 23 ms: the middle gap alone would make 126 BPM
+    // 123; the mean of the gaps about as long, leaving out beats skipped, does not)
     let med = percentile(&gaps, 0.5);
+    let near: Vec<f32> = gaps.into_iter().filter(|g| (g - med).abs() <= 0.15 * med).collect();
+    let med = mean(&near);
     (if med > 0.0 { (60.0 / med * 2.0).round() / 2.0 } else { bpm }, beats)
 }
 
@@ -1448,9 +1452,43 @@ fn place_on_voice(ws: &mut [Word], lo: f32, t1: f32, onsets: &[(f32, f32)]) {
     }
 }
 
+/// Whisper writes every word of a recording late by about the same time (0.24 s
+/// measured), more than `settle_on_voice` may move one. Find that time, the one
+/// that puts most words on a start heard in the voice, and take it back.
+pub fn undo_lateness(words: &mut [Word], onsets: &[(f32, f32)]) {
+    // with a few words any time would do
+    if words.len() < 8 || onsets.is_empty() {
+        return;
+    }
+    let near = |t: f32| {
+        let k = onsets.partition_point(|o| o.0 < t);
+        onsets[k.saturating_sub(1)..(k + 1).min(onsets.len())].iter().map(|o| (o.0 - t).abs()).fold(f32::MAX, f32::min)
+    };
+    let fit = |by: f32| words.iter().map(|w| (-(near(w.start - by) / 0.04).powi(2)).exp()).sum::<f32>() / words.len() as f32;
+    let (by, best) = (0..=45).map(|c| c as f32 * 0.01).map(|by| (by, fit(by))).fold((0.0, 0.0), |b, x| if x.1 > b.1 { x } else { b });
+    if best < 0.4 || best < 1.25 * fit(0.0) {
+        return;
+    }
+    // (the ends stay: each is cut where the next word starts)
+    for w in words.iter_mut() {
+        w.start = (w.start - by).max(0.0);
+    }
+}
+
+/// The words where somebody sings: elsewhere they are the model imagining things.
+pub fn sung_words(mut words: Vec<Word>, voice_lv: &[f32]) -> Vec<Word> {
+    words.retain(|w| {
+        // (words come late: the last one of a line may start after the voice stopped)
+        let (a, b) = (((w.start - 0.5).max(0.0) / PEAK_DT) as usize, ((w.end / PEAK_DT) as usize + 1).min(voice_lv.len()));
+        w.text.chars().any(char::is_alphanumeric) && a < b && voice_lv[a..b].iter().cloned().fold(0.0, f32::max) > 0.12
+    });
+    words
+}
+
 /// Words on the syllable starts heard in the voice: each word's start moves
 /// to the nearest start heard from 0.25 s before it to 0.12 s after it (the
-/// words heard come a little late or early), never back over the word before.
+/// words heard come a little late or early), never back over the word before;
+/// further back when it would otherwise start on its own second syllable.
 pub fn settle_on_voice(words: &mut [Word], onsets: &[(f32, f32)]) {
     if onsets.is_empty() {
         return;
@@ -1458,11 +1496,29 @@ pub fn settle_on_voice(words: &mut [Word], onsets: &[(f32, f32)]) {
     for i in 0..words.len() {
         let w = words[i].start;
         let floor = if i > 0 { words[i - 1].start + 0.08 } else { f32::MIN };
-        // earlier only while the word before keeps a start for each of its syllables
-        let keeps = |t: f32| i == 0 || t >= w || onsets.iter().filter(|o| o.0 >= words[i - 1].start - 0.03 && o.0 < t - 0.03).count() >= syllable_starts(words[i - 1].text.trim()).len();
+        // well before it only while the word before keeps a start for each of its syllables
+        let keeps = |t: f32| i == 0 || t >= w - 0.08 || onsets.iter().filter(|o| o.0 >= words[i - 1].start - 0.03 && o.0 < t - 0.03).count() >= syllable_starts(words[i - 1].text.trim()).len();
         let best = onsets.iter().filter(|o| o.0 >= (w - 0.25).max(floor) && o.0 <= w + 0.12 && keeps(o.0)).min_by(|a, b| (a.0 - w).abs().total_cmp(&(b.0 - w).abs()));
         if let Some(o) = best {
-            words[i].start = o.0;
+            let mut at = o.0;
+            // fewer starts from there to the next word than it has syllables: it
+            // sits on a later one of its own, and began on one before
+            let mine = syllable_starts(words[i].text.trim()).len();
+            // (the next word may still be late: a start just before it is its own)
+            let until = words.get(i + 1).map_or(f32::MAX, |n| n.start - 0.15).min(w + 1.5);
+            let left = |t: f32| onsets.iter().filter(|o| o.0 > t - 0.03 && o.0 < until).count();
+            let before = |t: f32| onsets.iter().rev().map(|o| o.0).find(|o| *o < t - 0.03 && *o >= floor);
+            while left(at) < mine {
+                match before(at).filter(|t| *t >= w - 0.4 && keeps(*t)) {
+                    Some(t) => at = t,
+                    None => break,
+                }
+            }
+            // two starts this close are one syllable: a consonant and its vowel
+            if let Some(t) = before(at).filter(|t| at - *t < 0.13 && keeps(*t)) {
+                at = t;
+            }
+            words[i].start = at;
         }
         if i > 0 && words[i - 1].end > words[i].start {
             words[i - 1].end = words[i].start;
@@ -2175,8 +2231,16 @@ pub fn find_sections(a: &Analysis) -> (Vec<Section>, bool) {
     // build the timeline: instrumental before, between and after the singing
     let mut secs: Vec<Section> = Vec::new();
     let sung_end = |t: f32| runs.iter().find(|r| r.0 <= t + 0.5 && r.1 >= t).map(|r| r.1);
+    // the music after the singing starts with a bar (the last chord sung is
+    // still the last line's), and never before the last word
+    let after_singing = |stop: f32, end: f32| -> f32 {
+        let last = ws.iter().map(|w| w.start).filter(|t| *t < end).fold(0.0, f32::max);
+        let bar_line = a.beats.iter().skip(a.downbeat).step_by(a.meter.max(1)).copied().find(|b| *b >= stop - 0.5 * beat && *b > last + 0.3);
+        bar_line.filter(|b| *b < end - bar).unwrap_or(stop.max(last + 0.06))
+    };
     let first_sung = cuts.first().map(|c| c.0).or(runs.first().map(|r| r.0)).unwrap_or(dur);
-    if first_sung > 2.0 * beat {
+    let sung = !cuts.is_empty() || !runs.is_empty();
+    if sung && first_sung > 2.0 * beat {
         secs.push(Section { start: 0.0, end: first_sung, part: Part::Intro });
     }
     for (k, (s, part)) in cuts.iter().enumerate() {
@@ -2186,14 +2250,15 @@ pub fn find_sections(a: &Analysis) -> (Vec<Section>, bool) {
         let sing_end = sung_end(*s).unwrap_or(end).min(end);
         let last_word = ws.iter().filter(|w| w.start >= *s && w.start < end).map(|w| w.end).fold(*s, f32::max);
         let stop = sing_end.max(last_word);
+        let from = after_singing(stop, end);
         if end - stop > 4.0 * bar.max(1.0) {
-            secs.push(Section { start: *s, end: stop, part: *part });
+            secs.push(Section { start: *s, end: from, part: *part });
             let kind = if next.is_none() { Part::Outro } else if end - stop > 6.0 * bar { Part::Solo } else { Part::Instrumental };
-            secs.push(Section { start: stop, end, part: kind });
+            secs.push(Section { start: from, end, part: kind });
             continue;
         }
         if next.is_none() && dur - stop > 2.0 * bar.max(1.0) {
-            end = stop;
+            end = from;
             secs.push(Section { start: *s, end, part: *part });
             secs.push(Section { start: end, end: dur, part: Part::Outro });
             continue;
@@ -2800,6 +2865,18 @@ pub fn trim_to_voice(mut words: Vec<Word>, voice_lv: &[f32]) -> Vec<Word> {
     words
 }
 
+/// Is there a voice, or only what the separation leaves of the band? (0.2 % of
+/// the recording's level measured without a singer, 37 % and more with one.)
+/// Whisper writes "Thank you." over such a rest.
+pub fn somebody_sings(mix: &[f32], voice: &[f32]) -> bool {
+    // the loud moments of each: a song may be sung for a few lines only
+    let loud = |x: &[f32]| {
+        let pieces: Vec<f32> = x.chunks(4096).map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt()).collect();
+        percentile(&pieces, 0.98)
+    };
+    loud(voice) > 0.02 * loud(mix)
+}
+
 /// Analyse a song from its mix, its voice (if separated) and the sung words.
 /// `mix` and `voice` are mono at `rate`.
 pub fn analyse(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Word>) -> Analysis {
@@ -2809,6 +2886,7 @@ pub fn analyse(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Word>) 
 /// `model`: the ChordMini model's chord chances for the recording, when it ran.
 pub fn analyse_with(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Word>, model: Option<&FrameChords>) -> Analysis {
     let duration = mix.len() as f32 / rate.max(1) as f32;
+    let voice = voice.filter(|v| somebody_sings(mix, v));
     let (tempo, beats) = detect_beats(mix, rate);
     // chords from the band without the voice when we have it
     let band: Vec<f32> = match voice {
@@ -2835,6 +2913,7 @@ pub fn analyse_with(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Wo
     // each word on the syllable start heard in the voice
     let onsets = voice.map(|v| voice_onsets(v, rate)).unwrap_or_default();
     let mut words = words;
+    undo_lateness(&mut words, &onsets);
     settle_on_voice(&mut words, &onsets);
     let mut a = Analysis {
         duration,
@@ -3012,6 +3091,101 @@ mod tests {
             let s = secs.iter().find(|s| s.start <= t + 0.6 && s.end > t + 0.6).unwrap();
             assert_eq!(s.part, *part, "at {t}: {secs:?}");
         }
+    }
+
+    #[test]
+    fn the_tempo_is_not_rounded_to_the_step_of_the_search() {
+        for bpm in [84.0, 97.0, 110.0, 126.0, 133.0, 140.0] {
+            let x = synth(&[(9, true), (5, false), (0, false), (7, false)].repeat(4), 4, bpm, 22_050);
+            let (tempo, _) = detect_beats(&x, 22_050);
+            assert!((tempo - bpm).abs() <= 0.5, "{bpm} heard as {tempo}");
+        }
+    }
+
+    #[test]
+    fn words_written_late_go_back_to_where_they_are_sung() {
+        // sung at uneven moments, with a second syllable in some words
+        let sung: Vec<f32> = (0..24).map(|i| 5.0 + i as f32 * 0.6 + [0.0, 0.07, -0.05, 0.11][i % 4]).collect();
+        let mut on: Vec<(f32, f32)> = sung.iter().map(|t| (*t, 5.0)).collect();
+        on.extend(sung.iter().step_by(3).map(|t| (t + 0.19, 3.0)));
+        on.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let late = |by: f32, n: usize| -> Vec<Word> { sung[..n].iter().enumerate().map(|(i, t)| w("la", t + by + [0.02, -0.02, 0.01][i % 3])).collect() };
+        let off = |ws: &[Word]| ws.iter().zip(&sung).map(|(w, t)| (w.start - t).abs()).fold(0.0, f32::max);
+        let mut ws = late(0.26, 24);
+        undo_lateness(&mut ws, &on);
+        assert!(off(&ws) < 0.05, "{}", off(&ws));
+        // right already, or too few to tell: left alone
+        for mut ws in [late(0.0, 24), late(0.26, 4)] {
+            let before = ws.clone();
+            undo_lateness(&mut ws, &on);
+            assert!(ws.iter().zip(&before).all(|(a, b)| a.start == b.start));
+        }
+    }
+
+    #[test]
+    fn a_word_written_just_after_the_voice_is_not_thrown_away() {
+        // the voice is heard from 1 s to 2 s
+        let lv: Vec<f32> = (0..200).map(|i| if (20..40).contains(&i) { 0.8 } else { 0.0 }).collect();
+        let word = |t: &str, a: f32, b: f32| Word { text: t.into(), start: a, end: b, brk: 0 };
+        let kept = sung_words(vec![word("my", 1.2, 1.6), word(".", 1.6, 1.7), word("darling.", 2.3, 2.35), word("Thanks", 6.0, 6.5)], &lv);
+        assert_eq!(kept.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["my", "darling."]);
+    }
+
+    #[test]
+    fn the_last_word_sung_stays_in_its_part_and_the_solo_starts_on_a_bar() {
+        // 120 BPM: bars of 2 s; sung from 4 s to 13 s, then nobody
+        let mut words: Vec<Word> = (0..18).map(|i| w("la", 4.0 + i as f32 * 0.5)).collect();
+        words.push(Word { text: "fim".into(), start: 12.96, end: 13.01, brk: 0 });
+        let a = Analysis {
+            duration: 40.0,
+            tempo: 120.0,
+            meter: 4,
+            beats: (0..80).map(|i| i as f32 * 0.5).collect(),
+            chords: vec![ChordSpan { start: 0.0, end: 14.0, root: 0, minor: false }, ChordSpan { start: 14.0, end: 40.0, root: 9, minor: true }],
+            words,
+            ..Default::default()
+        };
+        let (secs, _) = find_sections(&a);
+        assert_eq!(secs.last().map(|s| (s.part, s.start)), Some((Part::Outro, 14.0)), "{secs:?}");
+        let t = chart(&Analysis { sections: secs, ..a }, "x", "", |p| p.name().to_string());
+        assert!(t.contains("fim\n") && t.trim_end().ends_with(":\n[Am]"), "{t}");
+    }
+
+    #[test]
+    fn a_recording_nobody_sings_in_is_one_instrumental_part() {
+        let mix = synth(&[(9, true), (5, false), (0, false), (7, false)].repeat(3), 4, 100.0, 22_050);
+        // what the separation leaves of the band is not a voice
+        let left: Vec<f32> = mix.iter().enumerate().map(|(i, v)| if (i / 40_000) % 2 == 0 { v * 0.003 } else { 0.0 }).collect();
+        assert!(!somebody_sings(&mix, &left));
+        let a = analyse_with(&mix, Some(&left), 22_050, Vec::new(), None);
+        assert_eq!(a.sections.iter().map(|s| s.part).collect::<Vec<_>>(), [Part::Instrumental]);
+        // a quiet singer is one
+        let sung: Vec<f32> = mix.iter().map(|v| v * 0.1).collect();
+        assert!(somebody_sings(&mix, &sung));
+    }
+
+    #[test]
+    fn a_word_goes_to_the_start_beside_it_even_when_the_one_before_lost_a_syllable() {
+        // "to-night my": only one start was heard for "tonight"
+        let mut ws = vec![w("tonight,", 30.59), w("my", 31.27)];
+        settle_on_voice(&mut ws, &[(30.59, 5.0), (31.21, 5.0), (31.8, 5.0)]);
+        assert_eq!(ws[1].start, 31.21);
+    }
+
+    #[test]
+    fn a_word_does_not_start_on_its_own_second_syllable() {
+        // measured: "esta noite" sung at 27.14 and 27.86, "muda de" at 48.57 and
+        // 49.29, "dorme na" at 14.29 and 15.00 (a consonant, then its vowel)
+        let settled = |words: &[(&str, f32)], on: &[f32]| {
+            let mut ws: Vec<Word> = words.iter().map(|(t, s)| w(t, *s)).collect();
+            settle_on_voice(&mut ws, &on.iter().map(|t| (*t, 5.0)).collect::<Vec<_>>());
+            ws.iter().map(|w| w.start).collect::<Vec<_>>()
+        };
+        assert_eq!(settled(&[("esta", 27.29), ("noite.", 28.07)], &[27.14, 27.26, 27.37, 27.84, 28.17])[1], 27.84);
+        assert_eq!(settled(&[("muda", 48.73), ("de", 49.35)], &[48.56, 48.82, 49.26, 50.0]), [48.56, 49.26]);
+        assert_eq!(settled(&[("dorme", 14.43), ("na", 15.07)], &[14.28, 14.37, 14.99, 15.1])[1], 14.99);
+        // a word whose other syllables are heard after it stays
+        assert_eq!(settled(&[("a", 10.0), ("noite", 10.6)], &[10.0, 10.3, 10.6, 10.9])[1], 10.6);
     }
 
     #[test]
