@@ -158,8 +158,7 @@ impl PalcoApp {
         };
         ui.label(RichText::new(help).size(12.0).color(DARK_LABEL));
         ui.horizontal(|ui| {
-            if primary_button(ui, tr("Guardar"), APP_COLOR) {
-                self.save_editor(now);
+            if primary_button(ui, tr("Guardar"), APP_COLOR) && self.save_editor(now) {
                 self.panel = None;
             }
             if ui.button(tr("Cancelar")).clicked() {
@@ -169,10 +168,10 @@ impl PalcoApp {
         });
     }
 
-    pub(super) fn save_editor(&mut self, now: f64) {
+    pub(super) fn save_editor(&mut self, now: f64) -> bool {
         let text = self.editor_text.clone();
-        if text.trim().is_empty() {
-            return;
+        if text.trim().is_empty() || !self.flush_editor(now) {
+            return false;
         }
         let had = self.lib.songs.len();
         let id = match &self.editor_song {
@@ -186,5 +185,6 @@ impl PalcoApp {
         }
         self.dirty = true;
         self.toast(tr("Música guardada"), now);
+        true
     }
 }

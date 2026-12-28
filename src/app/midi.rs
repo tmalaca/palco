@@ -26,7 +26,7 @@ pub fn midi_messages(text: &str, channel: u8) -> Vec<Vec<u8>> {
         let words: Vec<&str> = body.split([' ', ',', ';']).filter(|w| !w.is_empty()).collect();
         let mut i = 0;
         while i < words.len() {
-            let w = words[i].to_uppercase();
+            let w = words[i].to_ascii_uppercase();
             let num = |p: &str| w.strip_prefix(p).and_then(|x| x.parse::<u32>().ok());
             if let Some(c) = w.strip_prefix('@').and_then(|x| x.parse::<u8>().ok()) {
                 ch = c.clamp(1, 16) - 1;
@@ -392,6 +392,11 @@ mod tests {
         h.state_mut().desk.mode = desk::Mode::Read;
         h.state_mut().midi_at_start(1.0);
         assert_eq!(h.state().conn.midi_sent, [[0xC0, 4]]);
+    }
+
+    #[test]
+    fn unicode_ligatures_are_not_midi_bytes() {
+        assert_eq!(midi_messages("MIDI: ﬀ PC5", 1), [[0xC0, 4]]);
     }
 
     #[test]

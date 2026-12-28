@@ -1374,8 +1374,9 @@ fn another_editor_cannot_replace_a_pending_save() {
     tap(&mut h, "Português");
     let a = h.state_mut();
     a.begin_edit(None);
-    a.editor_text = "Still here\n".into();
+    a.editor_text = "Earlier\n".into();
     a.keep_draft_file(&egui::Context::default(), 2.0);
+    a.editor_text = "Still here\n".into();
     a.save_editor(2.1);
     a.panel = None;
     let blocked = d.library().with_extension("tmp");

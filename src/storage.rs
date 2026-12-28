@@ -26,6 +26,12 @@ pub fn previous_file(path: &Path) -> PathBuf {
     path.with_extension("anterior.json")
 }
 
+/// A previous library may predate a revocation that could not reach no_backup.
+fn recovered(mut lib: Library, kept: Option<PathBuf>) -> Opened {
+    lib.device_generation.clear();
+    Opened::Recovered { lib: Box::new(lib), kept }
+}
+
 /// Open the library at `path`. If it is damaged it is renamed (never deleted) and the
 /// previous version, then each of `backups`, is tried.
 pub fn open(path: &Path, backups: &[PathBuf]) -> Opened {
@@ -35,13 +41,13 @@ pub fn open(path: &Path, backups: &[PathBuf]) -> Opened {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // stopped between the two renames of `save`, or before saving what was recovered
             if let Some(lib) = Library::load(&previous) {
-                return Opened::Recovered { lib: Box::new(lib), kept: None };
+                return recovered(lib, None);
             }
             let aside = if previous.exists() { put_aside(&previous, path).map(Some) } else { Ok(last_put_aside(path)) };
             return match aside {
                 Ok(None) => Opened::New,
                 Ok(Some(kept)) => match backups.iter().find_map(|p| Library::load(p)) {
-                    Some(lib) => Opened::Recovered { lib: Box::new(lib), kept: Some(kept) },
+                    Some(lib) => recovered(lib, Some(kept)),
                     None => Opened::Lost { kept },
                 },
                 Err(e) => Opened::Unreadable(e.to_string()),
@@ -63,7 +69,7 @@ pub fn open(path: &Path, backups: &[PathBuf]) -> Opened {
         }
     }
     match std::iter::once(&previous).chain(backups).find_map(|p| Library::load(p)) {
-        Some(lib) => Opened::Recovered { lib: Box::new(lib), kept: Some(kept) },
+        Some(lib) => recovered(lib, Some(kept)),
         None => Opened::Lost { kept },
     }
 }
@@ -344,6 +350,16 @@ mod tests {
         let mut back = Library::load(&p).unwrap();
         back.restore_login(read_login(&login).unwrap());
         assert!(!back.settings.lan_serve && !back.settings.midi_songs && !back.settings.midi_sysex);
+        for corrupt in [false, true] {
+            if corrupt {
+                std::fs::write(&p, "bad").unwrap();
+            } else {
+                std::fs::remove_file(&p).unwrap();
+            }
+            let Opened::Recovered { mut lib, .. } = open(&p, &[]) else { panic!("no recovery") };
+            lib.restore_login(read_login(&login).unwrap());
+            assert!(!lib.settings.lan_serve && !lib.settings.midi_songs && !lib.settings.midi_sysex);
+        }
     }
 
     #[test]

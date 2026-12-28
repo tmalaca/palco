@@ -66,14 +66,31 @@ impl PalcoApp {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
             return;
         }
+        self.persist_draft(&file, now);
+        if self.draft_kept.failed {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+    }
+
+    /// The Save button must not leave the previous second's text as the recovery copy.
+    pub(super) fn flush_editor(&mut self, now: f64) -> bool {
+        if let Some(file) = self.draft_file() {
+            if self.draft_written() && self.draft_kept.text.as_ref() != Some(&self.editor_text) {
+                self.persist_draft(&file, now);
+                return !self.draft_kept.failed;
+            }
+        }
+        true
+    }
+
+    fn persist_draft(&mut self, file: &std::path::Path, now: f64) {
         let draft = Draft { song: self.editor_song.clone(), text: self.editor_text.clone() };
-        if let Err(e) = crate::storage::write_beside(&draft, &file).and_then(|tmp| std::fs::rename(tmp, &file)) {
+        if let Err(e) = crate::storage::write_beside(&draft, file).and_then(|tmp| std::fs::rename(tmp, file)) {
             if !self.draft_kept.failed {
                 self.toast(crate::tf!("Não consegui guardar o rascunho: {e}"), now);
             }
             self.draft_kept.failed = true;
             self.draft_kept.at = now;
-            ctx.request_repaint_after(std::time::Duration::from_secs(1));
             return;
         }
         self.draft_kept = Kept { text: Some(draft.text), at: now, failed: false };
