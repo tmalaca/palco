@@ -7,13 +7,13 @@ use crate::song::{Block, Parsed};
 pub fn flow_aliases(name: &str) -> Vec<String> {
     let lower = name.trim().to_lowercase();
     let num: String = lower.chars().filter(|c| c.is_ascii_digit()).collect();
-    let mut v = vec![lower.clone(), lower.replace(' ', "")];
+    let mut v = vec![lower.clone(), one_word(&lower)];
     let mut add = |bases: &[&str]| {
         for b in bases {
             v.push(format!("{b}{num}"));
         }
     };
-    if lower.starts_with("verse") || lower.starts_with("verso") || lower.starts_with("couplet") || lower.starts_with("estrofa") {
+    if lower.starts_with("verse") || lower.starts_with("verso") || lower.starts_with("couplet") || lower.starts_with("estrof") {
         add(&["v"]);
     } else if lower.starts_with("pre") || lower.starts_with("pré") {
         add(&["pc", "pr", "pre"]);
@@ -31,6 +31,21 @@ pub fn flow_aliases(name: &str) -> Vec<String> {
         add(&["il"]);
     }
     v
+}
+
+/// A name as one word of a `Flow:` line.
+fn one_word(name: &str) -> String {
+    name.chars().filter(|c| !c.is_whitespace() && *c != ',').collect()
+}
+
+/// What to write in the order for the section `name`: `short` ("V1") when it leads to that
+/// section of the song, else its whole name.
+pub fn flow_word(short: &str, name: &str, sections: &[String]) -> String {
+    let t = short.to_lowercase();
+    match sections.iter().find(|s| flow_aliases(s).contains(&t)) {
+        Some(s) if s == name => short.to_string(),
+        _ => one_word(name),
+    }
 }
 
 /// The section order written in the song's `Flow:` line, if any.

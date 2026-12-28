@@ -38,6 +38,8 @@ use bars::{PILL_H, PILL_W};
 use turning::Autoscroll;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_reader;
 
 use crate::i18n::tr;
 use crate::library::{self, ChordPosition, Library, SongSet, SortBy};
@@ -240,7 +242,7 @@ pub struct PalcoApp {
     tone_error: Option<String>,
     history_tab: usize,
     confirm_clear_history: bool,
-    flow_song: Option<u64>,
+    flow_song: Option<(u64, String)>,
     flow_text: String,
     drawing: bool,
     pen_color: usize,

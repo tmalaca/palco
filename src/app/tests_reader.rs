@@ -1,0 +1,237 @@
+//! What a musician sees and touches while playing, pressed on the app itself.
+
+use super::tests::app;
+use super::*;
+use egui_kittest::Harness;
+
+type App = Harness<'static, PalcoApp>;
+
+/// A song of its own on the screen, outside any set, in one long page.
+fn open(h: &mut App, text: &str) -> u64 {
+    let now = h.ctx.input(|i| i.time);
+    let a = h.state_mut();
+    let id = a.lib.add_song(text.into());
+    a.active_set = None;
+    a.desk.mode = desk::Mode::Read;
+    a.lib.settings.page_mode = false;
+    a.lib.settings.stage_mode = false;
+    a.open_song(id, now);
+    h.run_steps(4);
+    id
+}
+
+/// The pointer goes there first: jumping and pressing in the same frame counts as a drag.
+fn tap(h: &mut App, pos: egui::Pos2) {
+    h.input_mut().events.push(Event::PointerMoved(pos));
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
+fn key(h: &mut App, key: Key) {
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+        h.run_steps(1);
+    }
+}
+
+/// Every text on the screen and where it is.
+fn texts(h: &App) -> Vec<(String, Rect)> {
+    fn walk(s: &Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
+        match s {
+            Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+            Shape::Text(t) => {
+                let r = t.galley.rect.translate(t.pos.to_vec2());
+                if clip.intersects(r) {
+                    out.push((t.galley.text().to_string(), r));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for s in &h.output().shapes {
+        walk(&s.shape, s.clip_rect, &mut out);
+    }
+    out
+}
+
+fn find(h: &App, text: &str) -> Option<Rect> {
+    texts(h).into_iter().rev().find(|t| t.0 == text).map(|t| t.1)
+}
+
+fn tap_text(h: &mut App, text: &str) {
+    let r = find(h, text).unwrap_or_else(|| panic!("{text:?} is not on the screen: {:?}", texts(h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>()));
+    tap(h, r.center());
+}
+
+/// A panel with room for everything in it.
+fn panel(h: &mut App, p: Panel) {
+    crate::i18n::set_language(h.state().lib.settings.language);
+    h.set_size(vec2(430., 3000.));
+    h.state_mut().panel = Some(p);
+    h.run_steps(4);
+}
+
+fn text_of(h: &App) -> String {
+    h.state().current_song().unwrap().text
+}
+
+/// Saves the screen in the folder `PALCO_SHOTS`, to look at.
+fn shot(h: &mut App, name: &str) {
+    let d = PathBuf::from(std::env::var_os("PALCO_SHOTS").expect("PALCO_SHOTS=<folder>"));
+    std::fs::create_dir_all(&d).unwrap();
+    h.render().unwrap().save(d.join(format!("{name}.png"))).unwrap();
+}
+
+/// The text `label` nearest to the one that reads `beside`.
+fn tap_beside(h: &mut App, label: &str, beside: &str) {
+    let at = find(h, beside).unwrap_or_else(|| panic!("no {beside:?}")).center();
+    let r = texts(h).into_iter().filter(|t| t.0 == label).map(|t| t.1).min_by(|a, b| (a.center().y - at.y).abs().total_cmp(&(b.center().y - at.y).abs()));
+    tap(h, r.unwrap_or_else(|| panic!("no {label:?}")).center());
+}
+
+fn time(h: &App) -> f64 {
+    h.ctx.input(|i| i.time)
+}
+
+fn count(text: &str, word: &str) -> usize {
+    text.to_lowercase().matches(word).count()
+}
+
+const CHORDPRO: &str = "{title: Amor}\n{artist: Ana}\n{key: G}\n{capo: 2}\n{tempo: 96}\n{time: 12/8}\n{duration: 3:00}\n\n[G]la la\n";
+
+// ------------------------------------------------ what is saved in the song
+
+#[test]
+fn the_capo_of_a_chordpro_song_changes_where_it_is_written() {
+    let mut h = app();
+    open(&mut h, CHORDPRO);
+    panel(&mut h, Panel::Style);
+    tap_beside(&mut h, "+", &crate::tf!("Capo {capo}", capo = 2));
+    let text = text_of(&h);
+    assert_eq!((song::parse(&text).meta.capo, count(&text, "capo")), (Some(3), 1), "{text}");
+    assert!(text.contains("{capo: 3}"));
+    for _ in 0..3 {
+        let now = song::parse(&text_of(&h)).meta.capo.unwrap();
+        tap_beside(&mut h, "−", &crate::tf!("Capo {capo}", capo = now));
+    }
+    assert_eq!((song::parse(&text_of(&h)).meta.capo, count(&text_of(&h), "capo")), (None, 0));
+    // and back, in the way the rest of the song is written
+    tap_beside(&mut h, "+", tr("Sem capo"));
+    assert!(text_of(&h).contains("{duration: 3:00}\n{capo: 1}\n\n[G]la"), "{}", text_of(&h));
+}
+
+#[test]
+fn a_capo_goes_in_the_header_and_not_among_the_words() {
+    let mut h = app();
+    open(&mut h, "Amor\nAna\n[G]um\n[C]dois\ntrês\nquatro\n");
+    panel(&mut h, Panel::Style);
+    tap_beside(&mut h, "+", tr("Sem capo"));
+    assert_eq!(text_of(&h), "Amor\nAna\nCapo: 1\n[G]um\n[C]dois\ntrês\nquatro\n");
+}
+
+#[test]
+fn saving_the_tempo_and_the_duration_replaces_them() {
+    let mut h = app();
+    open(&mut h, CHORDPRO);
+    panel(&mut h, Panel::Playback);
+    assert_eq!(h.state().metro.beats_per_bar, 12);
+    h.state_mut().metro.bpm = 101.;
+    h.state_mut().auto.duration = 200;
+    h.run_steps(1);
+    tap_text(&mut h, tr("Guardar BPM e compasso na música"));
+    tap_text(&mut h, tr("Guardar duração na música"));
+    let text = text_of(&h);
+    let m = song::parse(&text).meta;
+    assert_eq!((m.tempo, m.duration), (Some(101.), Some(200)), "{text}");
+    assert_eq!((count(&text, "tempo"), count(&text, "time"), count(&text, "duration")), (1, 1, 1), "{text}");
+    // the other name of the same thing
+    open(&mut h, "Amor\nAna\nLength: 3:00\n\n[G]la\n");
+    h.state_mut().auto.duration = 100;
+    h.run_steps(3);
+    tap_text(&mut h, tr("Guardar duração na música"));
+    assert_eq!(text_of(&h), "Amor\nAna\nLength: 1:40\n\n[G]la\n");
+}
+
+// ------------------------------------------------ reading a chart
+
+#[test]
+fn no_line_of_a_chordpro_song_is_lost() {
+    let lines = |t: &str| {
+        let p = song::parse(t);
+        let l: Vec<String> = p.blocks.iter().filter_map(|b| if let Block::Line(l) = b { Some(l.segs.iter().map(|s| s.1.as_str()).collect()) } else { None }).collect();
+        (p.meta.artist, l)
+    };
+    assert_eq!(lines("{title: Amor}\n{artist: Ana}\nprimeira linha\n[G]segunda\n").1, ["primeira linha", "segunda"]);
+    assert_eq!(lines("{title: Amor}\nprimeira linha\n[G]segunda\n").1, ["primeira linha", "segunda"]);
+    assert_eq!(lines("Amor\nAna\nprimeira linha\n").0, "Ana");
+}
+
+#[test]
+fn a_tempo_with_words_around_it_is_read() {
+    let m = song::parse("T\nA\nTempo: 120bpm\n\nla").meta;
+    assert_eq!(m.tempo, Some(120.));
+    let m = song::parse("{title: T}\n{tempo: inf}\n\nla").meta;
+    assert_eq!(m.tempo, None);
+}
+
+#[test]
+fn minor_chords_in_every_style() {
+    let o = |style, lowercase_minor| ChordOpts { shift: 0, flats: None, style, key_root: Some(0), lowercase_minor, decoration: 0 };
+    use song::ChordStyle::*;
+    for (c, roman, small) in [("Am", "vi", "a"), ("Amin7", "vi7", "a7"), ("Ammaj7", "vimaj7", "amaj7"), ("A-7", "vi7", "a7"), ("Cma7", "Ima7", "Cma7"), ("Cmadd9", "iadd9", "cadd9"), ("F#m", "#iv", "f#"), ("Em/G", "iii/5", "e/G")] {
+        assert_eq!(song::render_chord(c, &o(Roman, 0)), roman, "{c}");
+        assert_eq!(song::render_chord(c, &o(Alpha, 1)), small, "{c}");
+    }
+}
+
+#[test]
+fn a_chord_pasted_with_typeset_signs_can_be_read() {
+    let ctx = egui::Context::default();
+    crate::theme::set_fonts(&ctx, false);
+    let _ = ctx.run(Default::default(), |_| {});
+    let o = ChordOpts { shift: 0, flats: None, style: song::ChordStyle::Alpha, key_root: None, lowercase_minor: 0, decoration: 0 };
+    for raw in ["F\u{266f}m7", "B\u{266d}/D", "E7(13\u{2013})", "B\u{ba}", "C\u{394}", "B\u{f8}7", "C7(\u{266d}9)", "E\u{266d}\u{2212}7"] {
+        let shown = song::render_chord(raw, &o);
+        let missing: Vec<char> = shown.chars().filter(|c| !ctx.fonts(|f| f.has_glyph(&FontId::proportional(16.), *c))).collect();
+        assert!(missing.is_empty(), "{raw:?} is shown as {shown:?}: {missing:?} cannot be drawn");
+        assert!(song::parse_chord(raw).is_some(), "{raw:?} is a chord");
+    }
+}
+
+// ------------------------------------------------ keys, pedals, taps and fingers
+
+// ------------------------------------------------ switches that must do something
+
+// ------------------------------------------------ order of the sections
+
+#[test]
+fn every_section_can_be_put_in_the_order() {
+    let mut h = app();
+    open(&mut h, "Amor\nAna\n\nEstrofe 1:\n[G]um\n\nEstrofe 2:\n[G]dois\n\nSolo:\n[G]três\n\nParte Lenta:\n[G]quatro\n");
+    panel(&mut h, Panel::Flow);
+    for name in ["Solo", "Parte Lenta", "Estrofe 2", "Solo", "Estrofe 1"] {
+        let chip = texts(&h).into_iter().find(|t| t.0.ends_with(&format!("· {name}"))).unwrap();
+        tap(&mut h, chip.1.center());
+    }
+    tap_text(&mut h, tr("Guardar na música"));
+    let p = song::parse(&text_of(&h));
+    assert!(crate::flow::flow_of(&p).is_some(), "{:?}", h.state().flow_text);
+    assert_eq!(crate::flow::apply_flow(&p).unwrap().sections(), ["Solo", "Parte Lenta", "Estrofe 2", "Solo", "Estrofe 1"], "{:?}", h.state().flow_text);
+    // changed elsewhere: the panel shows what the song has now
+    let id = h.state().current.unwrap();
+    h.state_mut().lib.song_mut(id).unwrap().text = "Amor\nAna\nFlow: Solo\n\nSolo:\n[G]três\n".into();
+    h.run_steps(2);
+    assert_eq!(h.state().flow_text, "Solo");
+}
+
+// ------------------------------------------------ sets
+
+// ------------------------------------------------ what already worked
+
+// ------------------------------------------------ panels, bars and turning the device
+

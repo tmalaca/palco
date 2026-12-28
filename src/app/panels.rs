@@ -335,32 +335,12 @@ impl PalcoApp {
 
     /// Replace, insert or (with an empty value) remove a "Name: value" line in the current song.
     pub(super) fn edit_meta(&mut self, name: &str, value: &str) {
-        let Some(id) = self.current else { return };
-        let Some(song) = self.lib.song_mut(id) else { return };
-        let mut lines: Vec<String> = song.text.lines().map(|l| l.to_string()).collect();
-        let lname = name.to_lowercase();
-        let found = lines
-            .iter()
-            .position(|l| !l.contains('[') && l.split_once(':').map(|(k, _)| k.trim().to_lowercase() == lname).unwrap_or(false));
-        match found {
-            Some(i) if value.is_empty() => {
-                lines.remove(i);
-            }
-            Some(i) => lines[i] = format!("{name}: {value}"),
-            None if !value.is_empty() => {
-                let mut at = 0;
-                for (i, l) in lines.iter().enumerate().take(12) {
-                    if l.trim().is_empty() {
-                        break;
-                    }
-                    at = i + 1;
-                }
-                lines.insert(at.min(lines.len()), format!("{name}: {value}"));
-            }
-            None => {}
+        let Some(song) = self.current.and_then(|id| self.lib.song_mut(id)) else { return };
+        let text = crate::header::set(&song.text, name, value);
+        if text != song.text {
+            song.text = text;
+            self.dirty = true;
         }
-        song.text = lines.join("\n") + "\n";
-        self.dirty = true;
     }
 
     fn pedals_panel(&mut self, ui: &mut Ui) {
@@ -889,9 +869,6 @@ impl PalcoApp {
                 });
             }
             if changed {
-                // one line only: drop "Tags:"/"Etiquetas:" lines, keep "Keywords:" (OnSong's name)
-                self.edit_meta("Tags", "");
-                self.edit_meta("Etiquetas", "");
                 self.edit_meta("Keywords", &tags.join(", "));
             }
             ui.horizontal(|ui| {

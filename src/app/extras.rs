@@ -369,9 +369,10 @@ impl PalcoApp {
             return;
         };
         let parsed = song::parse(&song.text);
-        if self.flow_song != Some(song.id) {
-            self.flow_song = Some(song.id);
-            self.flow_text = crate::flow::flow_of(&parsed).unwrap_or_default();
+        let saved = crate::flow::flow_of(&parsed).unwrap_or_default();
+        if self.flow_song.as_ref().is_none_or(|(id, flow)| (*id, flow) != (song.id, &saved)) {
+            self.flow_text = saved.clone();
+            self.flow_song = Some((song.id, saved));
         }
         if toggle_row(ui, tr("Seguir a ordem definida"), &mut self.lib.settings.follow_flow) {
             self.dirty = true;
@@ -394,7 +395,7 @@ impl PalcoApp {
         }
         ui.horizontal_wrapped(|ui| {
             for s in &uniq {
-                let short = abbreviate_section(s);
+                let short = crate::flow::flow_word(&abbreviate_section(s), s, &uniq);
                 if ui.add(egui::Button::new(RichText::new(format!("{short} · {s}")).size(14.0)).min_size(vec2(0.0, 36.0))).clicked() {
                     if !self.flow_text.trim().is_empty() {
                         self.flow_text.push(' ');
