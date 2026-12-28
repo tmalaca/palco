@@ -37,7 +37,10 @@ impl PalcoApp {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        self.keep_draft(0.0);
+        if !self.keep_draft(self.saved_at) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            return;
+        }
         if !self.dirty {
             return;
         }
@@ -53,7 +56,7 @@ impl PalcoApp {
 
     pub(super) fn save_before_leaving(&mut self) {
         // also what is in the editor
-        self.keep_draft(0.0);
+        let kept = self.keep_draft(self.saved_at);
         // a recording under way is kept too
         self.rec_stop(self.saved_at);
         if self.dirty || self.conn.login_pending {
@@ -61,7 +64,7 @@ impl PalcoApp {
                 eprintln!("could not save the library: {e}");
             }
         }
-        if !self.dirty {
+        if kept && !self.dirty {
             self.panel = self.panel.filter(|p| *p != Panel::Editor); // it is in the library
             self.keep_draft_file(&egui::Context::default(), 0.0);
         }

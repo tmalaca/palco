@@ -108,8 +108,8 @@ impl PalcoApp {
             }
         });
         if done {
-            if panel == Panel::Editor {
-                self.keep_draft(now);
+            if panel == Panel::Editor && !self.keep_draft(now) {
+                return;
             }
             if panel == Panel::ImportSets && self.panel == Some(panel) {
                 self.keep_ticked_sets(now);

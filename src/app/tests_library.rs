@@ -1388,3 +1388,27 @@ fn another_editor_cannot_replace_a_pending_save() {
     let h = start(&d, None, PHONE);
     assert!(h.state().lib.songs.iter().any(|s| s.text == "Still here\n"));
 }
+
+#[test]
+fn failed_draft_flush_blocks_back_and_preserves_the_last_copy() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), PHONE);
+    tap(&mut h, "Português");
+    let a = h.state_mut();
+    let ctx = egui::Context::default();
+    a.begin_edit(None);
+    a.editor_text = "First version\n".into();
+    a.keep_draft_file(&ctx, 2.0);
+    a.editor_text = "Last version\n".into();
+    let blocked = d.library().with_file_name("rascunho.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(a.back(&ctx, 2.1));
+    assert!(a.panel == Some(Panel::Editor));
+    assert!(d.library().with_file_name("rascunho.json").is_file());
+    std::fs::remove_dir(blocked).unwrap();
+    assert!(a.back(&ctx, 2.2));
+    assert!(a.panel.is_none());
+    killed(h);
+    let h = start(&d, None, PHONE);
+    assert!(h.state().lib.songs.iter().any(|s| s.text == "Last version\n"));
+}
