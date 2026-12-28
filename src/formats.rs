@@ -156,14 +156,18 @@ pub fn opensong_to_text(xml: &str) -> Option<String> {
 
 /// OpenSong may write the verses of a tune together, each line with the number of its
 /// verse ("1Amazing grace", "2'Twas grace"): one part for each, with the chords of both.
+/// Only when there is a 1 and a 2, and not in "10,000 reasons".
 fn verses_apart(lyrics: &str) -> String {
-    let number = |l: &str| l.chars().next().filter(char::is_ascii_digit);
+    let number = |l: &str| {
+        let more = |r: &str| r.starts_with(|c: char| c.is_ascii_digit() || c == ',') || r.strip_prefix('.').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+        l.chars().next().filter(char::is_ascii_digit).filter(|_| !more(&l[1..]))
+    };
     let mut out = String::new();
     let mut part: Vec<&str> = Vec::new();
     let mut end = |part: &mut Vec<&str>| {
         let numbers: std::collections::BTreeSet<char> = part.iter().filter_map(|l| number(l)).collect();
         let head = part.first().and_then(|l| l.trim().strip_prefix('[')).and_then(|l| l.strip_suffix(']'));
-        match head.filter(|h| !numbers.is_empty() && !h.ends_with(|c: char| c.is_ascii_digit())) {
+        match head.filter(|h| numbers.contains(&'1') && numbers.contains(&'2') && !h.ends_with(|c: char| c.is_ascii_digit())) {
             Some(h) => {
                 for n in numbers {
                     out += &format!("[{h}{n}]\n");
