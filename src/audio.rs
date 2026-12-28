@@ -399,10 +399,26 @@ impl Click {
     }
 }
 
+/// How long after the callback its first sample is heard. The two times may come from
+/// different clocks (on Android one counts from the opening of the stream and the other from
+/// the start of the tablet): then it is the buffer's own length, what plays before it.
+fn until_heard(t: &cpal::OutputStreamTimestamp, buffer: Duration) -> Duration {
+    t.playback.duration_since(&t.callback).filter(|w| *w < Duration::from_secs(1)).unwrap_or(buffer)
+}
+
 struct MetroShared {
     params: Mutex<MetroParams>,
     /// start of the bar count, beats and when they are heard
     heard: Mutex<Option<(u64, f64, std::time::Instant)>>,
+}
+
+impl MetroShared {
+    /// From the sound card's callback, which never waits: the next buffer says it again.
+    fn note(&self, epoch: u64, beats: f64, at: std::time::Instant) {
+        if let Ok(mut h) = self.heard.try_lock() {
+            *h = Some((epoch, beats, at));
+        }
+    }
 }
 
 /// The metronome's sound output.
@@ -429,11 +445,8 @@ impl MetronomeOut {
         let mut write = move |data: &mut [f32], at: &cpal::OutputCallbackInfo| {
             if let Ok(p) = sh.params.lock().map(|g| *g) {
                 let beats = click.fill(data, &p);
-                let t = at.timestamp();
-                let wait = t.playback.duration_since(&t.callback).unwrap_or_default();
-                if let Ok(mut h) = sh.heard.lock() {
-                    *h = Some((p.epoch, beats, std::time::Instant::now() + wait));
-                }
+                let buffer = Duration::from_secs_f64((data.len() / channels) as f64 / rate.max(1) as f64);
+                sh.note(p.epoch, beats, std::time::Instant::now() + until_heard(&at.timestamp(), buffer));
             }
         };
         let lost = Arc::new(AtomicBool::new(false));
@@ -1061,6 +1074,36 @@ mod tests {
         for (got, want) in t.iter().zip([0.0, 1.0, 2.0, 2.75, 3.25, 3.75]) {
             assert!((got - want).abs() < 0.01, "{t:?}");
         }
+    }
+
+    #[test]
+    fn two_clocks_that_do_not_agree_do_not_hold_the_lamps() {
+        let at = |callback: (i64, u32), playback: (i64, u32)| cpal::OutputStreamTimestamp {
+            callback: cpal::StreamInstant::new(callback.0, callback.1),
+            playback: cpal::StreamInstant::new(playback.0, playback.1),
+        };
+        let buffer = Duration::from_millis(10);
+        // the same clock
+        assert_eq!(until_heard(&at((50, 0), (50, 30_000_000)), buffer), Duration::from_millis(30));
+        assert_eq!(until_heard(&at((50, 0), (50, 0)), buffer), Duration::ZERO);
+        // Android: 2 s since the stream was opened, 3 days since the tablet was
+        assert_eq!(until_heard(&at((2, 0), (259_200, 5)), buffer), buffer);
+        // no time given, or already past
+        assert_eq!(until_heard(&at((2, 0), (0, 0)), buffer), buffer);
+    }
+
+    #[test]
+    fn the_sound_card_does_not_wait_for_the_screen() {
+        let out = MetronomeOut::silent(1, 2.0, false);
+        let reading = out.shared.heard.lock().unwrap();
+        let sh = out.shared.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            sh.note(1, 3.0, std::time::Instant::now());
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "the callback waits");
+        drop(reading);
     }
 
     /// A disk with room for so many bytes.

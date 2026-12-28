@@ -173,6 +173,7 @@ pub fn merge_libraries(into: &mut Library, other: &Library, files_dir: &std::pat
 impl PalcoApp {
     /// Every frame: band messages in/out, MIDI in, cloud results.
     pub(super) fn conn_tick(&mut self, ctx: &egui::Context, now: f64) {
+        self.band_check(now);
         // leader: send the state when it changes
         if self.conn.role == 1 {
             if let Some(song) = self.current_song() {
@@ -433,8 +434,9 @@ impl PalcoApp {
                 1 => cloud::send(&dav, &lib).map(CloudDone::Sent),
                 _ => cloud::get(&dav, &dir).and_then(|got| match got {
                     Some((l, failed)) => Ok(CloudDone::Got(Box::new(l), failed, what == 3)),
-                    // the first sync of all: nothing to join, and ours goes there
-                    None if what == 2 => Ok(CloudDone::Got(Box::default(), Vec::new(), false)),
+                    // the first sync of all: nothing to join, and ours goes there. What was seen
+                    // on the last server is forgotten only if it gets there: the address may be wrong
+                    None if what == 2 => cloud::send(&dav, &lib).map(CloudDone::Sent),
                     None => Err(tr("ainda não há biblioteca na nuvem").into()),
                 }),
             };

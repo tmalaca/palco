@@ -287,6 +287,10 @@ impl PalcoApp {
                         let c = pos2(r.left() + at[0] * r.width(), r.top() + at[1] * r.height());
                         painter.circle_stroke(c, 14.0, Stroke::new(3.0_f32, APP_COLOR.gamma_multiply(0.8)));
                         painter.text(c, Align2::CENTER_CENTER, format!("{}", other + 1), FontId::proportional(11.0), APP_COLOR);
+                        // while a link is being made they are paper like the rest
+                        if self.sheet.link_mode {
+                            continue;
+                        }
                         let hit = Rect::from_center_size(c, vec2(44.0, 44.0));
                         if ui.interact(hit, Id::new(("link", here, (at[0] * 1000.0) as i32, (at[1] * 1000.0) as i32)), Sense::click()).clicked() {
                             jump = Some(other);
@@ -295,7 +299,7 @@ impl PalcoApp {
                 }
             }
         }
-        if let Some(p) = jump.filter(|_| !self.sheet.link_mode) {
+        if let Some(p) = jump {
             self.page = if two { p - p % 2 } else { p };
             self.sheet.half = false;
         } else if resp.clicked() {
@@ -799,7 +803,7 @@ impl PalcoApp {
         match crate::audio::Recorder::start(&path) {
             Ok(r) => {
                 self.recorder = Some(r);
-                self.rec_song = Some(song.id);
+                self.rec_song = Some(song.uid);
             }
             Err(e) => self.toast(crate::tf!("Não foi possível gravar: {e} (o microfone tem de estar autorizado)"), now),
         }
@@ -811,7 +815,10 @@ impl PalcoApp {
         match r.finish() {
             Ok((path, cut)) => {
                 let dir = self.files_dir();
-                let kept = self.rec_song.map(|id| self.lib.attach(id, &path, &dir));
+                // the same song may have another id by now, and the id another song
+                let uid = self.rec_song.take().map(|uid| crate::names::current(&self.lib.renamed, &uid).to_string());
+                let id = self.lib.songs.iter().find(|s| Some(&s.uid) == uid.as_ref()).map(|s| s.id);
+                let kept = id.map(|id| self.lib.attach(id, &path, &dir));
                 self.dirty = true;
                 match (kept, cut) {
                     (Some(Ok(_)), Some(e)) => self.toast(crate::tf!("A gravação parou ({e}); guardei {} nos ficheiros da música", song::format_duration(secs as u32)), now),

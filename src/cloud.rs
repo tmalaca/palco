@@ -27,6 +27,28 @@ const MAX_FILE: u64 = 300 << 20;
 /// Longest silence of the server.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Bytes a second below which a body is as good as silent.
+const SLOWEST: f32 = 1024.0;
+
+/// Read a body of at most `max` bytes. A server that sends a few bytes now and then, always
+/// within `patience`, does not hold the sync: after that time it has to keep a pace.
+fn body(mut from: impl Read, max: u64, patience: std::time::Duration) -> std::io::Result<Vec<u8>> {
+    let start = std::time::Instant::now();
+    let (mut all, mut piece) = (Vec::new(), [0; 16 << 10]);
+    while all.len() as u64 <= max {
+        match from.read(&mut piece) {
+            Ok(0) => break,
+            Ok(n) => all.extend_from_slice(&piece[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+        if (all.len() as f32) < start.elapsed().saturating_sub(patience).as_secs_f32() * SLOWEST {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+    }
+    Ok(all)
+}
+
 /// When a file may be written.
 enum OnlyIf {
     Always,
@@ -80,8 +102,7 @@ impl Dav {
         match taken(self.ask("GET", name).set("Accept-Encoding", "identity").call()) {
             Ok(r) => {
                 let tag = r.header("ETag").filter(|t| !t.starts_with("W/")).map(|t| OnlyIf::Still(t.to_string())).unwrap_or(OnlyIf::Always);
-                let mut v = Vec::new();
-                r.into_reader().take(max + 1).read_to_end(&mut v).map_err(no_answer)?;
+                let v = body(r.into_reader(), max, self.patience).map_err(no_answer)?;
                 if v.len() as u64 > max {
                     return Err(crate::tf!("ficheiro demasiado grande: {name}"));
                 }

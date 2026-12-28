@@ -8,7 +8,6 @@ use super::panels::primary_button;
 use super::*;
 use serde::Serialize;
 use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 pub const PRESENT_PORT: u16 = 48732;
@@ -116,6 +115,7 @@ pub(crate) struct PresentState {
     pub on: bool,
     shared: Option<Arc<Mutex<String>>>,
     stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) gate: super::nets::Gate,
     song: Option<(u64, u64)>,
     pub slides: Vec<Slide>,
     pub idx: usize,
@@ -156,8 +156,11 @@ fn page() -> String {
     PAGE.replace("{lang}", lang).replace("{title}", tr("Projetor")).replace("{hint}", tr("Toque ou clique para ecrã inteiro"))
 }
 
-fn serve(listener: TcpListener, page: String, shared: Arc<Mutex<String>>, stop: Arc<std::sync::atomic::AtomicBool>) {
+fn serve(door: super::nets::Port, page: String, shared: Arc<Mutex<String>>, stop: Arc<std::sync::atomic::AtomicBool>, ctx: egui::Context) {
     std::thread::spawn(move || {
+        let listener = door.open(&stop);
+        ctx.request_repaint(); // it may have failed
+        let Some(listener) = listener else { return };
         for conn in listener.incoming() {
             if stop.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
@@ -217,12 +220,13 @@ fn draw_slide(p: &egui::Painter, rect: Rect, mode: usize, slide: Option<&Slide>,
 }
 
 impl PalcoApp {
-    fn present_start(&mut self) {
+    pub(super) fn present_start(&mut self, ctx: &egui::Context) {
         match super::nets::listen(self.conn.ports.screen) {
             Ok(l) => {
                 let shared = Arc::new(Mutex::new(String::from("{\"mode\":\"preto\",\"title\":\"\",\"lines\":[],\"v\":0}")));
                 let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                serve(l, page(), shared.clone(), stop.clone());
+                self.present.gate = l.gate.clone();
+                serve(l, page(), shared.clone(), stop.clone(), ctx.clone());
                 self.present.shared = Some(shared);
                 self.present.stop = Some(stop);
                 self.present.on = true;
@@ -236,7 +240,7 @@ impl PalcoApp {
         }
     }
 
-    fn present_stop(&mut self) {
+    pub(super) fn present_stop(&mut self) {
         if let Some(s) = self.present.stop.take() {
             s.store(true, std::sync::atomic::Ordering::Relaxed);
             // wake the accept loop so it sees the stop flag
@@ -304,6 +308,10 @@ impl PalcoApp {
 
     /// Keep the slides in step with the open song and publish the screen.
     pub(super) fn present_tick(&mut self, ctx: &egui::Context) {
+        if let Some(e) = self.present.gate.trouble().filter(|_| self.present.on) {
+            self.present.error = e;
+            (self.present.on, self.present.shared, self.present.stop) = (false, None, None);
+        }
         if !self.present.on && !self.present.window {
             return;
         }
@@ -423,7 +431,7 @@ impl PalcoApp {
         );
         if !self.present.on {
             if primary_button(ui, tr("Ligar o projetor"), APP_COLOR) {
-                self.present_start();
+                self.present_start(ui.ctx());
             }
         } else {
             let ip = super::connect::local_ip().unwrap_or_else(|| tr("sem rede").into());
@@ -510,10 +518,10 @@ mod tests {
 
     #[test]
     fn projector_page_serves_state() {
-        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = l.local_addr().unwrap().port();
         let shared = Arc::new(Mutex::new("{\"v\":7}".to_string()));
-        serve(l, page(), shared, Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        serve(nets::Port::of(l), page(), shared, Default::default(), Default::default());
         let get = |p: &str| {
             let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
             c.write_all(format!("GET {p} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();

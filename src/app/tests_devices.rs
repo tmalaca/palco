@@ -168,6 +168,36 @@ fn a_folder_that_is_not_there_yet_is_made() {
     let mut b = device(&["Um\n"]).on_cloud(&format!("{}engano/Palco", sv.url));
     b.sync();
     assert!(b.said().contains("folder"), "{}", b.said());
+    // and what this device had seen in the right one stays, on disk too
+    let seen = |l: &Library| (l.songs[0].synced, l.synced_with.clone());
+    let before = seen(&a.a().lib);
+    assert!(before.0.is_some());
+    a.a().lib.settings.cloud_url = format!("{}engano/Palco", sv.url);
+    a.sync();
+    a.a().save_now().unwrap();
+    assert!(a.said().contains("folder"), "{}", a.said());
+    assert_eq!((seen(&a.a().lib), seen(&Library::load(&a.dir.join("library.json")).unwrap())), (before.clone(), before));
+}
+
+/// One device types the address wrong and puts it right: its old version of a song does not
+/// win over the newer one the other device sent meanwhile.
+#[test]
+fn a_mistyped_address_does_not_bring_an_old_version_back() {
+    let sv = Server::start();
+    let (mut a, mut b) = (device(&["X1\n"]).on_cloud(&sv.url), device(&[]).on_cloud(&sv.url));
+    a.sync();
+    b.sync();
+    for (from, to) in [("X1\n", "X2\n"), ("X2\n", "X3\n")] {
+        b.edit(from, to);
+        b.sync();
+    }
+    a.a().lib.settings.cloud_url = format!("{}engano/Palco", sv.url);
+    a.sync();
+    a.a().lib.settings.cloud_url = sv.url.clone();
+    a.sync();
+    assert_eq!((a.texts(), a.a().lib.trash.len()), (vec!["X3\n".to_string()], 0), "{}", a.said());
+    b.sync();
+    assert_eq!((b.texts(), b.a().lib.trash.len()), (vec!["X3\n".to_string()], 0), "{}", b.said());
 }
 
 /// What the server refuses is said in words, never as a code, and nothing here changes.
@@ -260,6 +290,12 @@ fn a_slow_line_brings_the_file_and_a_silent_server_gives_up() {
     assert!(failed.is_empty());
     assert_eq!(std::fs::read(into.join(crate::sync::file_name(&lib.songs[0].files[0].path))).unwrap(), vec![7; 400_000]);
     sv.state().faults.push(("GET", "biblioteca", Fault::Slow(1, patience * 5)));
+    let t = Instant::now();
+    let e = crate::cloud::get(&dav, &into).err().unwrap();
+    assert!(t.elapsed() < patience * 4 && e.contains("network"), "{:?} {e}", t.elapsed());
+    // nor does one that sends a byte now and then: at this pace the library takes minutes
+    let size = sv.state().files["/palco-biblioteca.json"].0.len();
+    sv.state().faults.last_mut().unwrap().2 = Fault::Slow(size, patience / 10);
     let t = Instant::now();
     let e = crate::cloud::get(&dav, &into).err().unwrap();
     assert!(t.elapsed() < patience * 4 && e.contains("network"), "{:?} {e}", t.elapsed());
@@ -478,16 +514,59 @@ fn answering_can_be_turned_off_and_on_at_once() {
     let (mut pc, mut tab) = pair(&["Um\n"], &[]);
     pc.press(SERVE);
     pc.press(SERVE);
-    assert!(pc.a().sync.server.is_some(), "{}", pc.a().sync.server_error);
+    pc.until("it answers", |a| a.sync.server.as_ref().unwrap().gate.is_open());
     let silent = std::net::TcpStream::connect(("127.0.0.1", pc.a().conn.ports.sync)).unwrap();
     on_the_line(&mut pc);
     pc.press(SERVE);
     pc.press(SERVE);
-    assert!(pc.a().sync.server.is_some(), "{}", pc.a().sync.server_error);
+    pc.until("it answers", |a| a.sync.server.as_ref().unwrap().gate.is_open());
     tab.press("Sincronizar");
     meet(&mut pc, &mut tab);
     assert_eq!(tab.texts(), ["Um\n"], "{}", tab.a().sync.status);
     drop(silent);
+}
+
+/// A port in use holds nobody's screen: it opens once it is free, or it is said that it is not.
+#[test]
+fn a_port_in_use_does_not_hold_the_screen() {
+    let taken = |port: u16| std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    for freed in [true, false] {
+        let mut d = device(&["Um\n"]);
+        let ports = d.a().conn.ports;
+        let held = [ports.sync, ports.band, ports.screen].map(taken);
+        let ctx = d.h.ctx.clone();
+        let t = Instant::now();
+        d.a().sync_serve_start(&ctx);
+        d.a().band_lead(0.0);
+        d.a().present_start(&ctx);
+        assert!(t.elapsed() < Duration::from_millis(300), "{:?}", t.elapsed());
+        if freed {
+            drop(held);
+            d.until("all three are open", |a| a.sync.server.as_ref().unwrap().gate.is_open() && a.conn.leader.as_ref().unwrap().gate().is_open() && a.present.gate.is_open());
+            assert!(d.a().sync.server_error.is_empty() && d.a().present.error.is_empty());
+        } else {
+            let said = std::cell::Cell::new(false);
+            d.until("all three give up", |a| {
+                said.set(said.get() || a.toast.as_ref().is_some_and(|t| t.0.contains(&ports.band.to_string())));
+                a.sync.server.is_none() && a.conn.role == 0 && !a.present.on
+            });
+            assert!(said.get() && d.a().sync.server_error.contains(&ports.sync.to_string()) && d.a().present.error.contains(&ports.screen.to_string()));
+        }
+    }
+}
+
+/// Turned off while it still waits for its port, it does not open later.
+#[test]
+fn a_port_given_up_is_not_opened() {
+    let mut d = device(&["Um\n"]);
+    let port = d.a().conn.ports.screen;
+    let held = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let ctx = d.h.ctx.clone();
+    d.a().present_start(&ctx);
+    d.a().present_stop();
+    drop(held);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
 }
 
 /// Somebody who gives the code one byte at a time does not keep the tablet out.
@@ -563,6 +642,7 @@ fn an_interrupted_sync_goes_on_where_it_was() {
         pc.attach("Um\n", &format!("pauta{n}.pdf"), &vec![n; 200_000]);
     }
     let mut tries = 0;
+    let mut had = 0;
     while tab.texts().len() < 2 {
         tries += 1;
         assert!(tries < 6, "never ends: {}", tab.a().sync.status);
@@ -571,6 +651,8 @@ fn an_interrupted_sync_goes_on_where_it_was() {
         meet(&mut pc, &mut tab);
         if tab.texts().len() < 2 {
             assert!(tab.a().sync.status.contains("connection"), "{}", tab.a().sync.status);
+            assert!(tab.a().sync.came.len() > had, "nothing new came");
+            had = tab.a().sync.came.len();
         }
     }
     assert!(tries > 1);
@@ -578,6 +660,30 @@ fn an_interrupted_sync_goes_on_where_it_was() {
     assert_eq!((pc.texts().len(), pc.a().lib.trash.len()), (2, 0));
     let left = std::fs::read_dir(tab.dir.join("anexos")).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().ends_with(".part")).count();
     assert_eq!(left, 0);
+}
+
+/// The files of songs deleted for good, still in the folder, are nobody else's business.
+#[test]
+fn the_names_of_files_no_song_has_stay_here() {
+    let mut tab = device(&["Um\n"]);
+    tab.attach("Um\n", "pauta.pdf", b"pauta");
+    std::fs::write(tab.dir.join("anexos/segredo.pdf"), "x").unwrap();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    let dir = tab.dir.clone();
+    let computer = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut have = Vec::new();
+        let _ = crate::lan::serve(&mut s, "pc", &dir, |_| true, |hello| {
+            have = hello.have;
+            None
+        });
+        have
+    });
+    let ctx = tab.h.ctx.clone();
+    tab.a().sync_now(&ctx, at);
+    let have = computer.join().unwrap();
+    assert!(have.len() == 1 && have[0].ends_with("-pauta.pdf"), "{have:?}");
 }
 
 #[test]
@@ -855,6 +961,7 @@ fn the_projector_shows_the_words_and_follows_the_stage() {
     d.press("Desligar o projetor");
     assert!(on_the_tv(&mut d).is_none());
     d.press("Ligar o projetor");
+    d.until("it is on", |a| a.present.gate.is_open());
     let again = on_the_tv(&mut d).unwrap();
     assert_eq!(lines(&again), ["Um"], "not a black screen");
     assert!(again["v"].as_u64() > v["v"].as_u64(), "the page only draws what is new");
@@ -863,6 +970,7 @@ fn the_projector_shows_the_words_and_follows_the_stage() {
     d.a().present = Default::default();
     std::thread::sleep(Duration::from_millis(30)); // no app opens faster
     d.press("Ligar o projetor");
+    d.until("it is on", |a| a.present.gate.is_open());
     assert!(on_the_tv(&mut d).unwrap()["v"].as_u64() > again["v"].as_u64());
     d.press("Desligar o projetor");
 }

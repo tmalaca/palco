@@ -340,9 +340,9 @@ pub struct PalcoApp {
     player: Option<crate::player::Player>,
     /// drum groove chosen by hand (None = from the time signature)
     drum_style: Option<usize>,
-    /// microphone recording in progress, and the song it belongs to
+    /// microphone recording in progress, and the song it belongs to (its uid)
     recorder: Option<crate::audio::Recorder>,
-    rec_song: Option<u64>,
+    rec_song: Option<String>,
     link_input: String,
     battery: Option<u8>,
     battery_at: Option<std::time::Instant>,

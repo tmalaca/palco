@@ -165,13 +165,14 @@ impl Library {
     }
 
     /// Move a file of ours into the app's folder and attach it to a song
-    /// (MobileSheets/SongbookPro "Files", "Import backing tracks").
+    /// (MobileSheets/SongbookPro "Files", "Import backing tracks"). When that fails it stays
+    /// where it was: it may be a recording.
     pub fn attach(&mut self, id: u64, src: &Path, dir: &Path) -> Result<FileKind, String> {
         let name = own_name(src.file_name().and_then(|n| n.to_str()).unwrap_or("ficheiro")).to_string();
-        self.attach_as(id, src, name, dir)
+        self.move_in(id, src, name, dir)
     }
 
-    /// `src`, a file of ours, becomes the attachment the person sees as `name`. It does not
+    /// `src`, a copy just made, becomes the attachment the person sees as `name`. It does not
     /// stay behind when it cannot be used.
     fn attach_as(&mut self, id: u64, src: &Path, name: String, dir: &Path) -> Result<FileKind, String> {
         let done = self.move_in(id, src, name, dir);
@@ -187,6 +188,7 @@ impl Library {
         if kind == FileKind::Other {
             return Err(tr("tipo de ficheiro não suportado (PDF, imagem ou áudio)").into());
         }
+        // before the file is moved: without the song it stays where it was
         let song = self.song_mut(id).ok_or(tr("música não encontrada"))?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         // keep the extension: it tells what the file is
