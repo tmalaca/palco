@@ -398,16 +398,13 @@ impl PalcoApp {
 
                 // next song of the set (SongbookPro "Next song (Compact)"); tap to go
                 if self.s().show_next_song && rx - x > 300.0 {
-                    let next = self.active_set.and_then(|i| self.lib.sets.get(i)).and_then(|set| {
-                        let id = *set.songs.get(self.set_pos + 1)?;
-                        let s = self.lib.song(id)?;
-                        let m = song::parse(&s.text).meta;
-                        let shift = set.keys.get(&id).copied().unwrap_or(s.transpose);
-                        let key = m.key.as_deref().map(|k| song::transpose_key(k, shift, self.lib.settings.enharmonic));
-                        Some(match key {
+                    let next = self.next_in_set().map(|s| {
+                        let m = self.meta_of(s);
+                        let key = m.key.as_deref().map(|k| song::transpose_key(k, self.shown_transpose(s), self.lib.settings.enharmonic));
+                        match key {
                             Some(k) => format!("{} ({k})", m.title),
                             None => m.title,
-                        })
+                        }
                     });
                     let text = match next {
                         Some(t) => crate::tf!("A seguir: {t}"),

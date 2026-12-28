@@ -1137,6 +1137,13 @@ fn a_big_library_stays_quick() {
         h.run_steps(10);
         println!("{what}: {:.1} ms a frame", t.elapsed().as_secs_f32() * 100.);
     };
+    for by in [SortBy::Title, SortBy::Artist] {
+        h.state_mut().lib.settings.sort_by = by;
+        h.state().sorted_ids();
+        let t = std::time::Instant::now();
+        (0..10).for_each(|_| drop(h.state().sorted_ids()));
+        println!("sorted by {by:?}: {:.1} ms", t.elapsed().as_secs_f32() * 100.);
+    }
     h.state_mut().songs_open = true;
     time("list", &mut h);
     h.state_mut().search = "acordes #g".into();
@@ -1227,4 +1234,47 @@ fn pictures_of_the_library() {
             h.render().unwrap().save(dir.join(format!("{s}-{shot}.png"))).unwrap();
         }
     }
+}
+
+/// What the bar and stage mode say comes next is what "›" opens, also when the song playing
+/// was just taken out of the set.
+#[test]
+fn the_next_song_named_is_the_one_that_opens() {
+    let next = |t: &str| crate::tf!("A seguir: {t}");
+    let start = |pos: usize| {
+        let (mut h, ids) = with(&["Um\n\n[C]la\n", "Dois\n\n[C]la\n", "Tres\n\n[C]la\n", "Quatro\n\n[C]la\n"], vec2(1280., 1100.));
+        let a = h.state_mut();
+        a.lib.push_set("Baile", false, ids.clone());
+        a.active_set = Some(0);
+        a.set_pos = pos;
+        a.open_song(ids[pos], 0.);
+        (a.songs_open, a.songs_tab, a.set_view) = (true, 1, Some(0));
+        h.run_steps(4);
+        menu(&mut h, ["Um", "Dois", "Tres", "Quatro"][pos]);
+        tap(&mut h, "Remover do alinhamento");
+        h.state_mut().songs_open = false;
+        h.run_steps(3);
+        (h, ids)
+    };
+    let (mut h, ids) = start(1);
+    assert!(sees(&h, &next("Tres")), "{:?}", texts(&h));
+    h.state_mut().lib.settings.stage_mode = true;
+    h.run_steps(3);
+    assert!(sees(&h, &crate::tf!("A seguir: {t} (próxima música)", t = "Tres")), "{:?}", texts(&h));
+    h.state_mut().lib.settings.stage_mode = false;
+    h.run_steps(3);
+    tap(&mut h, "›");
+    assert_eq!(h.state().current, Some(ids[2]));
+    assert!(sees(&h, &next("Quatro")));
+    // the first one gone: nothing comes before it
+    let (mut h, ids) = start(0);
+    tap(&mut h, "‹");
+    assert_eq!(h.state().current, Some(ids[0]));
+    // the last one gone: nothing comes after it, and the one before is still before
+    let (mut h, ids) = start(3);
+    assert!(sees(&h, "Última música"), "{:?}", texts(&h));
+    tap(&mut h, "›");
+    assert_eq!(h.state().current, Some(ids[3]));
+    tap(&mut h, "‹");
+    assert_eq!(h.state().current, Some(ids[2]));
 }

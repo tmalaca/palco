@@ -77,6 +77,11 @@ fn press(h: &mut App, label: &str) -> Option<String> {
         }
     }
     h.run_steps(3);
+    // a PDF is made beside the screen
+    while h.state().printing.is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(1);
+    }
     copied
 }
 

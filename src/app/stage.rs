@@ -259,9 +259,7 @@ impl PalcoApp {
 
     /// Title of the next song in the playing set, if any.
     fn next_in_set_title(&self) -> Option<String> {
-        let set = self.lib.sets.get(self.active_set?)?;
-        let id = *set.songs.get(self.set_pos + 1)?;
-        self.lib.song(id).map(library::song_title)
+        self.next_in_set().map(library::song_title)
     }
 }
 

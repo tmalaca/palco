@@ -23,6 +23,7 @@ pub mod drums;
 mod examples;
 pub mod flow;
 pub mod formats;
+pub mod groups;
 mod header;
 pub mod i18n;
 pub mod importer;

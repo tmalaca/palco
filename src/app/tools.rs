@@ -33,7 +33,11 @@ impl PalcoApp {
         }
         if self.current == Some(id) {
             self.current = None;
-            let next = self.active_set.and_then(|i| self.lib.sets[i].songs.get(self.set_pos).copied());
+            let next = self.active_set.and_then(|i| {
+                let songs = &self.lib.sets[i].songs;
+                self.set_pos = self.set_pos.min(songs.len().saturating_sub(1)); // the last one deleted: the one before
+                songs.get(self.set_pos).copied()
+            });
             if let Some(next) = next.or_else(|| self.sorted_ids().first().map(|a| a.0)) {
                 let mode = self.desk.mode;
                 self.open_song(next, now);

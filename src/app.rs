@@ -23,10 +23,12 @@ mod leader;
 mod lyrics_only;
 mod media;
 mod metronome;
+mod midi;
 mod nets;
 mod panels;
 mod pcsync;
 mod present;
+mod printing;
 mod saving;
 mod setpick;
 mod songs;
@@ -322,6 +324,8 @@ pub struct PalcoApp {
     picking: Option<(files::PickFor, std::sync::mpsc::Receiver<Vec<PathBuf>>)>,
     /// computer: the "save as" window that is open (None in the answer: closed without saving)
     saving: Option<std::sync::mpsc::Receiver<Option<Result<PathBuf, String>>>>,
+    /// a PDF or picture being made to save or print
+    printing: Option<printing::Printing>,
     /// Files to open: double-clicked, or given to a second Palco (see single.rs).
     to_open: Vec<PathBuf>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -411,6 +415,8 @@ impl PalcoApp {
     /// Go back to the set left by `pause_set`.
     fn resume_set(&mut self, now: f64) {
         if let Some((si, pos)) = self.paused_set.take() {
+            // (what was the last song may have been taken out)
+            let pos = pos.min(self.lib.sets.get(si).map_or(0, |s| s.songs.len()).saturating_sub(1));
             if let Some(id) = self.lib.sets.get(si).and_then(|s| s.songs.get(pos)).copied() {
                 self.active_set = Some(si);
                 self.set_pos = pos;
@@ -482,13 +488,17 @@ impl PalcoApp {
         }
     }
 
+    fn groups(&self) -> crate::groups::Groups {
+        self.lib.groups_by(|s| self.meta_of(s))
+    }
+
     /// Library in menu order.
     fn sorted_ids(&self) -> Vec<(u64, Meta, bool)> {
         let mut v: Vec<(u64, Meta, bool)> = self.lib.songs.iter().map(|s| (s.id, self.meta_of(s), s.favorite)).collect();
         match self.s().sort_by {
-            SortBy::Title => v.sort_by_key(|a| self.lib.sort_title(&a.1.title)),
-            SortBy::Artist => v.sort_by_key(|a| (crate::concert::fold(&a.1.artist), self.lib.sort_title(&a.1.title))),
-            SortBy::Key => v.sort_by_key(|a| (a.1.key.clone().unwrap_or_default(), self.lib.sort_title(&a.1.title))),
+            SortBy::Title => v.sort_by_cached_key(|a| self.lib.sort_title(&a.1.title)),
+            SortBy::Artist => v.sort_by_cached_key(|a| (crate::concert::fold(&a.1.artist), self.lib.sort_title(&a.1.title))),
+            SortBy::Key => v.sort_by_cached_key(|a| (a.1.key.clone().unwrap_or_default(), self.lib.sort_title(&a.1.title))),
         }
         v
     }
@@ -498,15 +508,10 @@ impl PalcoApp {
         self.desk.exit = false;
         if let Some(si) = self.active_set {
             if let Some(set) = self.lib.sets.get(si) {
-                if set.songs.is_empty() {
-                    return;
-                }
-                // the song open was taken out of the set: the next one is already in its place
-                let gone = dir > 0 && self.current.is_some_and(|c| !set.songs.contains(&c));
-                let np = (self.set_pos as i32 + if gone { 0 } else { dir }).clamp(0, set.songs.len() as i32 - 1) as usize;
-                if np != self.set_pos || self.current != Some(set.songs[np]) {
-                    self.set_pos = np;
-                    let id = set.songs[np];
+                // before the first song and after the last one there is nowhere to go
+                if let Some(p) = self.place_in_set(dir) {
+                    let id = set.songs[p];
+                    self.set_pos = p;
                     self.open_song(id, now);
                 }
             }
@@ -563,12 +568,17 @@ impl PalcoApp {
         self.dirty = true;
     }
 
+    /// The transposition on the screen: none while it is switched off, unless the key is
+    /// the band leader's.
+    pub(crate) fn shown_transpose(&self, song: &Song) -> i32 {
+        let led = self.conn.lead_key.as_ref().is_some_and(|k| k.0 == song.id);
+        if self.s().perform_transposition || led { self.song_transpose(song) } else { 0 }
+    }
+
     /// Semitones to shift the chords on screen, and the capo in use.
     fn display_shift(&self, song: &Song, meta: &Meta) -> (i32, i32) {
         let s = self.s();
-        let led = self.conn.lead_key.as_ref().is_some_and(|k| k.0 == song.id);
-        let mut shift = if s.perform_transposition || led { self.song_transpose(song) } else { 0 };
-        shift += s.instrument;
+        let mut shift = self.shown_transpose(song) + s.instrument;
         let capo = meta.capo.unwrap_or(0);
         let mut capo_used = 0;
         if s.capo_enabled && capo > 0 {

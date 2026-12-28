@@ -583,3 +583,49 @@ fn nothing_covers_the_backing_track_or_the_words_on_a_phone() {
     let first = h.state().lib.song(id).unwrap().drawings[0].points[0][1];
     assert!((0.0..20.0).contains(&first), "the pen reaches the top of the page: {first}");
 }
+
+/// A set of long scores takes a while: the screen goes on, says so, and then what is missing.
+#[test]
+fn a_set_is_printed_beside_the_screen_and_says_what_is_missing() {
+    let dir = Folder::new();
+    let (mut h, id) = with_song("Score\n");
+    let score = pdf(&dir.0, "score.pdf", 12);
+    attach(&mut h, id, &score, FileKind::Pdf);
+    attach(&mut h, id, &dir.0.join("gone.pdf"), FileKind::Pdf);
+    let a = h.state_mut();
+    a.files_dir = Some(dir.0.join("files"));
+    a.export_dir = Some(dir.0.join("out"));
+    let si = a.lib.push_set("Sunday", false, vec![id]);
+    a.active_set = Some(si);
+    a.panel = Some(Panel::Share);
+    h.set_size(vec2(430.0, 2200.0));
+    h.run_steps(3);
+    let t = now(&h);
+    h.state_mut().print(Some(si), printing::Use::Print, t);
+    assert_eq!(h.state().toast.as_ref().unwrap().0, tr("A preparar…"));
+    assert!(!dir.0.join("out/Sunday.pdf").exists(), "the screen did not wait for it");
+    // the song is changed meanwhile, and asked for again
+    h.state_mut().lib.sets[si].songs.clear();
+    h.state_mut().print(Some(si), printing::Use::Save, t);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while h.state().printing.is_some() {
+        assert!(std::time::Instant::now() < end);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run_steps(1);
+    }
+    assert_eq!(crate::sheet::page_count(&dir.0.join("out/Sunday.pdf")), 13);
+    let said = h.state().notice.clone().unwrap();
+    assert!(said.contains(&crate::tf!("Ficheiros de partitura em falta ou ilegíveis: {}", 1)), "{said}");
+    // nothing missing, nothing said
+    h.state_mut().notice = None;
+    h.state_mut().lib.sets[si].songs = vec![id];
+    h.state_mut().lib.song_mut(id).unwrap().files.pop();
+    h.run_steps(2);
+    let t = now(&h);
+    h.state_mut().print(Some(si), printing::Use::Save, t);
+    while h.state().printing.is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.run_steps(1);
+    }
+    assert!(h.state().notice.is_none());
+}

@@ -175,7 +175,7 @@ impl PalcoApp {
                     (1, None) => self.lib.sets.iter().filter(|s| !s.folder).count(),
                     (3, None) => self.lib.sets.iter().filter(|s| s.folder).count(),
                     (2, _) => self.lib.songs.iter().filter(|s| s.favorite).count(),
-                    (4, _) => self.lib.groups().artists.len(),
+                    (4, _) => self.groups().artists.len(),
                     _ => self.lib.songs.len(),
                 };
                 let what = match (self.songs_tab, self.set_view) {
@@ -238,7 +238,7 @@ impl PalcoApp {
     /// Library grouped by artist, key, tag and stars; a tap shows only
     /// those songs (MobileSheets library tabs, SongbookPro tags).
     pub(super) fn groups_list(&mut self, ui: &mut Ui) {
-        let g = self.lib.groups();
+        let g = self.groups();
         let mut pick: Option<LibFilter> = None;
         ui.add_space(8.0);
         ui.painter().rect_filled(ui.available_rect_before_wrap(), CornerRadius::ZERO, LIST_ROW);

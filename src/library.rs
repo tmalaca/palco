@@ -49,17 +49,6 @@ impl SongSet {
     }
 }
 
-/// Artists, keys, tags and star counts of the library (the "Grupos" tab).
-#[derive(Default, Debug)]
-pub struct Groups {
-    pub artists: Vec<(String, usize)>,
-    pub keys: Vec<(String, usize)>,
-    pub tags: Vec<(String, usize)>,
-    pub untagged: usize,
-    /// songs with at least n stars, n = 1..=5 (index 0 unused)
-    pub stars: [usize; 6],
-}
-
 /// How "Ordenar" reorders a set or folder.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum SetSort {
@@ -190,6 +179,9 @@ pub struct Settings {
     pub midi_prev: Option<u8>,
     // MIDI channel 1-16 for messages sent when a song opens
     pub midi_channel: u8,
+    // send them, and also those of the system: only this device's person decides (`copy_lan`)
+    pub midi_songs: bool,
+    pub midi_sysex: bool,
     // WebDAV: folder address, user and password, sync at start
     pub cloud_url: String,
     pub cloud_user: String,
@@ -288,6 +280,8 @@ impl Default for Settings {
             midi_next: None,
             midi_prev: None,
             midi_channel: 1,
+            midi_songs: false,
+            midi_sysex: false,
             cloud_url: String::new(),
             cloud_user: String::new(),
             cloud_pass: String::new(),
@@ -622,53 +616,18 @@ impl Library {
         (total, missing)
     }
 
-    /// Artists, keys, tags and stars with how many songs each
-    /// (MobileSheets library tabs, SongbookPro tags).
-    pub fn groups(&self) -> Groups {
-        // in alphabetical order, with "Á" beside "A"
-        let mut artists: std::collections::BTreeMap<(String, String), (String, usize)> = Default::default();
-        let mut keys: std::collections::BTreeMap<String, usize> = Default::default();
-        let mut tags = artists.clone();
-        let mut g = Groups::default();
-        for s in &self.songs {
-            let m = song::parse(&s.text).meta;
-            let a = m.artist.trim();
-            if !a.is_empty() && a != PLACEHOLDER_ARTIST {
-                artists.entry((fold(a), a.to_lowercase())).or_insert_with(|| (a.to_string(), 0)).1 += 1;
-            }
-            if let Some(k) = m.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-                *keys.entry(k.to_string()).or_default() += 1;
-            }
-            if m.tags.is_empty() {
-                g.untagged += 1;
-            }
-            for t in &m.tags {
-                tags.entry((fold(t), t.to_lowercase())).or_insert_with(|| (t.clone(), 0)).1 += 1;
-            }
-            for n in 1..=5u8 {
-                if s.rating >= n {
-                    g.stars[n as usize] += 1;
-                }
-            }
-        }
-        g.artists = artists.into_values().collect();
-        g.keys = keys.into_iter().collect();
-        g.tags = tags.into_values().collect();
-        g
-    }
-
-    /// Rewrite a song's chords and key in its text by its transposition. The keys sets
-    /// gave it are relative to the old text, so they move the other way: each set still
-    /// plays the song in the same key.
-    pub fn write_transpose(&mut self, id: u64, pref: song::Enharmonic) {
-        let Some(s) = self.songs.iter_mut().find(|s| s.id == id) else { return };
-        let t = s.transpose;
-        if t == 0 {
-            return;
-        }
+    /// Rewrite a song's chords and key in its text, `t` semitones away: from then on that is
+    /// the song's own key. The keys sets gave it are relative to the old text, so they move
+    /// the other way, and a set that went by the song's own key keeps that one: each set
+    /// still plays the song in the same key.
+    pub fn write_transpose(&mut self, id: u64, t: i32, pref: song::Enharmonic) {
+        let Some(s) = self.songs.iter_mut().find(|s| s.id == id).filter(|_| t != 0) else { return };
         s.text = song::transpose_text(&s.text, t, pref);
-        s.transpose = 0;
+        let own = std::mem::take(&mut s.transpose);
         for set in &mut self.sets {
+            if own != t && set.songs.contains(&id) {
+                set.keys.entry(id).or_insert(own);
+            }
             if let Some(k) = set.keys.get_mut(&id) {
                 // same pitch, from the new text: -6..=5 semitones
                 *k = (*k - t + 6).rem_euclid(12) - 6;
@@ -729,6 +688,11 @@ impl Library {
         Some(self.sets.len() - 1)
     }
 
+    /// Semitones a set shows a song moved by.
+    pub fn set_shift(&self, set: &SongSet, song: &Song) -> i32 {
+        if self.settings.perform_transposition { set.keys.get(&song.id).copied().unwrap_or(song.transpose) } else { 0 }
+    }
+
     /// Plain-text overview of a set (SongbookPro "Set Overview" / "Share Set").
     pub fn set_overview(&self, index: usize) -> String {
         let Some(set) = self.sets.get(index) else { return String::new() };
@@ -740,7 +704,7 @@ impl Library {
         for (i, id) in set.songs.iter().enumerate() {
             let Some(s) = self.song(*id) else { continue };
             let m = song::parse(&s.text).meta;
-            let shift = set.keys.get(id).copied().unwrap_or(s.transpose);
+            let shift = self.set_shift(set, s);
             let key = m.key.as_deref().map(|k| song::transpose_key(k, shift, self.settings.enharmonic)).unwrap_or_default();
             let mut line = format!("{}. {}", i + 1, m.title);
             if !m.artist.is_empty() && m.artist != PLACEHOLDER_ARTIST {
@@ -950,7 +914,7 @@ mod tests {
         lib.sets[a].keys.insert(id, 2); // D in one set
         lib.sets[b].keys.insert(id, -3); // A in the other
         lib.song_mut(id).unwrap().transpose = 5; // F elsewhere
-        lib.write_transpose(id, song::Enharmonic::Auto);
+        lib.write_transpose(id, 5, song::Enharmonic::Auto);
         let s = lib.song(id).unwrap();
         assert_eq!(s.transpose, 0);
         assert!(s.text.contains("Key: F") && s.text.contains("[F]"), "{}", s.text);

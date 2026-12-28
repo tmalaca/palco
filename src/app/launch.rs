@@ -166,6 +166,7 @@ impl PalcoApp {
             desktop_pick: None,
             picking: None,
             saving: None,
+            printing: None,
             to_open: launch.files,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             handed: launch.data_dir.as_ref().filter(|_| !shot).map(|d| {

@@ -942,27 +942,91 @@ fn the_slides_follow_the_order_only_when_asked() {
 
 // ------------------------------------------------------------ MIDI
 
-#[test]
-fn a_songs_midi_lines_are_sent_when_it_opens() {
-    let mut d = device(&["Um\n", "Dois\nMIDI: PC5 CC7:100\nMIDI: F0 43 10 4C F7\nlinha\n"]);
-    // the app was opened again and nobody went to the MIDI screen
+const MIDI_HINT: &str = "Esta música tem mensagens MIDI. Para as enviar, ligue-as em Utilitários › MIDI.";
+
+/// The app opened again, and nobody went to the MIDI screen.
+fn opened(songs: &[&str], settings: impl Fn(&mut library::Settings)) -> Device {
+    let mut d = device(songs);
+    settings(&mut d.a().lib.settings);
     d.a().shot_mode = false;
     d.a().panel = None;
+    d.a().desk.mode = desk::Mode::Read;
     d.h.run_steps(2);
-    let two = d.a().lib.songs[1].id;
-    d.a().open_song(two, 1.0);
+    d
+}
+
+#[test]
+fn a_songs_midi_lines_are_sent_when_it_opens() {
+    let two = "Dois\nMIDI: PC5 CC7:100\nMIDI: F0 43 10 4C F7\nlinha\n";
+    let mut d = opened(&["Um\n", two], |s| (s.midi_songs, s.midi_sysex) = (true, true));
+    let id = d.a().lib.songs[1].id;
+    d.a().open_song(id, 1.0);
     assert_eq!(d.a().conn.midi_sent, [vec![0xC0, 4], vec![0xB0, 7, 100], vec![0xF0, 0x43, 0x10, 0x4C, 0xF7]]);
+    // the messages of the system are asked for apart
+    let mut e = opened(&["Um\n", two], |s| s.midi_songs = true);
+    let id = e.a().lib.songs[1].id;
+    e.a().open_song(id, 1.0);
+    assert_eq!(e.a().conn.midi_sent, [vec![0xC0, 4], vec![0xB0, 7, 100]]);
     // the first song with such a line, written after opening the app
-    let mut e = device(&["Um\n"]);
-    e.a().shot_mode = false;
-    e.a().panel = None;
-    e.h.run_steps(2);
+    let mut e = opened(&["Um\n"], |s| s.midi_songs = true);
+    assert!(!e.a().conn.midi_started);
     let new = e.a().lib.add_song("Novo\nMIDI: PC2\n".into());
     e.a().open_song(new, 1.0);
     assert_eq!(e.a().conn.midi_sent, [[0xC0, 1]]);
     // and the line is not on the page, nor on the projector
     let slides = present::song_slides(&d.a().lib.songs[1].text, false, 4);
     assert!(slides.iter().all(|s| s.lines.iter().all(|l| !l.contains("PC5"))), "{slides:?}");
+}
+
+/// A song may come from anybody, also from the leader of the band.
+#[test]
+fn a_song_sends_no_midi_unless_the_person_wants_it() {
+    let mut d = opened(&["Um\n", "Dois\nMIDI: PC5\nMIDI: F0 43 F7\n"], |_| ());
+    let ids: Vec<u64> = d.a().lib.songs.iter().map(|s| s.id).collect();
+    d.a().open_song(ids[0], 1.0);
+    assert!(d.a().toast.is_none());
+    d.a().open_song(ids[1], 1.0);
+    assert_eq!(d.a().toast.take().unwrap().0, tr(MIDI_HINT));
+    let leader = connect::BandState { title: "Tres".into(), text: "Tres\nMIDI: PC9\n".into(), ..Default::default() };
+    d.a().conn.take_songs = true;
+    d.a().follow(leader, 2.0);
+    assert_eq!(library::song_title(&d.a().current_song().unwrap()), "Tres");
+    assert!(d.a().toast.is_none(), "said once");
+    assert!(d.a().conn.midi_sent.is_empty() && !d.a().conn.midi_started);
+    // a pedal already learned works as soon as the app opens, and sends nothing either
+    let mut d = opened(&["Um\nMIDI: PC5\n"], |s| s.midi_next = Some(60));
+    let id = d.a().lib.songs[0].id;
+    d.a().open_song(id, 1.0);
+    assert!(d.a().conn.midi_started && d.a().conn.midi_sent.is_empty());
+}
+
+#[test]
+fn midi_is_allowed_on_each_device_by_its_person() {
+    let mut d = device(&["Um\nMIDI: PC5\n"]);
+    let (songs, system) = ("Enviar as mensagens MIDI das músicas", "Incluir mensagens de sistema (SysEx)");
+    d.a().panel = Some(Panel::Midi);
+    d.h.run_steps(2);
+    assert!(d.h.query_by_label(tr(system)).is_none());
+    d.a().lib.save_profile("antes");
+    d.press(songs);
+    d.press(system);
+    let on = |s: &library::Settings| (s.midi_songs, s.midi_sysex);
+    assert_eq!(on(&d.a().lib.settings), (true, true));
+    // a profile changes neither, nor carries them
+    d.a().lib.use_profile(0);
+    assert_eq!(on(&d.a().lib.settings), (true, true));
+    d.a().lib.save_profile("depois");
+    assert_eq!(on(&d.a().lib.profiles[1].1), (false, false));
+    // they do not leave the device, nor come from another one
+    assert_eq!(on(&d.a().lib.without_secrets().settings), (false, false));
+    let theirs = d.a().lib.clone();
+    let mut other = Library::default();
+    other.restore_from(theirs, Path::new("."));
+    assert_eq!(on(&other.settings), (false, false));
+    // switched off, the other one says nothing
+    d.press(songs);
+    assert!(!d.a().lib.settings.midi_songs);
+    assert!(d.h.query_by_label(tr(system)).is_none());
 }
 
 #[test]
@@ -1011,7 +1075,8 @@ fn pedals_are_learned_and_turn_the_pages() {
 
 #[test]
 fn the_midi_screen_sends_and_looks_again() {
-    let mut d = device(&["Um\nMIDI: PC5\n"]);
+    // (asked for by hand, without the switch; still nothing of the system)
+    let mut d = device(&["Um\nMIDI: PC5 F0 43 F7\n"]);
     d.a().panel = Some(Panel::Midi);
     d.press("Enviar agora");
     assert_eq!(d.a().conn.midi_sent, [[0xC0, 4]]);

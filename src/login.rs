@@ -30,12 +30,16 @@ impl Settings {
         self.cloud_auto = from.cloud_auto;
     }
 
-    /// Forget what lets other devices sync with this one.
+    /// Forget what the person allowed on this device: others syncing with it, and songs
+    /// sending MIDI.
     pub(crate) fn clear_lan(&mut self) {
         self.copy_lan(&Settings::default());
     }
 
+    /// Allow the same as `from`.
     pub(crate) fn copy_lan(&mut self, from: &Settings) {
+        self.midi_songs = from.midi_songs;
+        self.midi_sysex = from.midi_sysex;
         self.lan_device = from.lan_device.clone();
         self.lan_code = from.lan_code.clone();
         self.lan_serve = from.lan_serve;

@@ -457,6 +457,32 @@ fn going_back_to_the_same_song_in_a_set_lands_on_its_last_page() {
 }
 
 #[test]
+fn going_back_to_the_same_sheet_music_in_a_set_lands_on_its_last_page() {
+    let mut h = app();
+    open(&mut h, &long());
+    let a = h.state_mut();
+    let dir = std::env::temp_dir().join(format!("palco-twice-{}", crate::sync::new_uid()));
+    a.files_dir = Some(dir.clone());
+    let (_, pdf) = a.make_pdf(None).unwrap();
+    let id = a.lib.add_song("Pauta\n".into());
+    for name in ["a", "b", "c"] {
+        a.lib.attach_copy(id, &pdf, name, &dir).unwrap();
+    }
+    a.lib.song_mut(id).unwrap().sheet = true;
+    let si = a.lib.push_set("Bis", false, vec![id, id]);
+    a.active_set = Some(si);
+    a.set_pos = 1;
+    a.open_song(id, 0.);
+    h.run_steps(3);
+    key(&mut h, Key::PageUp);
+    h.run_steps(2);
+    let a = h.state();
+    assert!(a.page_count >= 3);
+    assert_eq!((a.set_pos, a.page), (0, a.page_count - 1));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_drawing_is_made_on_the_page_it_is_shown_on() {
     let mut h = app();
     open(&mut h, &long());
@@ -876,4 +902,91 @@ fn turning_the_device_keeps_the_place() {
     h.state_mut().open_song(other, now);
     h.run_steps(4);
     assert_eq!(h.state().page, 0);
+}
+
+#[test]
+fn details_without_a_colon_or_in_meta_change_where_they_are() {
+    for (line, after) in [("{capo 2}", "{capo 1}"), ("{meta: capo 2}", "{meta: capo 1}"), ("{meta capo: 2}", "{meta capo: 1}")] {
+        let mut h = app();
+        open(&mut h, &format!("{{title: Amor}}\n{line}\n\n[G]la la\n"));
+        panel(&mut h, Panel::Style);
+        tap_beside(&mut h, "−", &crate::tf!("Capo {capo}", capo = 2));
+        assert_eq!(text_of(&h), format!("{{title: Amor}}\n{after}\n\n[G]la la\n"));
+        tap_beside(&mut h, "−", &crate::tf!("Capo {capo}", capo = 1));
+        assert_eq!(text_of(&h), "{title: Amor}\n\n[G]la la\n");
+    }
+    // the last label goes too
+    let mut h = app();
+    open(&mut h, "{title: Amor}\n{keywords a}\n\n[G]la\n");
+    h.state_mut().edit_meta("Keywords", "");
+    assert_eq!(text_of(&h), "{title: Amor}\n\n[G]la\n");
+}
+
+#[test]
+fn what_is_sent_is_in_the_key_on_the_screen() {
+    let mut h = app();
+    let id = open(&mut h, "Amor\nAna\nKey: G\n\n[G]la\n");
+    crate::i18n::set_language(crate::i18n::PORTUGUESE);
+    let a = h.state_mut();
+    a.lib.song_mut(id).unwrap().transpose = 2;
+    let si = a.lib.push_set("Baile", false, vec![id]);
+    let sent = |a: &PalcoApp| a.shared_text(&a.current_song().unwrap());
+    let printed = |a: &PalcoApp, set| String::from_utf8_lossy(&std::fs::read(a.make_pdf(set).unwrap().1).unwrap()).into_owned();
+    let dir = std::env::temp_dir().join(format!("palco-key-{}", crate::sync::new_uid()));
+    a.files_dir = Some(dir.clone());
+    assert!(sent(a).contains("[A]la"), "{}", sent(a));
+    assert!(printed(a, None).contains("Tom: A"), "{}", printed(a, None));
+    a.lib.settings.perform_transposition = false;
+    assert_eq!(sent(a), "Amor\nAna\nKey: G\n\n[G]la\n");
+    for set in [None, Some(si)] {
+        let pdf = printed(a, set);
+        assert!(pdf.contains("Tom: G") && !pdf.contains("Tom: A") && !pdf.contains("\\(A\\)"), "{pdf}");
+    }
+    // led by the band, the leader's key is on the screen whatever the switch says
+    a.conn.lead_key = Some((id, a.lib.song(id).unwrap().text.clone(), 5));
+    assert!(sent(a).contains("[C]la"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The key each set plays the song in, and the song outside them.
+fn keys(h: &mut App, id: u64) -> Vec<String> {
+    let a = h.state_mut();
+    let (set, pos) = (a.active_set, a.current);
+    a.current = Some(id);
+    let song = a.lib.song(id).unwrap().clone();
+    let key = song::parse(&song.text).meta.key.unwrap();
+    let holds: Vec<usize> = (0..a.lib.sets.len()).filter(|i| a.lib.sets[*i].songs.contains(&id)).collect();
+    let mut out = Vec::new();
+    for si in [None].into_iter().chain(holds.into_iter().map(Some)) {
+        a.active_set = si;
+        out.push(song::transpose_key(&key, a.song_transpose(&song), Enharmonic::Auto));
+    }
+    (a.active_set, a.current) = (set, pos);
+    out
+}
+
+#[test]
+fn writing_the_key_in_the_song_leaves_every_set_in_its_key() {
+    let mut h = app();
+    let id = open(&mut h, "Amor\nAna\nKey: C\n\n[C]la\n");
+    let a = h.state_mut();
+    a.lib.sets.clear();
+    a.lib.song_mut(id).unwrap().transpose = 2;
+    for (name, key) in [("Missa", Some(5)), ("Baile", None), ("Festa", Some(0))] {
+        let si = a.lib.push_set(name, false, vec![id]);
+        a.lib.sets[si].keys.extend(key.map(|k| (id, k)));
+    }
+    a.active_set = Some(0);
+    assert_eq!(keys(&mut h, id), ["D", "F", "D", "C"]);
+    panel(&mut h, Panel::Style);
+    tap_text(&mut h, tr("Gravar na música"));
+    assert!(text_of(&h).contains("Key: F\n\n[F]la"));
+    assert_eq!(keys(&mut h, id), ["F", "F", "D", "C"]);
+    // in a set that plays it as it is written there is nothing to write: the song keeps its key
+    let a = h.state_mut();
+    a.lib.song_mut(id).unwrap().transpose = 2;
+    a.lib.sets[0].keys.insert(id, 0);
+    let before = keys(&mut h, id);
+    tap_text(&mut h, tr("Gravar na música"));
+    assert_eq!(keys(&mut h, id), before);
 }
