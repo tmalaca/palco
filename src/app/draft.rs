@@ -50,9 +50,11 @@ impl PalcoApp {
 
     /// The library is on the disk.
     pub(super) fn draft_saved(&mut self) {
-        self.draft_kept.handed = false;
+        let handed = std::mem::take(&mut self.draft_kept.handed);
         if self.panel != Some(Panel::Editor) {
             self.retire_draft();
+        } else if let Some(file) = self.draft_file().filter(|_| handed && self.draft_kept.text.is_some()) {
+            self.persist_draft(&file, self.saved_at); // the file must not say it is the only copy
         }
     }
 

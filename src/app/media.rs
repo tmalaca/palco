@@ -846,6 +846,7 @@ impl PalcoApp {
                     (Some(Ok(_)), None) => {
                         self.toast(crate::tf!("Gravação de {} guardada nos ficheiros da música", song::format_duration(secs as u32)), now);
                     }
+                    (_, Some(e)) => self.toast(crate::tf!("A gravação parou ({e}); o que há está em {}", path.display()), now),
                     _ => self.toast(crate::tf!("Gravação guardada em {}", path.display()), now),
                 }
             }

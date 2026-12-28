@@ -1689,3 +1689,30 @@ fn only_looking_says_an_edit_is_not_kept_and_unpacks_no_backup() {
     let files = std::fs::read_dir(d.0.join("dados/anexos")).map(|r| r.count()).unwrap_or(0);
     assert_eq!(files, 0);
 }
+
+/// Once the library is saved the draft no longer speaks for it: what came by sync since stays.
+#[test]
+fn an_emptied_draft_does_not_undo_what_came_after_the_save() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), DESKTOP);
+    h.state_mut().ask_language = false;
+    h.run_steps(8);
+    h.state_mut().begin_edit(None);
+    h.state_mut().editor_text = "Before\n".into();
+    let blocked = d.library().with_extension("tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(held_open(&mut h));
+    let a = h.state_mut();
+    a.editor_text.clear();
+    a.keep_draft_file(&egui::Context::default(), 1e6);
+    std::fs::remove_dir(blocked).unwrap();
+    a.save_now().unwrap();
+    let id = a.editor_song.as_ref().unwrap().0;
+    a.lib.song_mut(id).unwrap().text = "Synced\n".into();
+    a.save_now().unwrap();
+    let count = a.lib.songs.len();
+    killed(h);
+    let h = start(&d, None, DESKTOP);
+    let songs = &h.state().lib.songs;
+    assert!(songs.len() == count && songs.iter().any(|s| s.text == "Synced\n") && songs.iter().all(|s| s.text != "Before\n"));
+}
