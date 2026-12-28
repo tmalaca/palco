@@ -1132,6 +1132,13 @@ fn a_big_library_stays_quick() {
         h.run_steps(10);
         println!("{what}: {:.1} ms a frame", t.elapsed().as_secs_f32() * 100.);
     };
+    for by in [SortBy::Title, SortBy::Artist] {
+        h.state_mut().lib.settings.sort_by = by;
+        h.state().sorted_ids();
+        let t = std::time::Instant::now();
+        (0..10).for_each(|_| drop(h.state().sorted_ids()));
+        println!("sorted by {by:?}: {:.1} ms", t.elapsed().as_secs_f32() * 100.);
+    }
     h.state_mut().songs_open = true;
     time("list", &mut h);
     h.state_mut().search = "acordes #g".into();

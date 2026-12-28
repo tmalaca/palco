@@ -484,13 +484,17 @@ impl PalcoApp {
         }
     }
 
+    fn groups(&self) -> crate::groups::Groups {
+        self.lib.groups_by(|s| self.meta_of(s))
+    }
+
     /// Library in menu order.
     fn sorted_ids(&self) -> Vec<(u64, Meta, bool)> {
         let mut v: Vec<(u64, Meta, bool)> = self.lib.songs.iter().map(|s| (s.id, self.meta_of(s), s.favorite)).collect();
         match self.s().sort_by {
-            SortBy::Title => v.sort_by_key(|a| self.lib.sort_title(&a.1.title)),
-            SortBy::Artist => v.sort_by_key(|a| (crate::concert::fold(&a.1.artist), self.lib.sort_title(&a.1.title))),
-            SortBy::Key => v.sort_by_key(|a| (a.1.key.clone().unwrap_or_default(), self.lib.sort_title(&a.1.title))),
+            SortBy::Title => v.sort_by_cached_key(|a| self.lib.sort_title(&a.1.title)),
+            SortBy::Artist => v.sort_by_cached_key(|a| (crate::concert::fold(&a.1.artist), self.lib.sort_title(&a.1.title))),
+            SortBy::Key => v.sort_by_cached_key(|a| (a.1.key.clone().unwrap_or_default(), self.lib.sort_title(&a.1.title))),
         }
         v
     }

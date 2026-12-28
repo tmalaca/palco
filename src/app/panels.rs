@@ -874,7 +874,7 @@ impl PalcoApp {
                 }
             });
             // other tags already used in the library, one tap to add
-            let others: Vec<String> = self.lib.groups().tags.into_iter().map(|t| t.0).filter(|t| !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase())).collect();
+            let others: Vec<String> = self.groups().tags.into_iter().map(|t| t.0).filter(|t| !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase())).collect();
             if !others.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(tr("Usadas:")).size(12.0).color(DARK_LABEL));
@@ -919,7 +919,7 @@ impl PalcoApp {
         group_label(ui, tr("Músicas por tom"));
         let mut by_key: std::collections::BTreeMap<String, Vec<(u64, String)>> = Default::default();
         for s in &self.lib.songs {
-            let m = song::parse(&s.text).meta;
+            let m = self.meta_of(s);
             by_key.entry(m.key.unwrap_or_else(|| "—".into())).or_default().push((s.id, m.title));
         }
         let mut open = None;
