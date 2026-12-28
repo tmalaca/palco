@@ -29,15 +29,6 @@ impl PalcoApp {
         spot(&p.with_clip_rect(page), center, vec2(page.width() * 0.75, (page.height() * 0.62).min(520.0)), bg, lerp_color(bg, rgb(light), strength));
     }
 
-    /// Beat of the bar (from 0) and how far into it (0–1), while the metronome runs.
-    pub(super) fn metro_phase(&self, now: f64) -> Option<(u32, f32)> {
-        if !self.metro.running {
-            return None;
-        }
-        let beats = (now - self.metro.start).max(0.0) * self.metro.bpm.max(1.0) as f64 / 60.0;
-        Some(((beats as u64 % self.metro.beats_per_bar.max(1) as u64) as u32, beats.fract() as f32))
-    }
-
     /// How a page just turned (or a song just opened) comes in: opacity, and points to the side.
     pub(super) fn page_entrance(&self, ctx: &egui::Context) -> (f32, f32) {
         if self.drawing {
