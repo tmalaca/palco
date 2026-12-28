@@ -21,6 +21,27 @@ pub(crate) struct ToolsState {
 const PERIODS: [(&str, u64); 4] = [("1 mês", 31), ("3 meses", 92), ("1 ano", 366), ("Tudo", 0)];
 
 impl PalcoApp {
+    /// Send a song to the recycle bin. The set in use goes on from the same place.
+    pub(super) fn remove_song(&mut self, id: u64, now: f64) {
+        let before: Vec<Vec<u64>> = self.lib.sets.iter().map(|s| s.songs.clone()).collect();
+        self.lib.delete_song(id);
+        for (si, old) in before.iter().enumerate() {
+            self.follow_set_pos(si, old);
+        }
+        if self.active_set.is_some_and(|i| self.lib.sets.get(i).is_none_or(|s| s.songs.is_empty())) {
+            self.active_set = None;
+        }
+        if self.current == Some(id) {
+            self.current = None;
+            let next = self.active_set.and_then(|i| self.lib.sets[i].songs.get(self.set_pos).copied());
+            if let Some(next) = next.or_else(|| self.sorted_ids().first().map(|a| a.0)) {
+                let mode = self.desk.mode;
+                self.open_song(next, now);
+                self.desk.mode = mode;
+            }
+        }
+    }
+
     pub(super) fn replace_panel(&mut self, ui: &mut Ui, now: f64) {
         let w = ui.available_width();
         ui.label(RichText::new(tr("Troca uma palavra ou frase em todas as músicas de uma vez (por exemplo um erro repetido, ou um nome).")).color(DARK_LABEL));
@@ -177,7 +198,10 @@ impl PalcoApp {
         if let Some(id) = open {
             if self.lib.song(id).is_some() {
                 self.panel = None;
+                self.pause_set();
                 self.open_song(id, now);
+            } else {
+                self.toast(tr("Esta música já não está na biblioteca"), now);
             }
         }
     }

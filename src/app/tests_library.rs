@@ -415,8 +415,41 @@ fn choosing_the_language_touches_only_the_examples() {
     assert!(h.state().lib.songs.iter().any(|s| s.text.starts_with("Bem-vindo ao Palco")));
 }
 
+#[test]
+fn a_set_made_of_these_has_only_the_songs_shown() {
+    let (mut h, _) = with(&["Rosa\nZeca\n", "Mar\nZeca\n"], PHONE);
+    let a = h.state_mut();
+    a.songs_open = true;
+    a.lib_filter = Some(LibFilter::Artist("Zeca".into()));
+    a.search = "rosa".into();
+    h.run_steps(3);
+    tap(&mut h, "+ Alinhamento com estas");
+    assert_eq!(titles(&h, 0), ["Rosa"]);
+}
 
+#[test]
+fn dragging_in_a_set_left_for_a_moment_keeps_the_place_in_it() {
+    let (mut h, ids) = playing(PHONE);
+    h.state_mut().pause_set();
+    h.run_steps(3);
+    let y = |h: &App, t: &str| place(h, t).y;
+    let (x, from, to) = (h.ctx.screen_rect().right() - 28., y(&h, "Dois") + 9., y(&h, "Um"));
+    drag(&mut h, pos2(x, from), pos2(x, to));
+    assert_eq!(h.state().lib.sets[0].songs[0], ids[1]);
+    h.state_mut().resume_set(0.);
+    assert_eq!((h.state().current, h.state().set_pos), (Some(ids[1]), 0));
+}
 
+#[test]
+fn deleting_from_home_stays_at_home() {
+    let (mut h, ids) = with(&["Um\n", "Dois\n"], DESKTOP);
+    h.state_mut().go_home();
+    h.state_mut().panel = Some(Panel::ConfirmDelete(ids[0]));
+    h.run_steps(3);
+    tap(&mut h, "Apagar");
+    assert_eq!(h.state().current, Some(ids[1]));
+    assert!(h.state().desk.mode == desk::Mode::Home);
+}
 
 // ---------------------------------------------------------------- lists and search
 
@@ -454,6 +487,29 @@ fn search_finds_words_keys_and_chords() {
     }
 }
 
+#[test]
+fn a_tag_or_artist_with_an_accent_shows_every_song_it_counts() {
+    let (mut h, _) = with(&["Um\nÉlio\nKeywords: Órgão\n", "Dois\nélio\nKeywords: órgão\n"], PHONE);
+    h.state_mut().songs_open = true;
+    h.state_mut().songs_tab = 4;
+    h.run_steps(3);
+    tap(&mut h, "Órgão");
+    assert!(sees(&h, "Um") && sees(&h, "Dois"));
+    tap(&mut h, "‹ Grupos");
+    tap(&mut h, "Élio");
+    assert!(sees(&h, "Um") && sees(&h, "Dois"));
+    // and two sets made from it keep two names
+    for _ in 0..2 {
+        h.state_mut().songs_tab = 0;
+        h.state_mut().set_view = None;
+        h.state_mut().lib_filter = Some(LibFilter::Artist("Élio".into()));
+        h.run_steps(3);
+        tap(&mut h, "+ Alinhamento com estas");
+    }
+    let names: Vec<_> = h.state().lib.sets.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Élio", "Élio (2)"]);
+    assert_eq!(titles(&h, 0).len(), 2);
+}
 
 #[test]
 fn a_tag_can_be_taken_out_wherever_it_is_written() {
@@ -487,7 +543,59 @@ fn a_copy_changes_the_title_and_nothing_else() {
 
 // ---------------------------------------------------------------- sets and folders
 
+#[test]
+fn renaming_a_folder_past_another_ones_name_leaves_its_sets_alone() {
+    let (mut h, _) = with(&["Um\n"], PHONE);
+    let l = &mut h.state_mut().lib;
+    let (a, b) = (l.push_set("Banda", true, vec![]), l.push_set("Banda X", true, vec![]));
+    for (n, p) in [("Da Banda", "Banda"), ("Da X", "Banda X")] {
+        let i = l.push_set(n, false, vec![]);
+        l.sets[i].parent = Some(p.into());
+    }
+    let a_ = h.state_mut();
+    a_.songs_open = true;
+    a_.songs_tab = 3;
+    a_.set_view = Some(b);
+    h.run_steps(3);
+    let r = texts(&h).into_iter().filter(|t| t.0 == "Banda X").map(|t| t.1).max_by(|x, y| x.top().total_cmp(&y.top())).unwrap();
+    press(&mut h, r.right_center(), egui::PointerButton::Primary);
+    key(&mut h, Key::End);
+    key(&mut h, Key::Backspace);
+    key(&mut h, Key::Backspace); // "Banda", for a moment
+    write(&mut h, "s");
+    let of = |h: &App, i: usize| (h.state().lib.sets[i].name.clone(), h.state().lib.sets[i].parent.clone());
+    assert_eq!(of(&h, a).0, "Banda");
+    assert_eq!(of(&h, b).0, "Bandas");
+    assert_eq!(of(&h, 2).1.as_deref(), Some("Banda"));
+    assert_eq!(of(&h, 3).1.as_deref(), Some("Bandas"));
+    // left with the other's name, it gets a number
+    key(&mut h, Key::Backspace);
+    let away = place(&h, "Pastas");
+    press(&mut h, away, egui::PointerButton::Primary);
+    h.run_steps(3);
+    let names: std::collections::HashSet<_> = h.state().lib.sets.iter().filter(|s| s.folder).map(|s| s.name.clone()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(of(&h, 2).1.as_deref(), Some("Banda"));
+}
 
+#[test]
+fn a_new_set_or_folder_gets_a_name_of_its_own() {
+    let (mut h, _) = with(&["Um\n"], PHONE);
+    h.state_mut().songs_open = true;
+    for tab in [3, 3, 1, 1] {
+        h.state_mut().songs_tab = tab;
+        h.state_mut().set_view = None;
+        h.run_steps(3);
+        h.state_mut().new_set_name = "Banda".into();
+        h.run_steps(1);
+        tap(&mut h, "Criar");
+    }
+    let i = h.state_mut().lib.duplicate_set(0).unwrap();
+    let j = h.state_mut().lib.duplicate_set(0).unwrap();
+    assert_ne!(h.state().lib.sets[i].name, h.state().lib.sets[j].name);
+    let names: std::collections::HashSet<_> = h.state().lib.sets.iter().map(|s| s.name.clone()).collect();
+    assert_eq!(names.len(), 6, "{names:?}");
+}
 
 /// Three songs in a set in use, the second one playing.
 fn playing(size: egui::Vec2) -> (App, Vec<u64>) {
@@ -504,8 +612,69 @@ fn playing(size: egui::Vec2) -> (App, Vec<u64>) {
     (h, ids)
 }
 
+#[test]
+fn changing_a_set_in_use_keeps_the_place_in_it() {
+    let at = |h: &App| (h.state().set_pos, h.state().lib.sets[0].songs.get(h.state().set_pos).copied());
+    let (mut h, ids) = playing(PHONE);
+    menu(&mut h, "Dois");
+    tap(&mut h, "Para o início");
+    assert_eq!(at(&h), (0, Some(ids[1])));
+    menu(&mut h, "Dois");
+    tap(&mut h, "Para o fim");
+    assert_eq!(at(&h), (2, Some(ids[1])));
+    menu(&mut h, "Um");
+    tap(&mut h, "Remover do alinhamento");
+    assert_eq!(at(&h), (1, Some(ids[1])));
+    // tapped out in the picker
+    tap(&mut h, "+ Adicionar músicas");
+    tap(&mut h, "Tres");
+    assert_eq!(at(&h), (0, Some(ids[1])));
+    // and deleted from the library
+    let (mut h, ids) = playing(PHONE);
+    h.state_mut().panel = Some(Panel::ConfirmDelete(ids[0]));
+    h.run_steps(3);
+    tap(&mut h, "Apagar");
+    assert_eq!(at(&h), (0, Some(ids[1])));
+    assert_eq!(h.state().current, Some(ids[1]));
+    // the one playing: the show goes on with the next
+    h.state_mut().panel = Some(Panel::ConfirmDelete(ids[1]));
+    h.run_steps(3);
+    tap(&mut h, "Apagar");
+    assert_eq!((h.state().current, at(&h)), (Some(ids[2]), (0, Some(ids[2]))));
+}
 
+#[test]
+fn a_song_can_be_twice_in_a_set() {
+    let (mut h, ids) = playing(PHONE);
+    let a = h.state_mut();
+    a.lib.sets[0].songs = vec![ids[0], ids[1], ids[0]];
+    a.set_pos = 2;
+    a.open_song(ids[0], 0.);
+    h.run_steps(3);
+    // the second time stays the second time
+    tap(&mut h, "Ordenar…");
+    tap(&mut h, "Por título (A-Z)");
+    assert_eq!(titles(&h, 0), ["Dois", "Um", "Um"]);
+    assert_eq!(h.state().set_pos, 2);
+    tap(&mut h, "Desfazer ordem");
+    assert_eq!(titles(&h, 0), ["Um", "Dois", "Um"]);
+    assert_eq!(h.state().set_pos, 2);
+    h.state_mut().step_song(-1, 0.);
+    assert_eq!(h.state().current, Some(ids[1]));
+}
 
+#[test]
+fn the_menu_of_a_song_in_a_set_can_play_it_again_in_another_set() {
+    let (mut h, ids) = playing(PHONE);
+    let l = &mut h.state_mut().lib;
+    let (set, folder) = (l.push_set("Encore", false, vec![ids[0]]), l.push_set("Banda", true, vec![ids[0]]));
+    let ctx = h.ctx.clone();
+    for to in [set, folder] {
+        h.state_mut().song_asked(&ctx, setpick::Ask::AddTo(ids[0], to), 0.);
+    }
+    // as from the menu in the library
+    assert_eq!((titles(&h, set).len(), titles(&h, folder).len()), (2, 1));
+}
 
 #[test]
 fn converting_chords_above_leaves_the_rest_as_it_was() {
@@ -525,6 +694,16 @@ fn converting_chords_above_leaves_the_rest_as_it_was() {
     }
 }
 
+#[test]
+fn undoing_the_order_keeps_what_was_added_twice() {
+    let (mut h, ids) = playing(PHONE);
+    tap(&mut h, "Ordenar…");
+    tap(&mut h, "Por título (A-Z)");
+    h.state_mut().lib.sets[0].songs.push(ids[0]);
+    h.run_steps(2);
+    tap(&mut h, "Desfazer ordem");
+    assert_eq!(titles(&h, 0), ["Um", "Dois", "Tres", "Um"]);
+}
 
 #[test]
 fn by_key_goes_by_the_keys_shown() {
@@ -563,6 +742,22 @@ fn a_song_from_the_bin_comes_back_whole() {
     assert_eq!((l.song(back).unwrap().text.as_str(), l.song(back).unwrap().notes.as_str()), ("Um\n", "nota"));
 }
 
+#[test]
+fn opening_another_song_from_a_tool_leaves_the_set_for_a_moment() {
+    let (mut h, ids) = playing(DESKTOP);
+    h.state_mut().songs_open = false;
+    let t = library::unix_now();
+    h.state_mut().lib.history.push(library::HistoryEntry { song: ids[3], title: "Fora".into(), at: t, set: None });
+    h.state_mut().panel = Some(Panel::Usage);
+    h.run_steps(4);
+    tap(&mut h, "Fora");
+    assert_eq!((h.state().current, h.state().active_set, h.state().paused_set), (Some(ids[3]), None, Some((0, 1))));
+    h.state_mut().resume_set(0.);
+    h.state_mut().panel = Some(Panel::Organizer);
+    h.run_steps(4);
+    tap(&mut h, "Duplicar esta música");
+    assert_eq!((h.state().active_set, h.state().paused_set), (None, Some((0, 1))));
+}
 
 // ---------------------------------------------------------------- the editor
 

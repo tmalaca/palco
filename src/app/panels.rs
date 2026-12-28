@@ -442,6 +442,7 @@ impl PalcoApp {
         if menu_row(ui, tr("Duplicar música atual"), "").clicked() {
             if let Some(id) = self.current.and_then(|c| self.lib.duplicate_song(c)) {
                 self.dirty = true;
+                self.pause_set();
                 self.open_song(id, now);
                 self.toast(tr("Música duplicada"), now);
             }
@@ -907,6 +908,7 @@ impl PalcoApp {
                 if ui.button(tr("Duplicar esta música")).clicked() {
                     if let Some(nid) = self.lib.duplicate_song(song.id) {
                         self.dirty = true;
+                        self.pause_set();
                         self.open_song(nid, now);
                         self.toast(tr("Cópia criada e aberta"), now);
                     }
@@ -1071,13 +1073,7 @@ impl PalcoApp {
                 .add(egui::Button::new(RichText::new(tr("Apagar")).color(Color32::WHITE)).fill(Color32::from_rgb(0xD0, 0x30, 0x30)).min_size(vec2(110.0, 38.0)))
                 .clicked()
             {
-                self.lib.delete_song(id);
-                if self.current == Some(id) {
-                    self.current = None;
-                    if let Some(first) = self.sorted_ids().first().map(|a| a.0) {
-                        self.open_song(first, now);
-                    }
-                }
+                self.remove_song(id, now);
                 self.dirty = true;
                 self.panel = None;
                 self.toast(tr("Música enviada para a reciclagem"), now);

@@ -408,18 +408,6 @@ impl PalcoApp {
         }
     }
 
-    /// After a set was reordered, keep the song being played selected.
-    fn follow_set_pos(&mut self, si: usize, old: &[u64]) {
-        if self.active_set != Some(si) {
-            return;
-        }
-        if let Some(id) = old.get(self.set_pos) {
-            if let Some(p) = self.lib.sets[si].songs.iter().position(|x| x == id) {
-                self.set_pos = p;
-            }
-        }
-    }
-
     fn toast(&mut self, msg: impl Into<String>, now: f64) {
         self.toast = Some((msg.into(), now + 2.5));
     }
@@ -502,7 +490,9 @@ impl PalcoApp {
                 if set.songs.is_empty() {
                     return;
                 }
-                let np = (self.set_pos as i32 + dir).clamp(0, set.songs.len() as i32 - 1) as usize;
+                // the song open was taken out of the set: the next one is already in its place
+                let gone = dir > 0 && self.current.is_some_and(|c| !set.songs.contains(&c));
+                let np = (self.set_pos as i32 + if gone { 0 } else { dir }).clamp(0, set.songs.len() as i32 - 1) as usize;
                 if np != self.set_pos || self.current != Some(set.songs[np]) {
                     self.set_pos = np;
                     let id = set.songs[np];

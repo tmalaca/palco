@@ -351,12 +351,11 @@ impl PalcoApp {
                 return;
             }
             if make_set {
-                let ids: Vec<u64> = self.filtered_ids(&Some(f.clone()), self.sorted_ids()).into_iter().map(|x| x.0).collect();
-                let mut set = SongSet::new(f.title());
-                set.songs = ids;
-                self.lib.sets.push(set);
+                let q = self.search.trim().to_lowercase();
+                let shown = |id: &u64| self.lib.song(*id).is_some_and(|s| crate::concert::matches_song(&s.text, &q));
+                let ids: Vec<u64> = self.filtered_ids(&Some(f.clone()), self.sorted_ids()).into_iter().map(|x| x.0).filter(shown).collect();
                 self.songs_tab = 1;
-                self.set_view = Some(self.lib.sets.len() - 1);
+                self.set_view = Some(self.lib.push_set(&f.title(), false, ids));
                 self.lib_filter = None;
                 self.dirty = true;
                 self.toast(tr("Alinhamento criado — arraste para mudar a ordem"), now);
@@ -507,8 +506,7 @@ impl PalcoApp {
                 } else {
                     self.new_set_name.trim().to_string()
                 };
-                self.lib.sets.push(if folders { SongSet::new_folder(name) } else { SongSet::new(name) });
-                self.set_view = Some(self.lib.sets.len() - 1);
+                self.set_view = Some(self.lib.push_set(&name, folders, Vec::new()));
                 self.set_pick = folders;
                 self.set_search.clear();
                 self.new_set_name.clear();
@@ -651,11 +649,7 @@ impl PalcoApp {
             self.set_search.clear();
             return;
         }
-        let mut name = set.name.clone();
-        if ui.add(egui::TextEdit::singleline(&mut name).margin(FIELD_MARGIN).font(FontId::proportional(18.0)).desired_width(f32::INFINITY)).changed() {
-            self.lib.rename_set(si, name);
-            self.dirty = true;
-        }
+        self.set_name(ui, si);
         if !self.set_pick {
             self.set_extras(ui, si, now);
         }
@@ -680,10 +674,9 @@ impl PalcoApp {
             }
             if set.folder && ui.button(tr("+ Alinhamento desta pasta")).clicked() {
                 let n = self.lib.sets.iter().filter(|s| s.parent.as_deref() == Some(set.name.as_str())).count() + 1;
-                let mut ns = SongSet::new(format!("{} {}", set.name, n));
-                ns.parent = Some(set.name.clone());
-                self.lib.sets.push(ns);
-                self.set_view = Some(self.lib.sets.len() - 1);
+                let i = self.lib.push_set(&format!("{} {n}", set.name), false, Vec::new());
+                self.lib.sets[i].parent = Some(set.name.clone());
+                self.set_view = Some(i);
                 self.songs_tab = 1;
                 self.set_pick = true;
                 self.set_search.clear();
@@ -735,11 +728,7 @@ impl PalcoApp {
             if undo {
                 if let Some((_, old)) = self.set_undo.take() {
                     let cur = self.lib.sets[si].songs.clone();
-                    let mut back = old;
-                    // keep songs added or removed since then
-                    back.retain(|id| cur.contains(id));
-                    back.extend(cur.iter().filter(|id| !back.contains(id)).copied().collect::<Vec<_>>());
-                    self.lib.sets[si].songs = back;
+                    self.lib.undo_sort(si, old);
                     self.follow_set_pos(si, &cur);
                     self.dirty = true;
                 }
@@ -818,9 +807,13 @@ impl PalcoApp {
                 }
             });
             if let Some(id) = toggle {
-                let list = &mut self.lib.sets[si].songs;
+                let SongSet { songs: list, keys, .. } = &mut self.lib.sets[si];
                 if let Some(p) = list.iter().position(|x| *x == id) {
                     list.remove(p);
+                    if !list.contains(&id) {
+                        keys.remove(&id);
+                    }
+                    self.follow_set_pos(si, &set.songs);
                 } else {
                     list.push(id);
                     let n = list.len();
@@ -926,14 +919,16 @@ impl PalcoApp {
         });
         if let Some((f, t)) = moved {
             library::move_item(&mut self.lib.sets[si].songs, f, t);
-            if self.active_set == Some(si) {
-                // keep the song being played selected
-                if self.set_pos == f {
-                    self.set_pos = t;
-                } else if f < self.set_pos && t >= self.set_pos {
-                    self.set_pos -= 1;
-                } else if f > self.set_pos && t <= self.set_pos {
-                    self.set_pos += 1;
+            // keep the song being played selected, also in a set left for a moment
+            let active = self.active_set.filter(|a| *a == si).map(|_| &mut self.set_pos);
+            let paused = self.paused_set.as_mut().filter(|p| p.0 == si).map(|p| &mut p.1);
+            for pos in active.into_iter().chain(paused) {
+                if *pos == f {
+                    *pos = t;
+                } else if f < *pos && t >= *pos {
+                    *pos -= 1;
+                } else if f > *pos && t <= *pos {
+                    *pos += 1;
                 }
             }
             self.dirty = true;
@@ -975,6 +970,7 @@ impl PalcoApp {
             } else {
                 let id = self.lib.sets[si].songs[i];
                 let base = self.lib.song(id).map(|s| s.transpose).unwrap_or(0);
+                let old = self.lib.sets[si].songs.clone();
                 let set = &mut self.lib.sets[si];
                 let list = &mut set.songs;
                 match a {
@@ -997,6 +993,7 @@ impl PalcoApp {
                         library::move_item(list, i, last)
                     }
                 }
+                self.follow_set_pos(si, &old);
             }
             self.dirty = true;
         }

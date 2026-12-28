@@ -48,6 +48,46 @@ pub(super) fn song_menu(ui: &mut Ui, lib: &Library, si: usize, id: u64, ask: &mu
 }
 
 impl PalcoApp {
+    /// After a set changed, keep the place in it: the same song, the second time if it was
+    /// that one. When it is gone, the one after it.
+    pub(super) fn follow_set_pos(&mut self, si: usize, old: &[u64]) {
+        let Some(new) = self.lib.sets.get(si).map(|s| &s.songs) else { return };
+        let place = |pos: usize| {
+            let before = old.get(..pos).unwrap_or(old);
+            let nth = old.get(pos).map_or(0, |id| before.iter().filter(|x| *x == id).count());
+            let at = |id: &u64| (0..new.len()).filter(|i| new[*i] == *id).take(nth + 1).last();
+            old.get(pos).and_then(at).unwrap_or_else(|| before.iter().filter(|id| new.contains(id)).count().min(new.len().saturating_sub(1)))
+        };
+        if self.active_set == Some(si) {
+            self.set_pos = place(self.set_pos);
+        }
+        if let Some((_, pos)) = self.paused_set.as_mut().filter(|p| p.0 == si) {
+            *pos = place(*pos);
+        }
+    }
+
+    /// The name of a set or folder. Its sets find a folder by its name, so while the name
+    /// typed is another one's (or empty) the old one stays; left like that, it gets a number.
+    pub(super) fn set_name(&mut self, ui: &mut Ui, si: usize) {
+        let id = Id::new(("set-name", &self.lib.sets[si].uid));
+        let typed = ui.data(|d| d.get_temp::<String>(id));
+        let mut name = typed.clone().unwrap_or_else(|| self.lib.sets[si].name.clone());
+        let field = egui::TextEdit::singleline(&mut name).id(id.with("field")).margin(FIELD_MARGIN).font(FontId::proportional(18.0)).desired_width(f32::INFINITY);
+        let field = ui.add(field);
+        if field.changed() {
+            ui.data_mut(|d| d.insert_temp(id, name.clone()));
+        } else if typed.is_none() || field.has_focus() {
+            return;
+        } else {
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+        let free = self.lib.free_set_name(name.trim(), Some(si));
+        if !name.trim().is_empty() && free != self.lib.sets[si].name && (free == name.trim() || !field.has_focus()) {
+            self.lib.rename_set(si, free);
+            self.dirty = true;
+        }
+    }
+
     /// Returns true when the set's screen gives way to another.
     pub(super) fn song_asked(&mut self, ctx: &egui::Context, ask: Ask, now: f64) -> bool {
         match ask {
@@ -67,7 +107,8 @@ impl PalcoApp {
             Ask::AddTo(id, to) => {
                 let Some(set) = self.lib.sets.get_mut(to) else { return false };
                 let name = set.name.clone();
-                if set.songs.contains(&id) {
+                // a set can have a song twice, a folder cannot
+                if set.folder && set.songs.contains(&id) {
                     self.toast(crate::tf!("Já está em \"{name}\""), now);
                 } else {
                     set.songs.push(id);
