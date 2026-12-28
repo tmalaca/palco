@@ -803,3 +803,139 @@ fn the_leader_does_not_take_the_editor_away() {
     d.a().save_editor(2.0);
     assert_eq!(d.texts(), ["Dois\n", "Um\nescrito agora\n"]);
 }
+
+// ------------------------------------------------------------ projector
+
+fn on_the_tv(d: &mut Device) -> Option<serde_json::Value> {
+    get_page(d, "/estado").and_then(|p| serde_json::from_str(p.split_once("\r\n\r\n")?.1).ok())
+}
+
+fn get_page(d: &mut Device, path: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    let mut c = std::net::TcpStream::connect(("127.0.0.1", d.a().conn.ports.screen)).ok()?;
+    c.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).ok()?;
+    let mut s = String::new();
+    c.read_to_string(&mut s).ok()?;
+    Some(s)
+}
+
+fn lines(v: &serde_json::Value) -> Vec<String> {
+    v["lines"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn the_projector_shows_the_words_and_follows_the_stage() {
+    let mut d = device(&[SONG, "Dois\n\noutra linha\n"]);
+    d.a().panel = Some(Panel::Video);
+    d.press("Ligar o projetor");
+    let first = on_the_tv(&mut d).unwrap();
+    assert_eq!((first["mode"].as_str(), lines(&first)), (Some("letra"), vec!["Um".to_string()]));
+    d.press("Seguinte ›");
+    assert_eq!(lines(&on_the_tv(&mut d).unwrap()), ["primeira linha", "segunda"]);
+    // the third of three, drawn as one control without names
+    let top = d.h.get_by_label(tr("O que se vê")).raw_bounds().unwrap();
+    d.h.input_mut().events.extend(click(pos2(1280.0 - top.x0 as f32 - 40.0, top.y1 as f32 + 25.0)));
+    d.h.run_steps(2);
+    assert_eq!(on_the_tv(&mut d).unwrap()["mode"], "preto");
+    d.press("Seguinte ›");
+    assert_eq!(on_the_tv(&mut d).unwrap()["mode"], "letra", "the next slide lights it again");
+    // stage mode: its section goes there
+    d.a().panel = None;
+    d.a().lib.settings.stage_mode = true;
+    d.h.run_steps(3);
+    d.a().turn_page(1, 1.0);
+    d.h.run_steps(3);
+    let v = on_the_tv(&mut d).unwrap();
+    assert_eq!(lines(&v), ["terceira linha", "quarta"]);
+    d.a().lib.settings.stage_mode = false;
+    // off, and on again with the same words: the television, still open, shows them
+    d.a().panel = Some(Panel::Video);
+    d.a().present.idx = 0;
+    d.h.run_steps(2);
+    d.press("Desligar o projetor");
+    assert!(on_the_tv(&mut d).is_none());
+    d.press("Ligar o projetor");
+    let again = on_the_tv(&mut d).unwrap();
+    assert_eq!(lines(&again), ["Um"], "not a black screen");
+    assert!(again["v"].as_u64() > v["v"].as_u64(), "the page only draws what is new");
+    // the app opened again: the page left open on the television still follows
+    d.press("Desligar o projetor");
+    d.a().present = Default::default();
+    std::thread::sleep(Duration::from_millis(30)); // no app opens faster
+    d.press("Ligar o projetor");
+    assert!(on_the_tv(&mut d).unwrap()["v"].as_u64() > again["v"].as_u64());
+    d.press("Desligar o projetor");
+}
+
+/// The small control over the song, on a phone too, and the list of slides.
+#[test]
+fn the_projector_is_led_from_the_song() {
+    let mut d = device(&[SONG]);
+    d.h.set_size(vec2(360.0, 780.0));
+    d.a().present.window = true;
+    d.a().panel = None;
+    d.h.run_steps(3);
+    let bar = |d: &mut Device, id: &str| {
+        let r = d.h.ctx.read_response(Id::new(id)).expect("drawn").rect;
+        assert!(d.h.ctx.screen_rect().contains_rect(r), "{id} {r:?}");
+        d.h.input_mut().events.extend(click(r.center()));
+        d.h.run_steps(2);
+    };
+    bar(&mut d, "pb-next");
+    bar(&mut d, "pb-next");
+    assert_eq!(d.a().present.idx, 2);
+    bar(&mut d, "pb-prev");
+    assert_eq!(d.a().present.idx, 1);
+    bar(&mut d, "pb-black");
+    assert_eq!(d.a().present.mode, 2);
+    bar(&mut d, "pb-black");
+    assert_eq!((d.a().present.mode, d.a().present.idx), (0, 1));
+    d.h.set_size(vec2(360.0, 1600.0));
+    d.a().panel = Some(Panel::Video);
+    d.press_row("Slides desta música");
+    assert_eq!(d.a().present.idx, 0);
+}
+
+#[test]
+fn the_projector_page_speaks_the_persons_language() {
+    let mut d = device(&[SONG]);
+    d.a().panel = Some(Panel::Video);
+    d.press("Ligar o projetor");
+    let page = get_page(&mut d, "/").unwrap();
+    assert!(page.contains("lang=\"en\"") && !page.contains("ecrã") && !page.contains("Projetor"));
+    d.press("Desligar o projetor");
+}
+
+#[test]
+fn the_slides_are_those_of_the_open_song() {
+    let mut d = device(&[SONG, "Dois\n\noutra linha\n"]);
+    d.a().panel = Some(Panel::Video);
+    d.h.run_steps(2);
+    assert_eq!(d.a().present.slides.len(), 3);
+    d.a().panel = None;
+    let two = d.a().lib.songs[1].id;
+    d.a().open_song(two, 1.0);
+    d.a().panel = Some(Panel::Video);
+    d.h.run_steps(2);
+    assert_eq!(d.a().present.slides.last().unwrap().lines, ["outra linha"]);
+    // fewer lines each: another cut, the same place
+    d.a().lib.songs[1].text = "Dois\n\na\nb\nc\nd\ne\nf\ng\nh\n".into();
+    d.a().lib.settings.present_lines = 4;
+    d.h.run_steps(2);
+    d.a().present.idx = 2;
+    d.a().lib.settings.present_lines = 2;
+    d.h.run_steps(2);
+    let p = &d.a().present;
+    assert_eq!(p.slides[p.idx].lines, ["e", "f"]);
+}
+
+#[test]
+fn the_slides_follow_the_order_only_when_asked() {
+    let mut d = device(&["Um\nFlow: C V1\n\nVerse 1:\n[C]verso\n\nChorus:\n[F]coro\n"]);
+    d.a().present.window = true; // no window opens in a test
+    d.h.run_steps(2);
+    assert_eq!(d.a().present.slides[1].lines, ["coro"]);
+    d.a().lib.settings.follow_flow = false;
+    d.h.run_steps(2);
+    assert_eq!(d.a().present.slides[1].lines, ["verso"]);
+}

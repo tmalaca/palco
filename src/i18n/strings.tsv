@@ -657,7 +657,6 @@ Afinada	In tune	Juste	Afinada
 Toque uma nota	Play a note	Jouez une note	Toque una nota
 Nomes	Names	Noms	Nombres
 Deteta notas entre 30 e 1500 Hz. A agulha mostra a distância à nota mais próxima, até 50 cents.	Detects notes between 30 and 1500 Hz. The needle shows the distance to the nearest note, up to 50 cents.	Détecte les notes entre 30 et 1500 Hz. L'aiguille montre l'écart avec la note la plus proche, jusqu'à 50 cents.	Detecta notas entre 30 y 1500 Hz. La aguja muestra la distancia a la nota más cercana, hasta 50 cents.
-Não foi possível abrir a porta {PRESENT_PORT}: {e}	Could not open port {PRESENT_PORT}: {e}	Impossible d'ouvrir le port {PRESENT_PORT} : {e}	No se pudo abrir el puerto {PRESENT_PORT}: {e}
 Palco — projetor	Palco — projector	Palco — projecteur	Palco — proyector
 Ecrã preto	Black screen	Écran noir	Pantalla negra
 Só o título	Title only	Titre seul	Solo el título
@@ -1061,3 +1060,4 @@ o servidor recusou ({code})	the server refused ({code})	le serveur a refusé ({c
 o endereço não é válido: deve começar por https://	the address is not valid: it should start with https://	l'adresse n'est pas valide : elle doit commencer par https://	la dirección no es válida: debe empezar por https://
 A pasta não existia no servidor e foi criada.	The folder was not on the server and was created.	Le dossier n'existait pas sur le serveur et a été créé.	La carpeta no existía en el servidor y se creó.
 O líder deixou de responder. A ligar outra vez a {}…	The leader stopped answering. Connecting again to {}…	Le meneur ne répond plus. Nouvelle connexion à {}…	El líder dejó de responder. Conectando otra vez a {}…
+Toque ou clique para ecrã inteiro	Tap or click for full screen	Touchez ou cliquez pour le plein écran	Toque o haga clic para pantalla completa
