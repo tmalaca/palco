@@ -61,6 +61,7 @@ pub(super) struct Server {
     pub(super) line: Arc<Mutex<Option<TcpStream>>>,
     /// a tablet's files have just arrived
     files_in: Arc<AtomicBool>,
+    pub(super) gate: nets::Gate,
 }
 
 impl Drop for Server {
@@ -106,8 +107,8 @@ fn new_code() -> String {
 
 /// Computer: answer tablets, one at a time, and announce itself every 2 s.
 fn start_server(port: u16, device: String, name: String, code: String, ctx: egui::Context, files_dir: PathBuf) -> Result<Server, String> {
-    let listener = nets::listen(port)?;
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let door = nets::listen(port)?;
+    let gate = door.gate.clone();
     let (tx, requests) = channel();
     let (stop, wrong) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
     let (stopped, tries) = (stop.clone(), wrong.clone());
@@ -118,6 +119,9 @@ fn start_server(port: u16, device: String, name: String, code: String, ctx: egui
     let line = Arc::new(Mutex::new(None));
     let talking = line.clone();
     std::thread::spawn(move || {
+        let listener = door.open(&stopped).filter(|l| l.set_nonblocking(true).is_ok());
+        ctx.request_repaint(); // it may have failed
+        let Some(listener) = listener else { return };
         while !stopped.load(Ordering::Relaxed) && tries.load(Ordering::Relaxed) < lan::MAX_WRONG {
             let Ok((sock, _)) = listener.accept() else {
                 std::thread::sleep(nets::LOOK);
@@ -175,7 +179,7 @@ fn start_server(port: u16, device: String, name: String, code: String, ctx: egui
             std::thread::sleep(Duration::from_secs(2));
         }
     });
-    Ok(Server { code, stop, wrong, requests, line, files_in })
+    Ok(Server { code, stop, wrong, requests, line, files_in, gate })
 }
 
 /// What went wrong on the way, in the person's words.
@@ -219,6 +223,10 @@ impl PalcoApp {
         }
         if self.sync.server.as_ref().is_some_and(|s| s.files_in.swap(false, Ordering::Relaxed)) {
             self.sheet.forget();
+        }
+        if let Some(e) = self.sync.server.as_ref().and_then(|s| s.gate.trouble()) {
+            self.sync.server = None;
+            self.sync.server_error = e;
         }
         let asked: Vec<Request> = self.sync.server.iter().flat_map(|s| s.requests.try_iter()).collect();
         // whoever came in with a code changed meanwhile has to ask again
@@ -271,7 +279,7 @@ impl PalcoApp {
         self.lib.settings.lan_device.clone()
     }
 
-    fn sync_serve_start(&mut self, ctx: &egui::Context) {
+    pub(super) fn sync_serve_start(&mut self, ctx: &egui::Context) {
         if self.lib.settings.lan_code.len() != 6 {
             self.lib.settings.lan_code = new_code();
             self.dirty = true;

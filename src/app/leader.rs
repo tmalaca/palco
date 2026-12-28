@@ -2,6 +2,7 @@
 //! All of it on its own threads, so a follower with bad Wi-Fi never holds the leader's screen.
 
 use super::connect::BandState;
+use super::nets::Gate;
 use std::io::Write;
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,6 +28,7 @@ struct Shared {
     /// Who is following, oldest first: a number, the address and the connection.
     followers: Mutex<Vec<(u64, IpAddr, TcpStream)>>,
     stop: AtomicBool,
+    gate: Gate,
 }
 
 /// Leading until dropped.
@@ -34,20 +36,27 @@ pub(crate) struct Leader(Arc<Shared>);
 
 impl Leader {
     pub(crate) fn start(name: String, port: u16, beacon_port: u16) -> Result<Leader, String> {
-        let listener = super::nets::listen(port)?;
-        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let leader = Self::on(listener);
+        let door = super::nets::listen(port)?;
+        let leader = Self::on(door.gate.clone(), move |stop| door.open(stop).filter(|l| l.set_nonblocking(true).is_ok()));
         let shared = leader.0.clone();
         std::thread::spawn(move || announce(&format!("PALCO1 {port} {name}"), beacon_port, &shared.stop));
         Ok(leader)
     }
 
-    /// Lead whoever connects to `listener` (non-blocking).
-    fn on(listener: TcpListener) -> Leader {
-        let shared = Arc::new(Shared::default());
+    /// Lead whoever connects to the listener (non-blocking) that `open` gives.
+    fn on(gate: Gate, open: impl FnOnce(&AtomicBool) -> Option<TcpListener> + Send + 'static) -> Leader {
+        let shared = Arc::new(Shared { gate, ..Default::default() });
         let s = shared.clone();
-        std::thread::spawn(move || accept(&listener, &s));
+        std::thread::spawn(move || {
+            if let Some(listener) = open(&s.stop) {
+                accept(&listener, &s);
+            }
+        });
         Leader(shared)
+    }
+
+    pub(crate) fn gate(&self) -> &Gate {
+        &self.0.gate
     }
 
     /// Show this to every follower. Returns at once.
@@ -170,7 +179,7 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap().to_string();
         l.set_nonblocking(true).unwrap();
-        (Leader::on(l), addr)
+        (Leader::on(Gate::default(), |_| Some(l)), addr)
     }
 
     fn wait_for(rx: &Receiver<BandState>, st: &BandState) {

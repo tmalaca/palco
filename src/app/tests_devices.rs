@@ -514,16 +514,59 @@ fn answering_can_be_turned_off_and_on_at_once() {
     let (mut pc, mut tab) = pair(&["Um\n"], &[]);
     pc.press(SERVE);
     pc.press(SERVE);
-    assert!(pc.a().sync.server.is_some(), "{}", pc.a().sync.server_error);
+    pc.until("it answers", |a| a.sync.server.as_ref().unwrap().gate.is_open());
     let silent = std::net::TcpStream::connect(("127.0.0.1", pc.a().conn.ports.sync)).unwrap();
     on_the_line(&mut pc);
     pc.press(SERVE);
     pc.press(SERVE);
-    assert!(pc.a().sync.server.is_some(), "{}", pc.a().sync.server_error);
+    pc.until("it answers", |a| a.sync.server.as_ref().unwrap().gate.is_open());
     tab.press("Sincronizar");
     meet(&mut pc, &mut tab);
     assert_eq!(tab.texts(), ["Um\n"], "{}", tab.a().sync.status);
     drop(silent);
+}
+
+/// A port in use holds nobody's screen: it opens once it is free, or it is said that it is not.
+#[test]
+fn a_port_in_use_does_not_hold_the_screen() {
+    let taken = |port: u16| std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    for freed in [true, false] {
+        let mut d = device(&["Um\n"]);
+        let ports = d.a().conn.ports;
+        let held = [ports.sync, ports.band, ports.screen].map(taken);
+        let ctx = d.h.ctx.clone();
+        let t = Instant::now();
+        d.a().sync_serve_start(&ctx);
+        d.a().band_lead(0.0);
+        d.a().present_start(&ctx);
+        assert!(t.elapsed() < Duration::from_millis(300), "{:?}", t.elapsed());
+        if freed {
+            drop(held);
+            d.until("all three are open", |a| a.sync.server.as_ref().unwrap().gate.is_open() && a.conn.leader.as_ref().unwrap().gate().is_open() && a.present.gate.is_open());
+            assert!(d.a().sync.server_error.is_empty() && d.a().present.error.is_empty());
+        } else {
+            let said = std::cell::Cell::new(false);
+            d.until("all three give up", |a| {
+                said.set(said.get() || a.toast.as_ref().is_some_and(|t| t.0.contains(&ports.band.to_string())));
+                a.sync.server.is_none() && a.conn.role == 0 && !a.present.on
+            });
+            assert!(said.get() && d.a().sync.server_error.contains(&ports.sync.to_string()) && d.a().present.error.contains(&ports.screen.to_string()));
+        }
+    }
+}
+
+/// Turned off while it still waits for its port, it does not open later.
+#[test]
+fn a_port_given_up_is_not_opened() {
+    let mut d = device(&["Um\n"]);
+    let port = d.a().conn.ports.screen;
+    let held = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let ctx = d.h.ctx.clone();
+    d.a().present_start(&ctx);
+    d.a().present_stop();
+    drop(held);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
 }
 
 /// Somebody who gives the code one byte at a time does not keep the tablet out.
@@ -891,6 +934,7 @@ fn the_projector_shows_the_words_and_follows_the_stage() {
     d.press("Desligar o projetor");
     assert!(on_the_tv(&mut d).is_none());
     d.press("Ligar o projetor");
+    d.until("it is on", |a| a.present.gate.is_open());
     let again = on_the_tv(&mut d).unwrap();
     assert_eq!(lines(&again), ["Um"], "not a black screen");
     assert!(again["v"].as_u64() > v["v"].as_u64(), "the page only draws what is new");
@@ -899,6 +943,7 @@ fn the_projector_shows_the_words_and_follows_the_stage() {
     d.a().present = Default::default();
     std::thread::sleep(Duration::from_millis(30)); // no app opens faster
     d.press("Ligar o projetor");
+    d.until("it is on", |a| a.present.gate.is_open());
     assert!(on_the_tv(&mut d).unwrap()["v"].as_u64() > again["v"].as_u64());
     d.press("Desligar o projetor");
 }

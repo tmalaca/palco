@@ -21,6 +21,14 @@ impl PalcoApp {
         }
     }
 
+    /// The port to lead at did not open.
+    pub(super) fn band_check(&mut self, now: f64) {
+        if let Some(e) = self.conn.leader.as_ref().and_then(|l| l.gate().trouble()) {
+            self.band_stop();
+            self.toast(e, now);
+        }
+    }
+
     /// Follow the leader at `addr`.
     pub(super) fn band_follow(&mut self, addr: String) {
         self.band_stop();

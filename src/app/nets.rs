@@ -3,6 +3,7 @@
 
 use super::connect::{ConnState, BEACON_PORT};
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -104,15 +105,91 @@ pub(super) fn call(target: &str, patience: Duration) -> std::io::Result<TcpStrea
 /// How often the threads that wait for somebody look again (the tests are in a hurry).
 pub(super) const LOOK: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 200 });
 
-/// Wait for other devices at `port`. Turned off and on again, the port takes a moment to
-/// be free.
-pub(super) fn listen(port: u16) -> Result<TcpListener, String> {
-    let on = if cfg!(test) { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
-    let end = Instant::now() + Duration::from_millis(600);
-    loop {
-        match TcpListener::bind((on, port)) {
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
-            r => return r.map_err(|e| crate::tf!("porta {port} ocupada: {e}")),
+/// How the opening of a port goes, told by its thread to the screen.
+#[derive(Clone, Default)]
+pub(crate) struct Gate(Arc<Mutex<Opening>>);
+
+#[derive(Default)]
+enum Opening {
+    #[default]
+    Waiting,
+    Open,
+    Failed(String),
+}
+
+impl Gate {
+    fn set(&self, to: Opening) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = to;
+    }
+
+    /// Why it did not open.
+    pub(super) fn trouble(&self) -> Option<String> {
+        match &*self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            Opening::Failed(e) => Some(e.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_open(&self) -> bool {
+        matches!(*self.0.lock().unwrap(), Opening::Open)
+    }
+}
+
+/// A port to wait for other devices at.
+pub(super) struct Port {
+    port: u16,
+    /// none yet: somebody still has it
+    listener: Option<TcpListener>,
+    pub gate: Gate,
+}
+
+fn bind(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind((if cfg!(test) { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED }, port))
+}
+
+/// Wait for other devices at `port`. Turned off and on again, the port takes a moment to be
+/// free: then `Port::open` goes on trying, away from the screen.
+pub(super) fn listen(port: u16) -> Result<Port, String> {
+    let listener = match bind(port) {
+        Ok(l) => Some(l),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => None,
+        Err(e) => return Err(crate::tf!("porta {port} ocupada: {e}")),
+    };
+    let gate = Gate::default();
+    if listener.is_some() {
+        gate.set(Opening::Open);
+    }
+    Ok(Port { port, listener, gate })
+}
+
+impl Port {
+    #[cfg(test)]
+    pub(super) fn of(l: TcpListener) -> Port {
+        Port { port: l.local_addr().unwrap().port(), listener: Some(l), gate: Gate::default() }
+    }
+
+    /// On the thread that will answer. None: turned off meanwhile, or the gate says why not.
+    pub(super) fn open(self, stop: &AtomicBool) -> Option<TcpListener> {
+        let end = Instant::now() + Duration::from_millis(600);
+        let mut got = self.listener.map(Ok);
+        loop {
+            let tried = got.take().unwrap_or_else(|| bind(self.port));
+            // after binding: who turns it off may knock to wake it up
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            match tried {
+                Ok(l) => {
+                    self.gate.set(Opening::Open);
+                    return Some(l);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => {
+                    self.gate.set(Opening::Failed(crate::tf!("porta {port} ocupada: {e}", port = self.port)));
+                    return None;
+                }
+            }
         }
     }
 }

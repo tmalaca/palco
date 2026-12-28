@@ -242,6 +242,7 @@ pub fn merge_libraries(into: &mut Library, other: &Library, files_dir: &std::pat
 impl PalcoApp {
     /// Every frame: band messages in/out, MIDI in, cloud results.
     pub(super) fn conn_tick(&mut self, ctx: &egui::Context, now: f64) {
+        self.band_check(now);
         // leader: send the state when it changes
         if self.conn.role == 1 {
             if let Some(song) = self.current_song() {
