@@ -94,6 +94,9 @@ pub enum Sheet {
     Image(image::DynamicImage),
 }
 
+/// The tallest picture that every graphics card takes.
+const MOST_SIDE: u32 = 8192;
+
 impl Sheet {
     pub fn open(path: &Path) -> Result<Self, String> {
         match kind_of(path) {
@@ -119,7 +122,8 @@ impl Sheet {
             Sheet::Pdf(pdf) => draw_pdf(pdf, page, width),
             Sheet::Image(im) => {
                 let most = width.max(64) * 2;
-                let rgba = if im.width() > most { im.resize(most, u32::MAX, image::imageops::FilterType::Triangle).to_rgba8() } else { im.to_rgba8() };
+                // (a long screenshot is taller than a graphics card takes)
+                let rgba = if im.width() > most || im.height() > MOST_SIDE { im.resize(most, MOST_SIDE, image::imageops::FilterType::Triangle).to_rgba8() } else { im.to_rgba8() };
                 Ok(ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
             }
         }
@@ -149,6 +153,10 @@ fn draw_pdf(pdf: &hayro::hayro_syntax::Pdf, page: usize, width: u32) -> Result<C
     let (pw, ph) = p.render_dimensions();
     // keep the bitmap under ~4000 px either way
     let scale = (width as f32 / pw.max(1.0)).clamp(0.2, 6.0).min(4000.0 / ph.max(1.0)).min(4000.0 / pw.max(1.0));
+    // a page like a thread has no picture, and a graphics card stops the app on an empty one
+    if !(pw * scale >= 1.0 && ph * scale >= 1.0) {
+        return Err(tr("PDF ilegível").into());
+    }
     let cache = RenderCache::new();
     let pix = hayro::render(
         p,
@@ -228,5 +236,27 @@ mod tests {
         assert_eq!(kind_of(Path::new("x.jpeg")), FileKind::Image);
         assert_eq!(kind_of(Path::new("x.m4a")), FileKind::Audio);
         assert_eq!(kind_of(Path::new("x.doc")), FileKind::Other);
+    }
+
+    /// Android's graphics stop the app on an empty picture, or on one too big.
+    #[test]
+    fn every_page_drawn_is_one_a_graphics_card_takes() {
+        let dir = std::env::temp_dir().join(format!("palco-sides-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("a.pdf");
+        for (w, h, drawn) in [(600, 800, true), (3000, 100, true), (1_000_000, 100, false), (200, 1_000_000, false), (1_000_000, 1_000_000, true)] {
+            let text = format!("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 {w} {h}]>>endobj\ntrailer<</Root 1 0 R>>");
+            std::fs::write(&pdf, text).unwrap();
+            let page = render(&pdf, 0, 900, true, false);
+            assert_eq!(page.is_ok(), drawn, "{w}×{h}");
+            assert!(page.map_or(true, |p| p.size.iter().all(|n| (1..=4001).contains(n))), "{w}×{h}");
+        }
+        let png = dir.join("a.png");
+        for (w, h) in [(300, 20_000), (20_000, 1), (1, 20_000)] {
+            image::RgbaImage::new(w, h).save(&png).unwrap();
+            let size = render(&png, 0, 900, true, false).unwrap().size;
+            assert!(size.iter().all(|n| (1..=8192).contains(n)), "{w}×{h}: {size:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install Android test image
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -36,11 +37,17 @@ jobs:
           rustup target add x86_64-linux-android aarch64-linux-android
           cargo build --locked --release --lib --target x86_64-linux-android
           scripts/apk.sh x86_64
-
+          mkdir apks; cp dist/beta/Palco-x86_64.apk apks/full.apk
+          cp android/AndroidManifest.xml m.xml
+          sed -i 's/|grammaticalGender|assetsPaths//' android/AndroidManifest.xml
+          scripts/apk.sh x86_64; cp dist/beta/Palco-x86_64.apk apks/leave.apk
+          git show 36f45d6:src/lib.rs > src/lib.rs; git show 36f45d6:src/ime.rs > src/ime.rs
+          cargo build --locked --release --lib --target x86_64-linux-android
+          scripts/apk.sh x86_64; cp dist/beta/Palco-x86_64.apk apks/old.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apk
-          path: dist/beta/Palco-x86_64.apk
+          path: apks
           retention-days: 1
   boot:
     needs: build
@@ -49,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8]
+        n: [old, leave, full, full-many-1, full-many-2, full-many-3, full-many-4, full-many-5]
     steps:
       - name: Install Android test image
         run: |
@@ -65,28 +72,36 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: apk
-      - name: Start until it hangs
+      - name: Change the theme, close, and start many times
         run: |
           mkdir out
-          for round in 1 2 3 4 5; do
+          V=${{ matrix.n }}
+          boot() {
             "$ANDROID_HOME/emulator/emulator" -avd test -wipe-data -no-window -no-audio -no-snapshot -no-boot-anim -memory 3072 -gpu swiftshader_indirect -no-metrics > out/emulator.log 2>&1 &
             emulator=$!
             until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 1; done
             adb shell input keyevent 82
-            adb install Palco-x86_64.apk
-            adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity | grep Status
-            sleep 20
-            if adb logcat -d | grep -q "keyboard bridge ready"; then echo "round $round started"; else
-              echo "round $round HUNG"
-              adb root; sleep 3; adb wait-for-device
-              P=$(adb shell pidof com.tmalaca.palco)
-              adb shell debuggerd -b $P > out/native-$round.txt || true
-              adb shell debuggerd -j $P > out/java-$round.txt || true
-              adb logcat -d > out/logcat-$round.txt
-              grep -nE "^\"|#[0-9]+ " out/native-$round.txt | cut -c1-220 | head -150
-            fi
-            adb emu kill || true; wait $emulator || true
-          done
+          }
+          pic() {
+            for try in $(seq 15); do sleep 2
+              if adb shell dumpsys window windows | grep -q "Splash Screen"; then continue; fi
+              adb exec-out screencap -p > out/$1.png
+              if adb shell dumpsys window | grep mCurrentFocus | grep -q palco && [ "$(stat -c %s out/$1.png)" -gt 60000 ]; then echo "RESULT $1 drawn try $try pid $(adb shell pidof com.tmalaca.palco)"; return 0; fi
+            done; echo "RESULT $1 NOT DRAWN pid $(adb shell pidof com.tmalaca.palco)"; }
+          go() { adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity | grep -E "Status" || true; }
+          case $V in full-many-*)
+            for r in 1 2 3 4 5 6; do boot; adb install full.apk; go; pic start-$r; adb logcat -d > out/log-$r.txt; adb emu kill || true; wait $emulator || true; done; exit 0;;
+          esac
+          boot; sleep 60; adb install $V.apk; go; pic start
+          O=com.android.internal.display.cutout.emulation.corner
+          adb shell cmd overlay enable $O; echo "RESULT overlay on"; sleep 4; pic theme
+          adb logcat -d | grep -E "Palco leaves|elaunch.*palco|ANR in com.tmalaca" | cut -c1-200 || true
+          go; pic after-theme
+          T=$(adb shell am stack list | grep -B0 palco | grep -oE "taskId=[0-9]+" | head -1 | cut -d= -f2); echo "RESULT task $T"
+          adb shell am stack remove $T; sleep 4; echo "RESULT closed, pid '$(adb shell pidof com.tmalaca.palco)'"
+          go; pic after-close
+          adb logcat -d > out/logcat.txt; grep -E "Palco leaves|Palco could|ANR in com.tmalaca" out/logcat.txt | cut -c1-200 || true
+          adb emu kill || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

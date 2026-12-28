@@ -297,3 +297,16 @@ fn a_folder_of_the_persons_own_keeps_its_scans() {
     let imp = from_bytes("x.zip", &tests::zip_of(&[("My Songs/Um.cho", "{t: Um}\n[C]a\n"), ("My Songs/Folha.png", "png")]));
     assert_eq!((imp.songs.len(), imp.sheets.len()), (1, 1));
 }
+
+/// Read at every frame: long tags that differ only at the end are not compared one by one.
+#[test]
+fn many_long_tags_alike_are_read_at_once() {
+    let text = format!("Um\nTags: {}\n\nla\n", (0..4000).map(|i| format!("{}{}", "a".repeat(250), i % 299)).collect::<Vec<_>>().join(","));
+    let quickest = (0..3).map(|_| {
+        let t = std::time::Instant::now();
+        assert_eq!(crate::song::parse(&text).meta.tags.len(), 299);
+        t.elapsed().as_secs_f32()
+    });
+    let quickest = quickest.fold(f32::MAX, f32::min);
+    assert!(quickest < 0.3, "{quickest} s");
+}

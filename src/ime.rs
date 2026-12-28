@@ -152,6 +152,29 @@ mod imp {
         }
     }
 
+    /// Leave when Android destroys the activity (closed, or made again after a change of
+    /// theme). winit does not pass that on, and Android would wait for it for ever, with the
+    /// app frozen on the start screen. The next start is a new process.
+    pub fn leave_when_destroyed(app: winit::platform::android::activity::AndroidApp) {
+        std::thread::spawn(move || {
+            let Ok(vm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }) else { return };
+            let Ok(mut env) = vm.attach_current_thread_permanently() else { return };
+            let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                match env.call_method(&activity, "isDestroyed", "()Z", &[]).and_then(|v| v.z()) {
+                    Ok(false) => {}
+                    Ok(true) => crate::leave("the activity was destroyed"),
+                    Err(e) => {
+                        let _ = env.exception_clear();
+                        crate::android_log(&format!("Palco: isDestroyed failed: {e}"));
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
     fn load(app: &winit::platform::android::activity::AndroidApp) -> jni::errors::Result<Bridge> {
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM)? };
         let mut env = vm.attach_current_thread_permanently()?;
@@ -669,6 +692,8 @@ pub mod midi {
 
 #[cfg(target_os = "android")]
 pub use imp::invitation;
+#[cfg(target_os = "android")]
+pub use imp::leave_when_destroyed;
 
 #[cfg(test)]
 mod tests {
