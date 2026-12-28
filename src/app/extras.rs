@@ -269,7 +269,7 @@ impl PalcoApp {
             card(ui, |ui| {
                 ui.label(RichText::new(&m.title).size(16.0).strong());
                 ui.label(RichText::new(crate::tf!("Apagada em {}", format_date_time(item.deleted))).size(12.0).color(DARK_LABEL));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.add(egui::Button::new(RichText::new(tr("Restaurar")).color(Color32::BLACK)).fill(APP_COLOR)).clicked() {
                         restore = Some(i);
                     }

@@ -69,7 +69,7 @@ impl Drop for Folder {
 
 /// A PDF of `n` pages, each with its number.
 fn pdf(dir: &Path, name: &str, n: usize) -> PathBuf {
-    let songs: Vec<_> = (1..=n).map(|i| crate::pdfout::PrintSong { text: format!("Page {i}\n\n[C]Words of page {i}\n"), shift: 0, number: None }).collect();
+    let songs: Vec<_> = (1..=n).map(|i| crate::pdfout::PrintSong { sheets: Vec::new(), text: format!("Page {i}\n\n[C]Words of page {i}\n"), shift: 0, number: None }).collect();
     let p = dir.join(name);
     std::fs::write(&p, crate::pdfout::songs_pdf("x", &songs, None, Enharmonic::Auto)).unwrap();
     assert_eq!(crate::sheet::page_count(&p), n);
