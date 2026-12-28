@@ -1,0 +1,95 @@
+name: diag
+on:
+  push:
+    branches: [diag/android-start]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Android test image
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          # avdmanager and the emulator look in different folders unless told
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "system-images;android-34;google_apis;x86_64" "emulator"
+          echo no | avdmanager create avd --name test --device pixel_6 --package "system-images;android-34;google_apis;x86_64"
+          sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
+      - name: Build native libraries and test APKs
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: none
+        run: |
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export CC_x86_64_linux_android=x86_64-linux-android26-clang AR_x86_64_linux_android=llvm-ar
+          export CC_aarch64_linux_android=aarch64-linux-android26-clang AR_aarch64_linux_android=llvm-ar
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+          rustup target add x86_64-linux-android aarch64-linux-android
+          cargo build --locked --release --lib --target x86_64-linux-android
+          scripts/apk.sh x86_64
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apk
+          path: dist/beta/Palco-x86_64.apk
+          retention-days: 1
+  boot:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Install Android test image
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          # avdmanager and the emulator look in different folders unless told
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "system-images;android-34;google_apis;x86_64" "emulator"
+          echo no | avdmanager create avd --name test --device pixel_6 --package "system-images;android-34;google_apis;x86_64"
+          sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apk
+      - name: Start until it hangs
+        run: |
+          mkdir out
+          for round in 1 2 3 4 5; do
+            "$ANDROID_HOME/emulator/emulator" -avd test -wipe-data -no-window -no-audio -no-snapshot -no-boot-anim -memory 3072 -gpu swiftshader_indirect -no-metrics > out/emulator.log 2>&1 &
+            emulator=$!
+            until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 1; done
+            adb shell input keyevent 82
+            adb install Palco-x86_64.apk
+            adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity | grep Status
+            sleep 20
+            if adb logcat -d | grep -q "keyboard bridge ready"; then echo "round $round started"; else
+              echo "round $round HUNG"
+              adb root; sleep 3; adb wait-for-device
+              P=$(adb shell pidof com.tmalaca.palco)
+              adb shell debuggerd -b $P > out/native-$round.txt || true
+              adb shell debuggerd -j $P > out/java-$round.txt || true
+              adb logcat -d > out/logcat-$round.txt
+              grep -nE "^\"|#[0-9]+ " out/native-$round.txt | cut -c1-220 | head -150
+            fi
+            adb emu kill || true; wait $emulator || true
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: hang-${{ matrix.n }}
+          path: out
+          retention-days: 3
