@@ -5,7 +5,7 @@ use egui_kittest::Harness;
 
 /// The app with the example songs. Nothing is read or saved.
 pub(super) fn app() -> Harness<'static, PalcoApp> {
-    let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new() };
+    let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new(), unlocked: None };
     let mut h = Harness::builder().with_size(vec2(430.0, 900.0)).build_eframe(|cc| PalcoApp::new(cc, launch));
     h.run_steps(3);
     h

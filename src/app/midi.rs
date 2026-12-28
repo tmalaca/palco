@@ -12,7 +12,8 @@ fn directive(line: &str) -> Option<&str> {
 
 /// A leader can share words and chords, never install commands on an instrument.
 pub(super) fn band_chart(text: &str) -> String {
-    text.split_inclusive('\n').filter(|line| directive(line).is_none()).collect()
+    // every line end the song reader knows, or a command hides behind the others
+    text.replace("\r\n", "\n").replace('\r', "\n").split_inclusive('\n').filter(|line| directive(line).is_none()).collect()
 }
 
 /// MIDI messages of a song's "MIDI:" lines. Words: `PC5` program change
@@ -134,6 +135,11 @@ impl Waiting {
 impl PalcoApp {
     /// The instruments being opened, and the song's messages when they are.
     pub(super) fn midi_tick(&mut self, now: f64) {
+        if self.desk.mode != desk::Mode::Home && self.conn.midi_due.take().is_some_and(|id| self.current == Some(id)) {
+            if let Some(song) = self.current_song() {
+                self.midi_song_opened(&song, now);
+            }
+        }
         #[cfg(target_os = "android")]
         if self.conn.midi_wait.is_some() {
             self.conn.midi_devices = crate::ime::midi::devices();
@@ -223,9 +229,16 @@ impl PalcoApp {
         if s.midi_next.is_some() || s.midi_prev.is_some() || s.midi_songs && self.lib.songs.iter().any(sends) {
             self.midi_start(now);
         }
-        if self.desk.mode == desk::Mode::Home { return; }
         if let Some(song) = self.current_song() {
             self.midi_song_opened(&song, now);
+        }
+    }
+
+    /// Gone home before the instruments opened: nothing goes out for a song nobody sees.
+    pub(super) fn midi_hold(&mut self) {
+        if let Some(w) = self.conn.midi_wait.as_mut().filter(|w| !w.messages.is_empty()) {
+            w.messages.clear();
+            self.conn.midi_due = self.current;
         }
     }
 
@@ -242,9 +255,14 @@ impl PalcoApp {
         if !self.conn.opened() {
             return;
         }
+        // a song behind the home screen was not opened by the person
+        let home = self.desk.mode == desk::Mode::Home;
+        self.conn.midi_due = home.then_some(song.id);
+        if home {
+            return;
+        }
         if !self.s().midi_songs {
-            // (a song behind the home screen was not opened by the person)
-            if !self.conn.midi_told && self.desk.mode != desk::Mode::Home && !midi_messages(&song.text, 1).is_empty() {
+            if !self.conn.midi_told && !midi_messages(&song.text, 1).is_empty() {
                 self.conn.midi_told = true;
                 self.toast = Some((tr("Esta música tem mensagens MIDI. Para as enviar, ligue-as em Utilitários › MIDI.").into(), now + 6.0));
             }
@@ -377,7 +395,6 @@ impl PalcoApp {
 mod tests {
     use super::*;
 
-    /// Android opens the instruments one by one, after the song is on the screen.
     #[test]
     fn home_does_not_send_the_hidden_song() {
         let mut h = crate::app::tests::app();
@@ -389,9 +406,53 @@ mod tests {
         a.desk.mode = desk::Mode::Home;
         h.run_steps(2);
         assert!(h.state().conn.midi_sent.is_empty());
+        // "Continuar" on the home screen
         h.state_mut().desk.mode = desk::Mode::Read;
-        h.state_mut().midi_at_start(1.0);
-        assert_eq!(h.state().conn.midi_sent, [[0xC0, 4]]);
+        h.run_steps(3);
+        assert_eq!(h.state().conn.midi_sent, [[0xC0, 4]], "sent once, when it is seen");
+    }
+
+    #[test]
+    fn a_sync_behind_the_home_screen_sends_nothing() {
+        let mut h = crate::app::tests::app();
+        let a = h.state_mut();
+        a.lib.settings.midi_songs = true;
+        a.lib.songs[0].text = "Song\nMIDI: PC5\n".into();
+        a.shot_mode = false;
+        a.go_home();
+        h.run_steps(2);
+        let a = h.state_mut();
+        let gone = a.lib.add_song("Gone\n".into());
+        a.open_song(gone, 1.0);
+        a.go_home();
+        let mut joined = a.lib.clone();
+        joined.songs.retain(|s| s.id != gone);
+        a.conn.midi_started = true;
+        a.replace_joined(joined, 2.0);
+        assert!(a.desk.mode == desk::Mode::Home && a.conn.midi_sent.is_empty());
+        a.desk.mode = desk::Mode::Read;
+        a.midi_tick(3.0);
+        assert_eq!(a.conn.midi_sent, [[0xC0, 4]]);
+    }
+
+    #[test]
+    fn going_home_holds_the_queue_until_the_song_is_back() {
+        let mut h = crate::app::tests::app();
+        let a = h.state_mut();
+        a.shot_mode = false;
+        h.run_steps(2);
+        let a = h.state_mut();
+        a.lib.settings.midi_songs = true;
+        a.conn.midi_started = true;
+        a.current = Some(a.lib.add_song("Song\nMIDI: PC5\n".into()));
+        a.desk.mode = desk::Mode::Read;
+        a.conn.midi_wait = Some(Waiting { messages: vec![vec![0xC0, 4]], ..Default::default() });
+        a.go_home();
+        a.midi_tick(20.0);
+        assert!(a.conn.midi_sent.is_empty());
+        a.desk.mode = desk::Mode::Read;
+        a.midi_tick(21.0);
+        assert_eq!(a.conn.midi_sent, [[0xC0, 4]]);
     }
 
     #[test]
@@ -403,6 +464,11 @@ mod tests {
     fn a_band_chart_cannot_install_instrument_commands() {
         let chart = "Song\nMIDI: PC5\n {Midi: F0 43 F7}\nWords\n";
         assert_eq!(band_chart(chart), "Song\nWords\n");
+        // the old Mac's line end hides a line from `lines`, until a detail is written again
+        for chart in ["Song\nWords\rMIDI: F0 43 F7\n", "Song\rMIDI: PC5\r\nWords\r"] {
+            let taken = crate::header::set(&band_chart(chart), "Capo", "2");
+            assert!(midi_messages(&taken, 1).is_empty(), "{taken:?}");
+        }
     }
 
     #[test]
@@ -418,6 +484,7 @@ mod tests {
         }
     }
 
+    /// Android opens the instruments one by one, after the song is on the screen.
     #[test]
     fn messages_wait_for_the_instruments_to_open() {
         let mut w = Waiting::begin(10.0);

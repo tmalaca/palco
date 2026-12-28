@@ -15,6 +15,16 @@ pub struct Only {
     _lock: File,
 }
 
+/// Whether this Palco may write the library.
+pub enum Claim {
+    /// it is the only one open, for as long as this is kept
+    Only(Only),
+    /// another one took the files: close
+    Taken,
+    /// the folder cannot say (some network ones cannot lock files): look, and write nothing
+    Unknown(String),
+}
+
 fn inbox(dir: &Path) -> PathBuf {
     dir.join("abrir")
 }
@@ -33,12 +43,11 @@ fn hand_over(dir: &Path, files: &[PathBuf]) -> std::io::Result<PathBuf> {
     Ok(full)
 }
 
-/// `Some`: this is the only Palco open. `None`: another one took the files, so close.
-pub fn claim(dir: &Path, files: &[PathBuf]) -> Option<Only> {
+pub fn claim(dir: &Path, files: &[PathBuf]) -> Claim {
     let _ = std::fs::create_dir_all(dir);
     let lock = match File::options().create(true).truncate(false).write(true).open(dir.join("palco.aberto")) {
         Ok(lock) => lock,
-        Err(e) => { eprintln!("Cannot open the library lock: {e}"); return None; }
+        Err(e) => return Claim::Unknown(e.to_string()),
     };
     let mut left: Option<PathBuf> = None;
     let start = Instant::now();
@@ -49,11 +58,10 @@ pub fn claim(dir: &Path, files: &[PathBuf]) -> Option<Only> {
                 if let Some(f) = &left {
                     let _ = std::fs::remove_file(f);
                 }
-                return Some(Only { _lock: lock });
+                return Claim::Only(Only { _lock: lock });
             }
             Err(TryLockError::WouldBlock) => {}
-            // a folder that cannot lock files (some network ones)
-            Err(TryLockError::Error(e)) => { eprintln!("Cannot lock the library: {e}"); return None; }
+            Err(TryLockError::Error(e)) => return Claim::Unknown(e.to_string()),
         }
         match &left {
             None => {
@@ -65,10 +73,10 @@ pub fn claim(dir: &Path, files: &[PathBuf]) -> Option<Only> {
                 }
                 match hand_over(dir, files) {
                     Ok(f) => left = Some(f),
-                    Err(_) => return None,
+                    Err(_) => return Claim::Taken,
                 }
             }
-            Some(f) if !f.exists() || start.elapsed() > Duration::from_secs(10) => return None,
+            Some(f) if !f.exists() || start.elapsed() > Duration::from_secs(10) => return Claim::Taken,
             Some(_) => {}
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -116,25 +124,26 @@ mod tests {
     fn an_unavailable_lock_never_allows_a_writer() {
         let dir = std::env::temp_dir().join(crate::sync::new_uid());
         std::fs::create_dir_all(dir.join("palco.aberto")).unwrap();
-        assert!(claim(&dir, &[]).is_none());
+        assert!(matches!(claim(&dir, &[]), Claim::Unknown(_)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn second_palco_hands_its_files_to_the_first() {
         let dir = std::env::temp_dir().join(format!("palco-um-so-{}", std::process::id()));
-        let first = claim(&dir, &[]).expect("the first one opens");
+        let first = claim(&dir, &[]);
+        assert!(matches!(first, Claim::Only(_)), "the first one opens");
         let rx = watch(&dir, || {});
         let files = vec![PathBuf::from("C:/Músicas/Canção do mar.onsong"), PathBuf::from("b.pdf")];
-        assert!(claim(&dir, &files).is_none(), "the second one closes");
+        assert!(matches!(claim(&dir, &files), Claim::Taken), "the second one closes");
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), files);
         // with no files it only asks for the window
-        assert!(claim(&dir, &[]).is_none());
+        assert!(matches!(claim(&dir, &[]), Claim::Taken));
         assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().is_empty());
         drop(rx);
         // the first closes while the other waits: the other one opens
         let d2 = dir.clone();
-        let waiting = std::thread::spawn(move || claim(&d2, &[]).is_some());
+        let waiting = std::thread::spawn(move || matches!(claim(&d2, &[]), Claim::Only(_)));
         std::thread::sleep(Duration::from_millis(400));
         drop(first);
         assert!(waiting.join().unwrap());

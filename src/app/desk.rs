@@ -81,6 +81,7 @@ impl PalcoApp {
     }
     pub(super) fn go_home(&mut self) {
         self.desk.mode = Mode::Home;
+        self.midi_hold();
         self.desk.inspection = None;
         self.sheet.link_mode = false;
         self.sheet.link_first = None;

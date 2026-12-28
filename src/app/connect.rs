@@ -72,6 +72,8 @@ pub(crate) struct ConnState {
     #[cfg(not(target_os = "android"))]
     pub(super) midi_out: Vec<midir::MidiOutputConnection>,
     pub(super) midi_wait: Option<super::midi::Waiting>,
+    /// the song behind the home screen: it sends its messages when it is seen
+    pub(super) midi_due: Option<u64>,
     pub(super) midi_rx: Option<Receiver<Vec<u8>>>,
     /// what would have gone out
     #[cfg(test)]
@@ -271,6 +273,11 @@ impl PalcoApp {
             .songs
             .iter()
             .find(|s| s.text == st.text)
+            .or_else(|| {
+                // as it was kept here when it came from the leader
+                let chart = super::midi::band_chart(&st.text);
+                self.lib.songs.iter().find(|s| s.text == chart)
+            })
             .or_else(|| {
                 self.lib.songs.iter().find(|s| {
                     let m = self.meta_of(s); // kept: this runs at each step of a scroll
@@ -644,6 +651,19 @@ mod tests {
             app.follow(BandState { title: title.into(), text: format!("{title}\n"), ..Default::default() }, 0.0);
         }
         assert_eq!(app.lib.songs.len() - before, 300);
+    }
+
+    /// Stored without its MIDI lines, it is still the song the leader is on.
+    #[test]
+    fn a_song_taken_from_the_leader_is_known_again() {
+        let mut h = crate::app::tests::app();
+        let app = h.state_mut();
+        app.conn.take_songs = true;
+        let before = app.lib.songs.len();
+        for scroll in [0.0, 40.0, 80.0] {
+            app.follow(BandState { title: "Outro nome".into(), text: "MIDI: PC5\n\nla la\n".into(), scroll, ..Default::default() }, 0.0);
+        }
+        assert_eq!(app.lib.songs.len() - before, 1);
     }
 
     #[test]

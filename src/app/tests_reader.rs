@@ -690,7 +690,7 @@ fn what_is_chosen_survives_closing_the_app() {
     let dir = std::env::temp_dir().join(format!("palco-reader-{}", crate::sync::new_uid()));
     std::fs::create_dir_all(&dir).unwrap();
     let start = |dir: &Path| -> App {
-        let launch = Launch { data_dir: Some(dir.join("dados")), export_dir: Some(dir.join("copias")), login_file: None, screenshot: None, open: None, files: Vec::new() };
+        let launch = Launch { data_dir: Some(dir.join("dados")), export_dir: Some(dir.join("copias")), login_file: None, screenshot: None, open: None, files: Vec::new(), unlocked: None };
         let mut h = Harness::builder().with_size(vec2(430.0, 900.0)).build_eframe(|cc| PalcoApp::new(cc, launch));
         h.run_steps(3);
         h
@@ -727,7 +727,7 @@ fn what_is_chosen_survives_closing_the_app() {
 fn screens_to_look_at() {
     let long = "Uma canção de título comprido\nBanda Exemplo e Convidados\nKey: F#m\nTempo: 120\nTime: 4/4\nCapo: 2\nDuration: 3:20\n\nPrimeira Parte Instrumental:\n[F#m] [G]\n\nVerso 1:\n[C]Uma noite de [G]verão, misericordiosamente\n{c: Devagar, com o baixo a entrar só na segunda vez e a guitarra a fechar}\n[Am]e a guitarra à es[F]pera\n\nRefrão:\n[C]Canta [G]comigo\n\nVerso 2:\n[Am]De[F]pois\n";
     for (w, hh, n) in [(360., 780., "phone"), (1280., 800., "desk")] {
-        let mut h = Harness::builder().with_size(vec2(w, hh)).wgpu().build_eframe(|cc| PalcoApp::new(cc, Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new() }));
+        let mut h = Harness::builder().with_size(vec2(w, hh)).wgpu().build_eframe(|cc| PalcoApp::new(cc, Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new(), unlocked: None }));
         h.run_steps(3);
         open(&mut h, long);
         h.state_mut().lib.settings.capo_enabled = true;

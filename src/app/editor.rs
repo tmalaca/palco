@@ -162,17 +162,22 @@ impl PalcoApp {
                 self.panel = None;
             }
             if ui.button(tr("Cancelar")).clicked() {
-                self.retire_draft();
+                self.give_up_draft(now);
                 self.panel = None;
             }
         });
     }
 
+    /// The text goes to the library. `false`: there is none, or the disk took neither the
+    /// draft nor the library, and the person was told. The library in memory has it, so
+    /// leaving again works.
     pub(super) fn save_editor(&mut self, now: f64) -> bool {
         let text = self.editor_text.clone();
-        if text.trim().is_empty() || !self.flush_editor(now) {
+        if text.trim().is_empty() {
+            self.toast(tr("A música está vazia. Para sair sem guardar, toque em \"Cancelar\"."), now);
             return false;
         }
+        let kept = self.flush_editor(now);
         let had = self.lib.songs.len();
         let id = match &self.editor_song {
             Some((id, uid, base)) => self.lib.save_edit(*id, uid, base, text),
@@ -184,6 +189,13 @@ impl PalcoApp {
             self.open_song(id, now);
         }
         self.dirty = true;
+        self.hand_draft();
+        if !kept {
+            if let Err(e) = self.save_now() {
+                self.notice = Some(crate::tf!("Não consegui guardar no disco: {e}. O texto ainda está na app, que volta a tentar. Liberte espaço antes de a fechar."));
+                return false;
+            }
+        }
         self.toast(tr("Música guardada"), now);
         true
     }

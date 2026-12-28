@@ -37,10 +37,7 @@ impl PalcoApp {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        if !self.keep_draft(self.saved_at) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            return;
-        }
+        self.keep_draft(self.saved_at);
         if !self.dirty {
             return;
         }
@@ -56,7 +53,7 @@ impl PalcoApp {
 
     pub(super) fn save_before_leaving(&mut self) {
         // also what is in the editor
-        let kept = self.keep_draft(self.saved_at);
+        self.keep_draft(self.saved_at);
         // a recording under way is kept too
         self.rec_stop(self.saved_at);
         if self.dirty || self.conn.login_pending {
@@ -64,7 +61,7 @@ impl PalcoApp {
                 eprintln!("could not save the library: {e}");
             }
         }
-        if kept && !self.dirty {
+        if !self.dirty {
             self.panel = self.panel.filter(|p| *p != Panel::Editor); // it is in the library
             self.keep_draft_file(&egui::Context::default(), 0.0);
         }
@@ -88,7 +85,7 @@ impl PalcoApp {
             }
         }
         self.dirty = false;
-        if self.panel != Some(Panel::Editor) { self.retire_draft(); }
+        self.draft_saved();
         Ok(())
     }
 
@@ -149,9 +146,7 @@ impl PalcoApp {
             self.current = None;
             if let Some(id) = self.lib.songs.first().map(|s| s.id) {
                 // a sync does not take the person away from the home screen
-                let mode = self.desk.mode;
-                self.open_song(id, now);
-                self.desk.mode = mode;
+                self.show_song(id, now);
             }
         }
     }

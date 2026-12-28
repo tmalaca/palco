@@ -77,13 +77,16 @@ fn main() -> eframe::Result<()> {
     let data_dir = std::env::var_os("PALCO_DATA").map(PathBuf::from).or_else(|| dirs::data_dir().map(|d| d.join("com.tmalaca.palco")));
     // one Palco at a time: a second one hands its files to the one open, and closes
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let _only = match (&screenshot, &data_dir) {
+    let (_only, unlocked) = match (&screenshot, &data_dir) {
         (None, Some(d)) => match palco::single::claim(d, &files) {
-            Some(o) => Some(o),
-            None => return Ok(()),
+            palco::single::Claim::Only(o) => (Some(o), None),
+            palco::single::Claim::Taken => return Ok(()),
+            palco::single::Claim::Unknown(e) => (None, Some(e)),
         },
-        _ => None,
+        _ => (None, None),
     };
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let unlocked = None;
     let fixed = screenshot.is_some() || size.is_some();
     // checks draw a phone-sized window; on a computer the app opens wide
     let size = size.unwrap_or(if screenshot.is_some() { [430.0, 900.0] } else { [1280.0, 820.0] });
@@ -120,7 +123,7 @@ fn main() -> eframe::Result<()> {
         }));
     }
 
-    let r = palco::run(options, palco::Launch { data_dir, export_dir: None, login_file: None, screenshot, open, files });
+    let r = palco::run(options, palco::Launch { data_dir, export_dir: None, login_file: None, screenshot, open, files, unlocked });
     #[cfg(feature = "studio")]
     if r.is_ok() {
         palco::studio_engine::leave(0);

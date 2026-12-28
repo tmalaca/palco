@@ -26,9 +26,11 @@ pub fn previous_file(path: &Path) -> PathBuf {
     path.with_extension("anterior.json")
 }
 
-/// A previous library may predate a revocation that could not reach no_backup.
+/// A previous library may predate a revocation: what the person allowed is asked again. On
+/// Android the permissions are kept apart (ADR 0006), on a computer they are in the library.
 fn recovered(mut lib: Library, kept: Option<PathBuf>) -> Opened {
     lib.device_generation.clear();
+    lib.settings.allow_nothing();
     Opened::Recovered { lib: Box::new(lib), kept }
 }
 
@@ -157,7 +159,14 @@ pub fn save_apart(lib: &Library, path: &Path, login: &Path) -> std::io::Result<O
             }
         }
     }
-    save(&copy, path)?;
+    if let Err(e) = save(&copy, path) {
+        // The disk took neither file, and the old pair would allow again what was just taken
+        // back. The login is still in memory, and goes with the next save.
+        if kept.is_err() && previous.is_some_and(|old| old.allows_more_than(&account)) {
+            std::fs::remove_file(login)?;
+        }
+        return Err(e);
+    }
     // written by a version that kept the login in the library
     clean_backup(&previous_file(path))?;
     Ok(kept.err())
@@ -288,6 +297,27 @@ mod tests {
         assert_eq!(lib.songs[0].text, "Inteira\n");
     }
 
+    /// On a computer the permissions are in the library itself: the version before may still
+    /// have the ones the person took back.
+    #[test]
+    fn a_recovered_library_allows_nothing() {
+        let d = folder("allows");
+        let p = d.join("library.json");
+        let mut lib = with_song("Um\n");
+        (lib.settings.lan_serve, lib.settings.lan_code, lib.settings.lan_device) = (true, "old-code".into(), "this".into());
+        (lib.settings.midi_songs, lib.settings.midi_sysex) = (true, true);
+        save(&lib, &p).unwrap();
+        lib.settings.clear_lan();
+        save(&lib, &p).unwrap();
+        for corrupt in [true, false] {
+            if corrupt { std::fs::write(&p, "bad").unwrap() } else { std::fs::remove_file(&p).unwrap_or_default() }
+            let Opened::Recovered { lib, .. } = open(&p, &[]) else { panic!("not recovered") };
+            let s = &lib.settings;
+            assert!(!s.lan_serve && s.lan_code.is_empty() && !s.midi_songs && !s.midi_sysex);
+            assert_eq!((s.lan_device.as_str(), lib.songs[0].text.as_str()), ("this", "Um\n"));
+        }
+    }
+
     #[test]
     fn a_recovery_that_was_never_saved_is_recovered_again() {
         let d = folder("again");
@@ -360,6 +390,26 @@ mod tests {
             lib.restore_login(read_login(&login).unwrap());
             assert!(!lib.settings.lan_serve && !lib.settings.midi_songs && !lib.settings.midi_sysex);
         }
+    }
+
+    #[test]
+    fn a_revocation_no_file_could_take_still_holds() {
+        let d = folder("full");
+        let p = d.join("files/library.json");
+        let login = d.join("no_backup/login.json");
+        let mut lib = with_song("Um\n");
+        (lib.settings.lan_serve, lib.settings.lan_code, lib.settings.midi_sysex) = (true, "123456".into(), true);
+        assert!(save_apart(&lib, &p, &login).unwrap().is_none());
+        lib.settings.clear_lan();
+        for f in [&login, &p] {
+            std::fs::create_dir(f.with_extension("tmp")).unwrap();
+        }
+        assert!(save_apart(&lib, &p, &login).is_err());
+        let mut back = Library::load(&p).unwrap();
+        if let Some(kept) = read_login(&login) {
+            back.restore_login(kept);
+        }
+        assert!(!back.settings.lan_serve && back.settings.lan_code.is_empty() && !back.settings.midi_sysex);
     }
 
     #[test]

@@ -8,6 +8,9 @@ struct Draft {
     /// the song's id, uid and text when editing began; none for a new song
     song: Option<(u64, String, String)>,
     text: String,
+    /// the library had this text, but not yet on the disk
+    #[serde(default)]
+    handed: bool,
 }
 
 /// What of the editor's text is on the disk.
@@ -16,6 +19,10 @@ pub(crate) struct Kept {
     text: Option<String>,
     at: f64,
     failed: bool,
+    /// the library in memory has the editor's text; `save_now` puts it on the disk
+    handed: bool,
+    /// the file cannot be removed, and that was said
+    stuck: bool,
 }
 
 impl PalcoApp {
@@ -34,13 +41,49 @@ impl PalcoApp {
         true
     }
 
-    pub(super) fn retire_draft(&mut self) {
+    /// The text went to the library in memory: until that is saved, the draft is the only
+    /// copy on the disk.
+    pub(super) fn hand_draft(&mut self) {
+        self.draft_kept.handed = true;
+    }
+
+    /// The library is on the disk.
+    pub(super) fn draft_saved(&mut self) {
+        self.draft_kept.handed = false;
+        if self.panel != Some(Panel::Editor) {
+            self.retire_draft();
+        }
+    }
+
+    fn only_copy(&self) -> bool {
+        self.draft_kept.handed && self.dirty
+    }
+
+    /// "Cancelar" gives up what was written since the last save, and nothing before it.
+    pub(super) fn give_up_draft(&mut self, now: f64) {
+        if !self.only_copy() {
+            return self.retire_draft();
+        }
+        if let Some((_, _, handed)) = &self.editor_song {
+            self.editor_text.clone_from(handed);
+        }
+        if let Some(file) = self.draft_file().filter(|_| self.draft_kept.text.as_ref() != Some(&self.editor_text)) {
+            self.persist_draft(&file, now);
+        }
+    }
+
+    fn retire_draft(&mut self) {
         if self.draft_kept.text.is_none() { return; }
-        if let Some(file) = self.draft_file() {
-            match std::fs::remove_file(file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => self.notice = Some(crate::tf!("Não consegui remover o rascunho: {e}")),
-                _ => self.draft_kept = Kept::default(),
+        let Some(file) = self.draft_file() else { return };
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                // tried again at every frame, said once
+                if !self.draft_kept.stuck && self.notice.is_none() {
+                    self.draft_kept.stuck = true;
+                    self.notice = Some(crate::tf!("Não consegui remover o rascunho: {e}"));
+                }
             }
+            _ => self.draft_kept = Kept::default(),
         }
     }
 
@@ -54,7 +97,7 @@ impl PalcoApp {
             }
             return;
         }
-        if !self.draft_written() {
+        if !self.draft_written() && !self.only_copy() {
             self.retire_draft();
             return;
         }
@@ -84,7 +127,7 @@ impl PalcoApp {
     }
 
     fn persist_draft(&mut self, file: &std::path::Path, now: f64) {
-        let draft = Draft { song: self.editor_song.clone(), text: self.editor_text.clone() };
+        let draft = Draft { song: self.editor_song.clone(), text: self.editor_text.clone(), handed: self.draft_kept.handed };
         if let Err(e) = crate::storage::write_beside(&draft, file).and_then(|tmp| std::fs::rename(tmp, file)) {
             if !self.draft_kept.failed {
                 self.toast(crate::tf!("Não consegui guardar o rascunho: {e}"), now);
@@ -93,15 +136,15 @@ impl PalcoApp {
             self.draft_kept.at = now;
             return;
         }
-        self.draft_kept = Kept { text: Some(draft.text), at: now, failed: false };
+        self.draft_kept = Kept { text: Some(draft.text), at: now, failed: false, handed: draft.handed, stuck: false };
     }
 
     /// The app was killed with the editor open: what was being written goes to the library.
     pub(super) fn recover_draft(&mut self) {
         let Some(bytes) = self.draft_file().and_then(|f| std::fs::read(f).ok()) else { return };
-        let Ok(Draft { song, text }) = serde_json::from_slice(&bytes) else { return };
+        let Ok(Draft { song, text, handed }) = serde_json::from_slice(&bytes) else { return };
         self.draft_kept.text = Some(text.clone()); // taken away after the next save
-        let untouched = song.as_ref().is_some_and(|s| s.2 == text);
+        let untouched = !handed && song.as_ref().is_some_and(|s| s.2 == text);
         let saved = match &song {
             Some((_, uid, _)) => {
                 let current = crate::names::current(&self.lib.renamed, uid);

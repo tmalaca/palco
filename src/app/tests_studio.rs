@@ -327,7 +327,7 @@ fn pictures() {
             h.run_steps(4);
             h.render().unwrap().save(dir.join(format!("studio-{w}-{n}.png"))).unwrap();
         };
-        let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new() };
+        let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new(), unlocked: None };
         let mut h: H = Harness::builder().with_size(vec2(w, hgt)).wgpu().build_eframe(|cc| PalcoApp::new(cc, launch));
         h.state_mut().open_studio(None);
         shot(&mut h, "start");

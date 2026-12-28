@@ -32,7 +32,7 @@ impl Drop for Folder {
 
 /// The app as the person starts it, with its folders inside `d`.
 fn start(d: &Folder, open: Option<&str>, size: egui::Vec2) -> App {
-    let launch = Launch { data_dir: Some(d.0.join("dados")), export_dir: Some(d.export()), login_file: None, screenshot: None, open: open.map(Into::into), files: Vec::new() };
+    let launch = Launch { data_dir: Some(d.0.join("dados")), export_dir: Some(d.export()), login_file: None, screenshot: None, open: open.map(Into::into), files: Vec::new(), unlocked: None };
     let mut h = Harness::builder().with_size(size).build_eframe(|cc| PalcoApp::new(cc, launch));
     h.run_steps(4);
     h
@@ -200,6 +200,122 @@ fn closing_the_window_keeps_the_song_being_written() {
     assert!(Library::load(&d.library()).unwrap().songs.iter().any(|s| s.text.contains("por acabar")));
 }
 
+/// Ask for the window to close: is it held open?
+fn held_open(h: &mut App) -> bool {
+    let id = h.input().viewport_id;
+    h.input_mut().viewports.entry(id).or_default().events.push(egui::ViewportEvent::Close);
+    h.run_steps(1);
+    let held = h.output().viewport_output[&id].commands.contains(&ViewportCommand::CancelClose);
+    h.input_mut().viewports.entry(id).or_default().events.clear();
+    h.run_steps(2);
+    held
+}
+
+/// The draft fits on the disk and the library does not: the draft is the only copy left.
+#[test]
+fn a_refused_close_keeps_what_was_being_written() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), DESKTOP);
+    h.state_mut().ask_language = false;
+    h.run_steps(8);
+    h.state_mut().begin_edit(None);
+    h.state_mut().editor_text = "Escrita à pressa\n".into();
+    let blocked = d.library().with_extension("tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(held_open(&mut h), "the window stays");
+    h.run_steps(4);
+    assert!(d.library().with_file_name("rascunho.json").is_file());
+    killed(h);
+    std::fs::remove_dir(blocked).unwrap();
+    let h = start(&d, None, DESKTOP);
+    assert!(h.state().lib.songs.iter().any(|s| s.text == "Escrita à pressa\n"));
+}
+
+/// The draft cannot be written and the library can: leaving saves the text there.
+#[test]
+fn leaving_saves_the_text_whatever_happens_to_the_draft() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), DESKTOP);
+    h.state_mut().ask_language = false;
+    h.run_steps(8);
+    h.state_mut().begin_edit(None);
+    h.state_mut().editor_text = "Sem rascunho\n".into();
+    std::fs::create_dir(d.library().with_file_name("rascunho.tmp")).unwrap();
+    close(h);
+    assert!(Library::load(&d.library()).unwrap().songs.iter().any(|s| s.text == "Sem rascunho\n"));
+}
+
+#[test]
+fn a_draft_that_cannot_be_removed_is_said_once() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), PHONE);
+    tap(&mut h, "Português");
+    let a = h.state_mut();
+    a.begin_edit(None);
+    a.editor_text = "Uma\n".into();
+    a.keep_draft_file(&egui::Context::default(), 2.0);
+    // held by another program: a folder with something in it is not removed either
+    let draft = d.library().with_file_name("rascunho.json");
+    std::fs::remove_file(&draft).unwrap();
+    std::fs::create_dir_all(draft.join("x")).unwrap();
+    a.panel = None;
+    a.dirty = false;
+    h.run_steps(2);
+    assert!(h.state_mut().notice.take().is_some());
+    h.run_steps(3);
+    assert_eq!(h.state().notice, None);
+}
+
+/// A folder that cannot lock files: the songs are there, and nothing is written.
+#[test]
+fn a_library_nobody_can_lock_is_only_looked_at() {
+    let d = Folder::new();
+    let mut mine = Library::default();
+    mine.add_song("Minha\n".into());
+    mine.settings.lan_serve = true;
+    std::fs::create_dir_all(d.library().parent().unwrap()).unwrap();
+    crate::storage::save(&mine, &d.library()).unwrap();
+    let before = std::fs::read(d.library()).unwrap();
+    let launch = Launch { data_dir: Some(d.0.join("dados")), export_dir: Some(d.export()), login_file: None, screenshot: None, open: None, files: Vec::new(), unlocked: Some("no locks".into()) };
+    let mut h = Harness::builder().with_size(DESKTOP).build_eframe(|cc| PalcoApp::new(cc, launch));
+    h.run_steps(4);
+    let a = h.state_mut();
+    assert_eq!(a.lib.songs[0].text, "Minha\n");
+    assert!(a.notice.as_ref().is_some_and(|n| n.contains("no locks")) && !a.lib.settings.lan_serve);
+    a.lib.songs[0].text = "Outra\n".into();
+    a.dirty = true;
+    h.run_steps(8);
+    close(h);
+    assert_eq!(std::fs::read(d.library()).unwrap(), before);
+}
+
+/// beta.1 kept what each computer had seen with the songs. Without it, the next sync would
+/// take a song changed only on this tablet for one changed on both sides.
+#[test]
+fn an_update_from_beta_1_keeps_what_was_seen_but_no_permission() {
+    for (private_file, seen) in [(true, 1), (false, 0)] {
+        let d = Folder::new();
+        std::fs::create_dir_all(d.library().parent().unwrap()).unwrap();
+        let mut old = Library::seeded();
+        old.lan_bases.insert("computador".into(), Default::default());
+        (old.settings.lan_serve, old.settings.lan_code, old.settings.midi_songs) = (true, "123456".into(), true);
+        crate::storage::save(&old, &d.library()).unwrap();
+        let login = d.0.join("login.json");
+        if private_file {
+            std::fs::write(&login, r#"{"url":"","pass":""}"#).unwrap();
+        }
+        for _ in 0..2 {
+            let launch = Launch { data_dir: Some(d.0.join("dados")), export_dir: Some(d.export()), login_file: Some(login.clone()), screenshot: None, open: None, files: Vec::new(), unlocked: None };
+            let mut h = Harness::builder().with_size(PHONE).build_eframe(|cc| PalcoApp::new(cc, launch));
+            h.run_steps(8);
+            let lib = &h.state().lib;
+            assert_eq!(lib.lan_bases.len(), seen);
+            assert!(!lib.settings.lan_serve && lib.settings.lan_code.is_empty() && !lib.settings.midi_songs);
+            close(h);
+        }
+    }
+}
+
 #[test]
 fn a_library_that_cannot_be_saved_holds_the_window_and_says_why() {
     let d = Folder::new();
@@ -210,18 +326,9 @@ fn a_library_that_cannot_be_saved_holds_the_window_and_says_why() {
     std::fs::create_dir(d.library().with_extension("tmp")).unwrap();
     h.state_mut().lib.songs[0].notes = "nova".into();
     h.state_mut().dirty = true;
-    let ask = |h: &mut App| {
-        let id = h.input().viewport_id;
-        h.input_mut().viewports.entry(id).or_default().events.push(egui::ViewportEvent::Close);
-        h.run_steps(1);
-        let held = h.output().viewport_output[&id].commands.contains(&ViewportCommand::CancelClose);
-        h.input_mut().viewports.entry(id).or_default().events.clear();
-        h.run_steps(2);
-        held
-    };
-    assert!(ask(&mut h), "the window stays");
+    assert!(held_open(&mut h), "the window stays");
     assert!(h.state().notice.as_ref().is_some_and(|n| n.contains("biblioteca") || n.contains("library")), "{:?}", h.state().notice);
-    assert!(!ask(&mut h), "closing again closes");
+    assert!(!held_open(&mut h), "closing again closes");
     // and once the disk is back, nothing is in the way
     std::fs::remove_dir(d.library().with_extension("tmp")).unwrap();
     h.run_steps(40);
@@ -252,7 +359,7 @@ fn every_screen_name_opens_with_no_songs_at_all() {
     // names in the README, on an empty library: only the pictures' mode, so no device is touched
     for open in "songs sets style playback tuner diagrams tones trash history flow restore web drawing folder folderpick bandset groups artist files band midi cloud replace usage cavaquinho solfege profiles lyricsonly chordsonly sectioncolors tunerguitar stage stage2 page2 fitpage".split(' ') {
         for size in [PHONE, DESKTOP] {
-            let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: Some(open.into()), files: Vec::new() };
+            let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: Some(open.into()), files: Vec::new(), unlocked: None };
             let mut h: App = Harness::builder().with_size(size).build_eframe(|cc| PalcoApp::new(cc, launch));
             h.run_steps(2);
             let a = h.state_mut();
@@ -1057,10 +1164,10 @@ fn a_file_given_to_a_second_palco_opens_in_the_first() {
     let file = d.0.join("Canção nova.cho");
     std::fs::write(&file, "{title: Canção nova}\n\n[C]la\n").unwrap();
     let data = d.0.join("dados");
-    let first = crate::single::claim(&data, &[]).unwrap();
+    let first = crate::single::claim(&data, &[]);
     let mut h = start(&d, None, PHONE);
     let (dir, files) = (data.clone(), vec![file]);
-    let second = std::thread::spawn(move || crate::single::claim(&dir, &files).is_none());
+    let second = std::thread::spawn(move || matches!(crate::single::claim(&dir, &files), crate::single::Claim::Taken));
     for _ in 0..100 {
         std::thread::sleep(std::time::Duration::from_millis(50));
         h.run_steps(1);
@@ -1180,7 +1287,7 @@ fn pictures_of_the_library() {
     std::fs::create_dir_all(&dir).unwrap();
     for (size, s) in [(PHONE, "phone"), (DESKTOP, "desktop")] {
         for shot in ["library", "menu", "set", "folder", "pick", "organizer", "trash", "history", "usage", "profiles", "replace", "restore", "editor", "versions", "delete", "sets", "empty", "language"] {
-            let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new() };
+            let launch = Launch { data_dir: None, export_dir: None, login_file: None, screenshot: Some("unused.png".into()), open: None, files: Vec::new(), unlocked: None };
             let mut h: App = Harness::builder().with_size(size).wgpu().build_eframe(|cc| PalcoApp::new(cc, launch));
             crate::i18n::set_language(crate::i18n::PORTUGUESE);
             let a = h.state_mut();
@@ -1401,13 +1508,20 @@ fn failed_draft_flush_blocks_back_and_preserves_the_last_copy() {
     a.keep_draft_file(&ctx, 2.0);
     a.editor_text = "Last version\n".into();
     let blocked = d.library().with_file_name("rascunho.tmp");
-    std::fs::create_dir(&blocked).unwrap();
+    let library = d.library().with_extension("tmp");
+    for p in [&blocked, &library] {
+        std::fs::create_dir(p).unwrap();
+    }
+    // neither the draft nor the library: it stays and says why, once
     assert!(a.back(&ctx, 2.1));
-    assert!(a.panel == Some(Panel::Editor));
+    assert!(a.panel == Some(Panel::Editor) && a.notice.take().is_some());
     assert!(d.library().with_file_name("rascunho.json").is_file());
-    std::fs::remove_dir(blocked).unwrap();
     assert!(a.back(&ctx, 2.2));
-    assert!(a.panel.is_none());
+    assert!(a.panel.is_none() && a.dirty, "still to be saved");
+    for p in [&blocked, &library] {
+        std::fs::remove_dir(p).unwrap();
+    }
+    a.save_now().unwrap();
     killed(h);
     let h = start(&d, None, PHONE);
     assert!(h.state().lib.songs.iter().any(|s| s.text == "Last version\n"));

@@ -115,7 +115,7 @@ jobs:
           adb shell cmd overlay enable com.android.internal.display.cutout.emulation.corner
           drawn android.png
           adb shell pidof com.tmalaca.palco
-          # Reproduce the configuration change that used to hang NativeActivity.onDestroy.
+          # A display change like the one that made the activity again, and hung its onDestroy.
           sleep 4
           drawn overlay.png
           adb shell cmd overlay disable com.android.internal.display.cutout.emulation.corner
@@ -128,6 +128,16 @@ jobs:
           sleep 4
           adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
           drawn reopen.png
+          # Destroyed before its first picture: the next start must not wait for that one.
+          for n in 1 2 3; do
+            adb shell am force-stop com.tmalaca.palco
+            adb shell am start -n com.tmalaca.palco/android.app.NativeActivity
+            task=$(adb shell am stack list | sed -n 's/.*taskId=\([0-9]*\).*com\.tmalaca\.palco.*/\1/p' | sed -n '1p')
+            test -n "$task"
+            adb shell am stack remove "$task"
+            adb shell am start -n com.tmalaca.palco/android.app.NativeActivity
+            drawn "early-$n.png"
+          done
           for n in 1 2 3 4 5; do
             adb shell am force-stop com.tmalaca.palco
             adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
@@ -146,6 +156,7 @@ jobs:
             overlay.png
             restored.png
             reopen.png
+            early-*.png
             restart-*.png
             invitation.png
             emulator.log

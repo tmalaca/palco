@@ -211,7 +211,7 @@ impl PalcoApp {
             }
             self.studio.open = false;
         }
-        if !self.keep_draft(now) { return; }
+        self.keep_draft(now);
         if self.panel == Some(Panel::Editor) {
             self.panel = None;
         }
@@ -231,6 +231,7 @@ impl PalcoApp {
 
     /// What is being written is saved before something else takes its place.
     /// Nothing written, nothing saved: the song may have changed by sync meanwhile.
+    /// `false`: it is only in memory, and the person was told (see `save_editor`).
     pub(super) fn keep_draft(&mut self, now: f64) -> bool {
         self.panel != Some(Panel::Editor) || !self.draft_written() || self.editor_text.trim().is_empty() || self.save_editor(now)
     }
@@ -262,7 +263,7 @@ impl PalcoApp {
     pub(super) fn bring_in(&mut self, files: &[PathBuf], now: f64) {
         #[cfg(feature = "studio")]
         if let Some(p) = files.iter().find(|p| crate::sheet::kind_of(p) == FileKind::Audio).cloned() {
-            if !self.keep_draft(now) { return; }
+            self.keep_draft(now);
             // the charts that came with it are not left behind
             let charts: Vec<PathBuf> = files.iter().filter(|f| crate::sheet::kind_of(f) != FileKind::Audio).cloned().collect();
             if !charts.is_empty() {
@@ -278,7 +279,7 @@ impl PalcoApp {
 
     /// Use picked files. `moved`: the files are our own copies (Android) and may be moved.
     pub(super) fn handle_picked(&mut self, purpose: PickFor, paths: &[PathBuf], moved: bool, now: f64) {
-        if !self.keep_draft(now) { return; }
+        self.keep_draft(now);
         let dir = self.files_dir();
         let mut msgs = Vec::new();
         let mut info = Vec::new();

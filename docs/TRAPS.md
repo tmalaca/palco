@@ -39,3 +39,5 @@ Add a line whenever something non-obvious costs time.
 | The emulator of CI sometimes leaves the app's first picture empty ("Status: timeout", its own launcher does not answer either) | Run the `android` job again; twice in a row is a fault of the app |
 | Two lists matched with `find` inside a loop (songs and set items of an imported file) take minutes with a small file made on purpose | A `HashMap`, and each group taken out once (`onsong_within`) |
 | A sandbox can reject every loopback bind with PermissionDenied. Searching for another port forever stalls the suite | Retry only AddrInUse and report the original error for anything else. Run network tests in CI |
+| Text handed to the library in memory is not saved yet: removing the draft at that moment loses it if the disk refuses the library | The draft goes only after `save_now` succeeds (`hand_draft` and `draft_saved` in `app/draft.rs`) |
+| `str::lines` and `split('\n')` do not end a line at a lone `\r`, but `song::parse` does: a filter by lines lets the hidden one through | Turn `\r\n` and `\r` into `\n` before filtering text from another device |

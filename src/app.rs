@@ -431,6 +431,11 @@ impl PalcoApp {
 
     fn open_song(&mut self, id: u64, now: f64) {
         if self.desk.mode == desk::Mode::Home { self.desk.mode=desk::Mode::Read; }
+        self.show_song(id, now);
+    }
+
+    /// The song of the screen, or of the one behind the home screen.
+    fn show_song(&mut self, id: u64, now: f64) {
         // coming back from the next song lands on this one's last page
         let back = self.page == usize::MAX;
         self.page = if back { usize::MAX - 1 } else { 0 };

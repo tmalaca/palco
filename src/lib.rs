@@ -61,6 +61,8 @@ pub struct Launch {
     pub open: Option<String>,
     /// Files to open at start (double-clicked, or "open with").
     pub files: Vec<PathBuf>,
+    /// Why nobody can tell whether another Palco is writing the library: open it, save nothing.
+    pub unlocked: Option<String>,
 }
 
 #[cfg(target_os = "android")]
@@ -151,7 +153,7 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
         android_app: Some(android),
         ..Default::default()
     };
-    if let Err(e) = run(options, Launch { data_dir, export_dir: None, login_file, screenshot: None, open: None, files: Vec::new() }) {
+    if let Err(e) = run(options, Launch { data_dir, export_dir: None, login_file, screenshot: None, open: None, files: Vec::new(), unlocked: None }) {
         android_log(&format!("Palco could not start: {e}"));
     }
     // the event loop cannot be made twice in one process: the next start needs a new one

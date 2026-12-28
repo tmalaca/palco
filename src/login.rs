@@ -26,6 +26,19 @@ struct Device {
     bases: std::collections::BTreeMap<String, crate::lan::Base>,
 }
 
+impl Device {
+    /// Something allowed here is no longer allowed in `now`.
+    fn allows_more_than(&self, now: &Device) -> bool {
+        self.serve && !(now.serve && now.code == self.code) || self.songs && !now.songs || self.sysex && !now.sysex
+    }
+}
+
+impl Login {
+    pub(crate) fn allows_more_than(&self, now: &Login) -> bool {
+        self.device.allows_more_than(&now.device)
+    }
+}
+
 impl Settings {
     /// Forget the cloud account.
     pub(crate) fn clear_login(&mut self) {
@@ -49,6 +62,12 @@ impl Settings {
     /// sending MIDI.
     pub(crate) fn clear_lan(&mut self) {
         self.copy_lan(&Settings::default());
+    }
+
+    /// Take back every permission, and stay the device the others already know.
+    pub(crate) fn allow_nothing(&mut self) {
+        (self.lan_serve, self.midi_songs, self.midi_sysex) = (false, false, false);
+        self.lan_code.clear();
     }
 
     /// Allow the same as `from`.
@@ -150,6 +169,9 @@ impl Library {
     /// Put back a login kept apart: only for the server it was written for, and never over
     /// one that is already here.
     pub fn restore_login(&mut self, login: Login) {
+        // Up to beta.1 this file had only the login, and the rest was with the songs. What each
+        // computer had seen goes on being true of them; the permissions may be of another device.
+        let earlier = login.generation.is_empty();
         let d = if !login.generation.is_empty() && login.generation == self.device_generation {
             login.device
         } else {
@@ -161,7 +183,9 @@ impl Library {
         self.settings.lan_last = d.last;
         self.settings.midi_songs = d.songs;
         self.settings.midi_sysex = d.sysex;
-        self.lan_bases = d.bases;
+        if !earlier {
+            self.lan_bases = d.bases;
+        }
         self.restore_password(login.url, login.pass);
     }
 

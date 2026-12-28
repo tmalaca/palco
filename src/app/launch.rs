@@ -5,9 +5,18 @@ use super::*;
 impl PalcoApp {
     /// The library to start with, the file to save it in (none: do not save) and what the
     /// person must be told about it.
-    pub(super) fn open_library(file: Option<PathBuf>, export_dir: Option<&std::path::Path>) -> (Library, Option<PathBuf>, Option<String>) {
+    pub(super) fn open_library(file: Option<PathBuf>, export_dir: Option<&std::path::Path>, unlocked: Option<&str>) -> (Library, Option<PathBuf>, Option<String>) {
         use crate::storage::Opened;
         let Some(path) = file else { return (Library::seeded(), None, None) };
+        if let Some(e) = unlocked {
+            // another Palco may be writing it: only to look at
+            let mut lib = Library::load(&path).or_else(|| Library::load(&crate::storage::previous_file(&path))).unwrap_or_else(Library::seeded);
+            lib.upgrade();
+            (lib.settings.cloud_auto, lib.settings.lan_serve) = (false, false);
+            crate::i18n::set_language(lib.settings.language);
+            let msg = crate::tf!("Não consegui confirmar que este é o único Palco aberto ({e}). Pode ver as músicas, mas nada do que fizer agora será guardado.");
+            return (lib, None, Some(msg));
+        }
         let backup = export_dir.map(|d| d.join(BACKUP_FILE));
         // older versions wrote the cloud password in them
         for name in [BACKUP_FILE, "palco-antes-de-restaurar.json", "palco-antes-da-nuvem.json", "palco-antes-de-sincronizar.json"] {
@@ -86,13 +95,13 @@ impl PalcoApp {
         } else {
             launch.export_dir.clone().or_else(|| dirs::document_dir().map(|d| d.join("Palco Beta"))).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
         };
-        let (mut lib, data_file, notice) = Self::open_library(data_file, export_dir.as_deref());
+        let (mut lib, data_file, notice) = Self::open_library(data_file, export_dir.as_deref(), launch.unlocked.as_deref());
         if let Some(file) = launch.login_file.as_deref() {
             // Old backups can contain permissions from another device. Trust only no_backup.
             lib.settings.clear_lan();
-            lib.lan_bases.clear();
-            if let Some(login) = crate::storage::read_login(file) {
-                lib.restore_login(login);
+            match crate::storage::read_login(file) {
+                Some(login) => lib.restore_login(login),
+                None => lib.lan_bases.clear(),
             }
         }
         let dirty = data_file.is_some();
