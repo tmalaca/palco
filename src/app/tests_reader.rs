@@ -457,6 +457,32 @@ fn going_back_to_the_same_song_in_a_set_lands_on_its_last_page() {
 }
 
 #[test]
+fn going_back_to_the_same_sheet_music_in_a_set_lands_on_its_last_page() {
+    let mut h = app();
+    open(&mut h, &long());
+    let a = h.state_mut();
+    let dir = std::env::temp_dir().join(format!("palco-twice-{}", crate::sync::new_uid()));
+    a.files_dir = Some(dir.clone());
+    let (_, pdf) = a.make_pdf(None).unwrap();
+    let id = a.lib.add_song("Pauta\n".into());
+    for name in ["a", "b", "c"] {
+        a.lib.attach_copy(id, &pdf, name, &dir).unwrap();
+    }
+    a.lib.song_mut(id).unwrap().sheet = true;
+    let si = a.lib.push_set("Bis", false, vec![id, id]);
+    a.active_set = Some(si);
+    a.set_pos = 1;
+    a.open_song(id, 0.);
+    h.run_steps(3);
+    key(&mut h, Key::PageUp);
+    h.run_steps(2);
+    let a = h.state();
+    assert!(a.page_count >= 3);
+    assert_eq!((a.set_pos, a.page), (0, a.page_count - 1));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_drawing_is_made_on_the_page_it_is_shown_on() {
     let mut h = app();
     open(&mut h, &long());

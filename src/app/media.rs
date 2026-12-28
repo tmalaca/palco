@@ -444,10 +444,10 @@ impl PalcoApp {
         } else if self.page > 0 {
             self.page = self.page.saturating_sub(step);
         } else {
-            let before = self.current;
+            let before = (self.current, self.set_pos);
             self.page = usize::MAX;
             self.step_song(-1, now);
-            if self.current == before {
+            if (self.current, self.set_pos) == before {
                 self.page = 0;
             }
         }
