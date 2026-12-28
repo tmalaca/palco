@@ -42,6 +42,7 @@ fn main() -> eframe::Result<()> {
                     match m {
                         palco::studio_engine::Msg::Step(s, f) => eprint!("\r{:>3.0}% {s}            ", f * 100.0),
                         palco::studio_engine::Msg::Card(c) => eprintln!("\ron: {}", c.as_deref().unwrap_or("processor")),
+                        palco::studio_engine::Msg::Cut(c) => eprintln!("\r{c}"),
                         palco::studio_engine::Msg::Done(r) => match *r {
                             Ok(a) => {
                                 eprintln!("\n{:.0} s; tempo {} meter {} key {} chorus found {}", t.elapsed().as_secs_f32(), a.tempo, a.meter, palco::studio::key_name(a.key), a.chorus_found);

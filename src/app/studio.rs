@@ -87,6 +87,8 @@ pub(crate) struct StudioState {
     placing: Option<String>,
     /// the check left with "Voltar": the chart it began with, and as the person left it
     placed: Option<(String, String)>,
+    /// the recording being analysed is cut short: said when the result is shown
+    cut: Option<String>,
 }
 
 impl StudioState {
@@ -391,6 +393,7 @@ impl PalcoApp {
         self.studio.cancel = Some(cancel);
         self.studio.started = now;
         self.studio.progress = 0.0;
+        self.studio.cut = None;
         self.studio.step = "A preparar…";
         self.studio.error = None;
     }
@@ -466,6 +469,7 @@ impl PalcoApp {
                         self.studio.progress = p;
                     }
                     Msg::Card(c) => self.studio.card = Some(c),
+                    Msg::Cut(c) => self.studio.cut = Some(c),
                     Msg::Done(r) => fin = Some(*r),
                 }
             }
@@ -473,7 +477,10 @@ impl PalcoApp {
                 self.studio.job = None;
                 self.studio.cancel = None;
                 match r {
-                    Ok(a) => self.studio_show(a),
+                    Ok(a) => {
+                        self.studio_show(a);
+                        self.studio.note = self.studio.cut.take();
+                    }
                     Err(e) => self.studio.error = Some(e),
                 }
             }

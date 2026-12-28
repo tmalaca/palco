@@ -136,13 +136,42 @@ pub fn download_models(dir: PathBuf, cancel: Arc<AtomicBool>) -> Receiver<Result
 
 /// A whole file as stereo at 44.1 kHz.
 pub fn decode(path: &Path) -> Result<(Vec<f32>, Vec<f32>), String> {
-    let (mut src, _) = crate::player::open_source(path, RATE)?;
+    decode_whole(path).map(|(l, r, _)| (l, r))
+}
+
+/// The same, and how many seconds the file says it has (0 = it does not say).
+fn decode_whole(path: &Path) -> Result<(Vec<f32>, Vec<f32>, f32), String> {
+    let (mut src, says) = crate::player::open_source(path, RATE)?;
     let mut frames: Vec<[f32; 2]> = Vec::new();
     while src.next(&mut frames).is_some() {}
     if frames.is_empty() {
         return Err(tr("sem som no ficheiro").into());
     }
-    Ok((frames.iter().map(|f| f[0]).collect(), frames.iter().map(|f| f[1]).collect()))
+    Ok((frames.iter().map(|f| f[0]).collect(), frames.iter().map(|f| f[1]).collect(), says))
+}
+
+/// Seconds of music needed to hear a tempo, a key and chords.
+const SHORTEST: f32 = 5.0;
+
+/// The recording to analyse, and what to tell the person when it is cut short.
+#[allow(clippy::type_complexity)]
+fn read_song(path: &Path) -> Result<(Vec<f32>, Vec<f32>, Option<String>), String> {
+    let (l, r, says) = decode_whole(path)?;
+    if l.iter().chain(&r).all(|v| v.abs() < 0.002) {
+        return Err(tr("sem som no ficheiro").into());
+    }
+    let secs = l.len() as f32 / RATE as f32;
+    if secs < SHORTEST {
+        return Err(crate::tf!("a gravação é curta demais: são precisos pelo menos {} segundos", SHORTEST));
+    }
+    // (an MP3 does not always say how long it is: the length is then a guess)
+    let guess = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
+    let cut = (!guess && says - secs > (0.02 * says).max(2.0)).then(|| {
+        let time = |t: f32| format!("{}:{:02}", t.round() as u32 / 60, t.round() as u32 % 60);
+        let (has, all) = (time(secs), time(says));
+        crate::tf!("Este ficheiro está cortado: tem {has} dos {all} que devia ter. Só essa parte foi analisada.")
+    });
+    Ok((l, r, cut))
 }
 
 /// 16-bit stereo WAV.
@@ -738,6 +767,8 @@ pub enum Msg {
     Step(&'static str, f32),
     /// what it works on: the graphics card's name, or None for the processor
     Card(Option<String>),
+    /// the file is cut short: what to tell the person
+    Cut(String),
     Done(Box<Result<Analysis, String>>),
 }
 
@@ -754,6 +785,28 @@ pub fn start(path: PathBuf, opts: Options, cancel: Arc<AtomicBool>) -> Receiver<
     rx
 }
 
+/// The words sung in `voice` (at `RATE`), with Whisper on a thread of its own.
+fn write_words(voice: &[f32], opts: &Options, cancel: &Arc<AtomicBool>, step: &dyn Fn(&'static str, f32)) -> Result<Vec<Word>, String> {
+    let v16 = studio::resample_mono(voice, RATE, 16_000);
+    let (ptx, prx) = channel();
+    let model = opts.models.join(MODELS[1].0);
+    let lang = opts.language.clone();
+    let c2 = cancel.clone();
+    let relisten = !opts.lyrics_known;
+    let handle = std::thread::spawn(move || transcribe(&model, &v16, lang.as_deref(), relisten, c2, ptx));
+    // (whisper keeps its progress callback, so the channel never closes: poll)
+    while !handle.is_finished() {
+        if let Ok(p) = prx.recv_timeout(std::time::Duration::from_millis(200)) {
+            step("A escrever a letra…", 0.4 + 0.5 * p);
+        }
+    }
+    let words = handle.join().map_err(|_| "whisper".to_string())??;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(tr("Cancelado").into());
+    }
+    Ok(words)
+}
+
 fn run(path: &Path, opts: &Options, cancel: &Arc<AtomicBool>, tx: &Sender<Msg>) -> Result<Analysis, String> {
     // PALCO_TIMES=1: how long each stage takes, on the terminal
     let t0 = std::time::Instant::now();
@@ -768,7 +821,10 @@ fn run(path: &Path, opts: &Options, cancel: &Arc<AtomicBool>, tx: &Sender<Msg>) 
     };
     step("A ler o ficheiro…", 0.01);
     let _ = tx.send(Msg::Card(card_name()));
-    let (l, r) = decode(path)?;
+    let (l, r, cut) = read_song(path)?;
+    if let Some(c) = cut {
+        let _ = tx.send(Msg::Cut(c));
+    }
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16);
     step("A separar a voz…", 0.03);
     let voice_model = opts.models.join(MODELS[0].0);
@@ -793,29 +849,8 @@ fn run(path: &Path, opts: &Options, cancel: &Arc<AtomicBool>, tx: &Sender<Msg>) 
         write_wav(out, &bl, &br, RATE)?;
     }
     step("A escrever a letra…", 0.4);
-    let v16 = studio::resample_mono(&voice, RATE, 16_000);
-    let (ptx, prx) = channel();
-    let model = opts.models.join(MODELS[1].0);
-    let lang = opts.language.clone();
-    let c2 = cancel.clone();
-    let relisten = !opts.lyrics_known;
-    let handle = std::thread::spawn(move || transcribe(&model, &v16, lang.as_deref(), relisten, c2, ptx));
-    // (whisper keeps its progress callback, so the channel never closes: poll)
-    while !handle.is_finished() {
-        if let Ok(p) = prx.recv_timeout(std::time::Duration::from_millis(200)) {
-            step("A escrever a letra…", 0.4 + 0.5 * p);
-        }
-    }
-    let mut words = handle.join().map_err(|_| "whisper".to_string())??;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(tr("Cancelado").into());
-    }
-    // words where nobody sings are the model imagining things
-    let lv = studio::levels(&voice, RATE);
-    words.retain(|w| {
-        let (a, b) = ((w.start / studio::PEAK_DT) as usize, ((w.end / studio::PEAK_DT) as usize + 1).min(lv.len()));
-        a < b && lv[a..b].iter().cloned().fold(0.0, f32::max) > 0.12
-    });
+    let words = if studio::somebody_sings(&mix, &voice) { write_words(&voice, opts, cancel, &step)? } else { Vec::new() };
+    let words = studio::sung_words(words, &studio::levels(&voice, RATE));
     // for checking the analysis without the models: PALCO_STUDIO_DUMP=folder
     if let Some(dir) = std::env::var_os("PALCO_STUDIO_DUMP").map(PathBuf::from) {
         let _ = std::fs::create_dir_all(&dir);
@@ -964,6 +999,28 @@ pub fn fetch_link(url: String, out_dir: PathBuf, cancel: Arc<AtomicBool>) -> Rec
 #[cfg(test)]
 mod voiced_tests {
     use super::*;
+
+    #[test]
+    fn a_recording_with_nothing_to_hear_says_so() {
+        let d = std::env::temp_dir().join(format!("palco-read-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&d).unwrap();
+        let tone = |secs: usize, amp: f32| (0..secs * RATE as usize).map(|i| (i as f32 * 0.05).sin() * amp).collect::<Vec<f32>>();
+        let file = |n: &str, x: &[f32]| {
+            write_wav(&d.join(n), x, x, RATE).unwrap();
+            d.join(n)
+        };
+        assert_eq!(read_song(&file("silent.wav", &tone(8, 0.0))).err(), Some(tr("sem som no ficheiro").to_string()));
+        assert!(read_song(&file("two.wav", &tone(2, 0.5))).err().is_some_and(|e| e.contains('5')));
+        let whole = file("whole.wav", &tone(20, 0.5));
+        assert_eq!(read_song(&whole).unwrap().2, None);
+        // a copy that stopped half way: what is there, and a word about it
+        let b = std::fs::read(&whole).unwrap();
+        std::fs::write(d.join("cut.wav"), &b[..b.len() / 2 + 3]).unwrap();
+        let (l, _, cut) = read_song(&d.join("cut.wav")).unwrap();
+        assert!((l.len() as f32 / RATE as f32 - 10.0).abs() < 0.2);
+        assert!(cut.as_deref().is_some_and(|c| c.contains("0:10") && c.contains("0:20")), "{cut:?}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn the_real_graphics_card_comes_first() {

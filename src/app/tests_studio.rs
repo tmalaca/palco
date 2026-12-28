@@ -68,6 +68,17 @@ fn leaving_in_the_middle_stops_the_work_for_good() {
 }
 
 #[test]
+fn a_file_cut_short_is_said_with_the_result() {
+    let mut h = app();
+    let (tx, _) = running(&mut h, "/x/a.wav");
+    tx.send(Msg::Cut("cortado: 0:20 de 2:15".into())).unwrap();
+    tx.send(Msg::Done(Box::new(Ok(example())))).unwrap();
+    h.run_steps(3);
+    assert!(h.state().studio.result.is_some());
+    h.get_by_label_contains("cortado: 0:20 de 2:15");
+}
+
+#[test]
 fn a_link_that_arrives_late_does_not_change_the_recording_being_analysed() {
     let mut h = app();
     let (ltx, lrx) = channel();
