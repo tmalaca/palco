@@ -38,7 +38,7 @@ impl PalcoApp {
             self.zoom_menu = None;
         } else if let Some(panel) = self.panel {
             if panel == Panel::Editor {
-                self.save_editor(now);
+                self.keep_draft(now);
             }
             self.panel = None;
         } else if self.set_pick {
@@ -75,6 +75,7 @@ impl PalcoApp {
         }
         if ctx.wants_keyboard_input() || self.panel.is_some() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.keep_draft(now);
                 self.panel = None;
             }
             return;

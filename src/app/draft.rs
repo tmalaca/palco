@@ -1,0 +1,72 @@
+//! What is being written in the editor, kept on the disk every second beside the library, so
+//! that it survives the app being killed (Android ends the ones left behind without a word).
+
+use super::*;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Draft {
+    /// the song's id, uid and text when editing began; none for a new song
+    song: Option<(u64, String, String)>,
+    text: String,
+}
+
+/// What of the editor's text is on the disk.
+#[derive(Default)]
+pub(crate) struct Kept {
+    text: Option<String>,
+    at: f64,
+}
+
+impl PalcoApp {
+    fn draft_file(&self) -> Option<PathBuf> {
+        self.data_file.as_ref().map(|p| p.with_file_name("rascunho.json"))
+    }
+
+    /// Every frame, and after the last save: keep what is being written, and take the draft
+    /// away once the library has it or it was given up.
+    pub(super) fn keep_draft_file(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(file) = self.draft_file() else { return };
+        if self.panel != Some(Panel::Editor) {
+            if !self.dirty && self.draft_kept.text.is_some() {
+                let _ = std::fs::remove_file(file);
+                self.draft_kept = Kept::default();
+            }
+            return;
+        }
+        if self.draft_kept.text.as_ref() == Some(&self.editor_text) || (self.draft_kept.text.is_none() && !self.draft_written()) {
+            return;
+        }
+        let wait = self.draft_kept.at + 1.0 - now;
+        if self.draft_kept.text.is_some() && wait > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            return;
+        }
+        let draft = Draft { song: self.editor_song.clone(), text: self.editor_text.clone() };
+        // a disk that refuses is said when the library is saved
+        if let Err(e) = crate::storage::write_beside(&draft, &file).and_then(|tmp| std::fs::rename(tmp, &file)) {
+            eprintln!("could not keep the draft: {e}");
+        }
+        self.draft_kept = Kept { text: Some(draft.text), at: now };
+    }
+
+    /// The app was killed with the editor open: what was being written goes to the library.
+    pub(super) fn recover_draft(&mut self) {
+        let Some(bytes) = self.draft_file().and_then(|f| std::fs::read(f).ok()) else { return };
+        let Ok(Draft { song, text }) = serde_json::from_slice(&bytes) else { return };
+        self.draft_kept.text = Some(text.clone()); // taken away after the next save
+        let untouched = song.as_ref().is_some_and(|s| s.2 == text);
+        if text.trim().is_empty() || untouched || self.lib.songs.iter().any(|s| s.text == text) {
+            return;
+        }
+        let id = match song {
+            Some((id, uid, base)) => self.lib.save_edit(id, &uid, &base, text),
+            None => self.lib.add_song(text),
+        };
+        self.lib.last_song = Some(id);
+        self.dirty = true;
+        crate::i18n::set_language(self.lib.settings.language);
+        let title = self.lib.song(id).map(library::song_title).unwrap_or_default();
+        let msg = crate::tf!("A app fechou enquanto escrevia \"{title}\". O que estava escrito foi guardado.");
+        self.notice = Some(self.notice.take().map_or(msg.clone(), |n| format!("{n}\n\n{msg}")));
+    }
+}

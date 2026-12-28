@@ -161,7 +161,7 @@ pub fn save_backup(lib: &Library, path: &Path) -> std::io::Result<()> {
 }
 
 /// Write the whole file under a temporary name and wait for it to reach the disk.
-fn write_beside(what: &impl serde::Serialize, path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn write_beside(what: &impl serde::Serialize, path: &Path) -> std::io::Result<PathBuf> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

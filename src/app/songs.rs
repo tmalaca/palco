@@ -55,7 +55,6 @@ impl PalcoApp {
                 draw_import(ui.painter(), imp.center(), Color32::WHITE);
                 if ui.interact(imp, Id::new("browse_import"), Sense::click()).on_hover_text(tr("Importar")).clicked() {
                     self.panel = Some(Panel::Import);
-                    self.import_text.clear();
                 }
                 let body = Rect::from_min_max(pos2(l.left(), hr.bottom()), pos2(l.right(), fr.top()));
                 ui.painter().rect_filled(body, CornerRadius::ZERO, LIST_ROW);
@@ -165,7 +164,6 @@ impl PalcoApp {
                 let addr = Rect::from_min_size(pos2(hr.right() - 134.0, hr.top()), vec2(50.0, head_h));
                 if icon_text_button(ui, addr, "+", 28.0, Id::new("songs_add")).clicked() {
                     self.panel = Some(Panel::Import);
-                    self.import_text.clear();
                     close = true;
                 }
             }
@@ -190,7 +188,6 @@ impl PalcoApp {
                 let add = Rect::from_min_size(pos2(fr.right() - 56.0, fr.top()), vec2(56.0, foot_h));
                 if icon_text_button(ui, add, "+", 28.0, Id::new("songs_add")).on_hover_text(tr("Nova música")).clicked() {
                     self.panel = Some(Panel::Import);
-                    self.import_text.clear();
                 }
             }
             let body = Rect::from_min_max(pos2(right.left(), hr.bottom()), pos2(right.right(), fr.top()));

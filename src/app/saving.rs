@@ -11,6 +11,8 @@ impl PalcoApp {
             self.lib.last_set = playing;
             self.dirty = true;
         }
+        self.hold_unsaved(ctx);
+        self.keep_draft_file(ctx, now);
         if !self.dirty {
             return;
         }
@@ -29,11 +31,37 @@ impl PalcoApp {
         self.weekly_backup(now);
     }
 
+    /// The window is being closed: if the library cannot be saved, it stays open and says so.
+    /// Closed again with that on the screen, it closes.
+    fn hold_unsaved(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        self.keep_draft(0.0);
+        if !self.dirty {
+            return;
+        }
+        if let Err(e) = self.save_now() {
+            self.save_failed = true;
+            let msg = crate::tf!("Não consegui guardar a biblioteca: {e}. Se fechar agora, perde as últimas alterações. Para sair mesmo assim, feche outra vez.");
+            if self.notice.as_ref() != Some(&msg) {
+                self.notice = Some(msg);
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
+        }
+    }
+
     pub(super) fn save_before_leaving(&mut self) {
+        // also what is in the editor
+        self.keep_draft(0.0);
         if self.dirty || self.conn.login_pending {
             if let Err(e) = self.save_now() {
                 eprintln!("could not save the library: {e}");
             }
+        }
+        if !self.dirty {
+            self.panel = self.panel.filter(|p| *p != Panel::Editor); // it is in the library
+            self.keep_draft_file(&egui::Context::default(), 0.0);
         }
     }
 

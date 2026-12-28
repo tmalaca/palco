@@ -404,6 +404,21 @@ pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize, width: f32
     }
 }
 
+/// A button for what cannot be undone: the first touch asks, with `sure` in the place of the
+/// label, and another within five seconds does it. `draw` makes the button with that text.
+pub fn asks_first(ui: &mut Ui, id: Id, label: &str, sure: &str, draw: impl FnOnce(&mut Ui, &str) -> egui::Response) -> bool {
+    let now = ui.input(|i| i.time);
+    let left = ui.data(|d| d.get_temp::<f64>(id)).map_or(0.0, |t| t + 5.0 - now);
+    let clicked = draw(ui, if left > 0.0 { sure } else { label }).clicked();
+    if left > 0.0 {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+    if clicked {
+        ui.data_mut(|d| if left > 0.0 { d.remove::<f64>(id) } else { d.insert_temp(id, now) });
+    }
+    clicked && left > 0.0
+}
+
 /// A song row: its key on a lit tile, title, artist, and a star for favourites.
 pub fn song_row(ui: &mut Ui, title: &str, sub: &str, key: Option<&str>, fav: bool, selected: bool, number: Option<usize>) -> egui::Response {
     let w = ui.available_width();

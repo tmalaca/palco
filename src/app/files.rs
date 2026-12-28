@@ -234,13 +234,17 @@ impl PalcoApp {
 
     /// What is being written is saved before something else takes its place.
     /// Nothing written, nothing saved: the song may have changed by sync meanwhile.
-    fn keep_draft(&mut self, now: f64) {
-        let written = match &self.editor_song {
+    pub(super) fn keep_draft(&mut self, now: f64) {
+        if self.panel == Some(Panel::Editor) && self.draft_written() {
+            self.save_editor(now);
+        }
+    }
+
+    /// The editor has something the library does not.
+    pub(super) fn draft_written(&self) -> bool {
+        match &self.editor_song {
             Some((_, _, base)) => self.editor_text != *base,
             None => self.editor_text != tr(library::NEW_SONG_TEMPLATE),
-        };
-        if self.panel == Some(Panel::Editor) && written {
-            self.save_editor(now);
         }
     }
 

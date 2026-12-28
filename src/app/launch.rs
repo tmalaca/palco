@@ -217,7 +217,7 @@ impl PalcoApp {
             tone_gain: 0.5,
             tone_error: None,
             history_tab: 0,
-            confirm_clear_history: false,
+            draft_kept: Default::default(),
             flow_song: None,
             flow_text: String::new(),
             drawing: false,
@@ -235,6 +235,7 @@ impl PalcoApp {
             web_preview: String::new(),
             web_one_tap: false,
         };
+        app.recover_draft();
         let first = app.lib.last_song.filter(|id| app.lib.song(*id).is_some()).or(app.lib.songs.first().map(|s| s.id));
         if let Some(id) = first {
             app.open_song(id, 0.0);

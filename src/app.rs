@@ -8,6 +8,7 @@ mod bars;
 mod chordmove;
 mod connect;
 mod desk;
+mod draft;
 mod editor;
 mod extras;
 mod files;
@@ -38,6 +39,8 @@ use bars::{PILL_H, PILL_W};
 use turning::Autoscroll;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_library;
 
 use crate::i18n::tr;
 use crate::library::{self, ChordPosition, Library, SongSet, SortBy};
@@ -239,7 +242,7 @@ pub struct PalcoApp {
     tone_gain: f32,
     tone_error: Option<String>,
     history_tab: usize,
-    confirm_clear_history: bool,
+    draft_kept: draft::Kept,
     flow_song: Option<u64>,
     flow_text: String,
     drawing: bool,

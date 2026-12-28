@@ -334,13 +334,9 @@ impl PalcoApp {
                 ui.ctx().copy_text(t);
                 self.toast(tr("Relatório copiado"), now);
             }
-            let label = if self.confirm_clear_history { tr("Tem a certeza? Apagar") } else { tr("Limpar histórico") };
-            if ui.button(label).clicked() {
-                if self.confirm_clear_history {
-                    self.lib.history.clear();
-                    self.dirty = true;
-                }
-                self.confirm_clear_history = !self.confirm_clear_history;
+            if asks_first(ui, Id::new("clear-history"), tr("Limpar histórico"), tr("Tem a certeza? Apagar"), |ui, t| ui.button(t)) {
+                self.lib.history.clear();
+                self.dirty = true;
             }
         });
         if let Some(id) = open {
