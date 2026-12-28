@@ -111,13 +111,13 @@ fn fetch_direct(url: &str, seconds: u64) -> Result<String, FetchError> {
     Ok(page_text(body))
 }
 
-/// A page as text: UTF-8, or the older Latin-1 some sites still send.
+/// A page as text: UTF-8, or the older Windows-1252 some sites still send.
 fn page_text(body: Vec<u8>) -> String {
     match String::from_utf8(body) {
         Ok(s) => s,
         // cut in the middle of the last letter (a page that is too big)
         Err(e) if e.utf8_error().error_len().is_none() => String::from_utf8_lossy(e.as_bytes()).into_owned(),
-        Err(e) => e.as_bytes().iter().map(|&b| b as char).collect(),
+        Err(e) => crate::importer::windows_text(e.as_bytes()),
     }
 }
 
@@ -143,7 +143,8 @@ fn fetch_like_browser(url: &str) -> Option<String> {
     curl
         // -q: no options from a file; --globoff: "[1-9]" in an address is not a range
         .args(["-q", "--globoff", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-filesize", &MAX_BYTES.to_string()])
-        .args(["-sSL", "--compressed", "--max-time", "25", "-A", UA, "-H", "Accept-Language: pt-PT,pt;q=0.9,en;q=0.8", "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "--", url]);
+        // (--fail: the page that says "refused" is no page)
+        .args(["--fail", "-sSL", "--compressed", "--max-time", "25", "-A", UA, "-H", "Accept-Language: pt-PT,pt;q=0.9,en;q=0.8", "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "--", url]);
     page_from(curl).filter(|b| !b.contains("<H1>Access Denied</H1>"))
 }
 
@@ -349,30 +350,6 @@ fn strip_tags(html: &str) -> String {
     decode_entities(&out)
 }
 
-/// "[Intro] E A" -> "[Intro]" on its own line, then the chords. A line that
-/// starts with a chord ("[E]Lembra…") stays as it is.
-fn headings_apart(text: &str) -> String {
-    let mut body = String::new();
-    for line in text.lines() {
-        let t = line.trim_start();
-        if t.starts_with('[') {
-            if let Some(end) = t.find(']') {
-                let rest = t[end + 1..].trim();
-                if !rest.is_empty() && song::parse_chord(&t[1..end]).is_none() {
-                    body.push_str(&t[..=end]);
-                    body.push('\n');
-                    body.push_str(rest);
-                    body.push('\n');
-                    continue;
-                }
-            }
-        }
-        body.push_str(line);
-        body.push('\n');
-    }
-    body
-}
-
 /// A chart the person copied from a page that refuses apps, with the title and
 /// artist of the search result it came from (both may be empty).
 pub fn pasted_to_song(text: &str, title: &str, artist: &str) -> String {
@@ -392,7 +369,7 @@ pub fn pasted_to_song(text: &str, title: &str, artist: &str) -> String {
         }
     }
     let title = if title.trim().is_empty() { tr("Sem título") } else { title };
-    finish(&headings_apart(&lines.join("\n")), title, artist, &key, 0)
+    finish(&crate::overlyrics::headings_apart(&lines.join("\n")), title, artist, &key, 0)
 }
 
 /// Cifra Club page: the chart is a `<pre data-chord-content="true">` block
@@ -403,7 +380,7 @@ pub fn cifraclub_to_song(html: &str) -> Option<String> {
     let open_end = start + html[start..].find('>')? + 1;
     let close = open_end + html[open_end..].find("</pre>")?;
     let inner = html[open_end..close].replace("</div>", "");
-    let body = headings_apart(&strip_tags(&inner).replace('\u{200b}', ""));
+    let body = crate::overlyrics::headings_apart(&strip_tags(&inner).replace('\u{200b}', ""));
     let page = page_title(html);
     let mut parts = page.split(" - ");
     let title = parts.next().unwrap_or(tr("Sem título")).trim().to_string();

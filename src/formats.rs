@@ -4,7 +4,7 @@
 //! comments); OpenSong also shares sets "with their songs" (set bundles).
 
 use crate::library::{Library, SongSet};
-use crate::song::{self, Song};
+use crate::song::{self, Block, Song};
 use serde::{Deserialize, Serialize};
 
 /// Does this text look like an OpenSong song file?
@@ -13,7 +13,7 @@ pub fn is_opensong(t: &str) -> bool {
     head.contains("<song") && t.contains("<lyrics")
 }
 
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {
@@ -120,7 +120,7 @@ pub fn opensong_to_text(xml: &str) -> Option<String> {
     }
     out.push('\n');
     let mut body = String::new();
-    for line in lyrics.lines() {
+    for line in verses_apart(&lyrics).lines() {
         let l = line.trim_end();
         if let Some(code) = l.trim_start().strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
             if !body.is_empty() && !body.ends_with("\n\n") {
@@ -132,17 +132,58 @@ pub fn opensong_to_text(xml: &str) -> Option<String> {
         } else if let Some(ch) = l.strip_prefix('.') {
             body += ch;
             body.push('\n');
+        } else if l.starts_with("---") || l.starts_with("-!!") {
+            // a new page or column in print
         } else if l.trim().is_empty() {
             body.push('\n');
         } else {
-            // " lyric" (or a line without the space); "_" and "|" are OpenSong marks
-            let t = l.strip_prefix(' ').unwrap_or(l).replace(['_', '|'], "");
-            body += t.trim_end();
+            // " lyric" (or a line without the space)
+            body += l.strip_prefix(' ').unwrap_or(l);
             body.push('\n');
         }
     }
-    out += &crate::overlyrics::convert_chords_over_lyrics(&body);
+    // "_" (room for a chord) and "|" (a new line on the slide) are OpenSong marks: they go
+    // once each chord is over its letter
+    let placed = crate::overlyrics::convert_chords_over_lyrics(&body);
+    let (mut in_chord, mut last) = (false, ' ');
+    out.extend(placed.chars().filter(|&c| {
+        in_chord = c == '[' || in_chord && last != ']';
+        last = c;
+        in_chord || !matches!(c, '_' | '|')
+    }));
     Some(out.trim_end().to_string() + "\n")
+}
+
+/// OpenSong may write the verses of a tune together, each line with the number of its
+/// verse ("1Amazing grace", "2'Twas grace"): one part for each, with the chords of both.
+fn verses_apart(lyrics: &str) -> String {
+    let number = |l: &str| l.chars().next().filter(char::is_ascii_digit);
+    let mut out = String::new();
+    let mut part: Vec<&str> = Vec::new();
+    let mut end = |part: &mut Vec<&str>| {
+        let numbers: std::collections::BTreeSet<char> = part.iter().filter_map(|l| number(l)).collect();
+        let head = part.first().and_then(|l| l.trim().strip_prefix('[')).and_then(|l| l.strip_suffix(']'));
+        match head.filter(|h| !numbers.is_empty() && !h.ends_with(|c: char| c.is_ascii_digit())) {
+            Some(h) => {
+                for n in numbers {
+                    out += &format!("[{h}{n}]\n");
+                    for l in part[1..].iter().filter(|l| number(l).is_none_or(|x| x == n)) {
+                        out += &if number(l).is_some() { format!(" {}\n", &l[1..]) } else { format!("{l}\n") };
+                    }
+                }
+            }
+            None => part.iter().for_each(|l| out += &format!("{l}\n")),
+        }
+        part.clear();
+    };
+    for l in lyrics.lines() {
+        if l.trim_start().starts_with('[') {
+            end(&mut part);
+        }
+        part.push(l);
+    }
+    end(&mut part);
+    out
 }
 
 /// Text from any song file: OpenSong XML, ChordPro/OnSong (kept), or chords
@@ -153,8 +194,33 @@ pub fn import_text(t: &str) -> String {
             return s;
         }
     }
-    let t = if t.contains('[') || t.contains('{') { t.to_string() } else { crate::overlyrics::convert_chords_over_lyrics(t) };
+    let mut t = named_key(&t.replace("\r\n", "\n").replace('\r', "\n"));
+    let inline = t.split('[').skip(1).filter_map(|r| r.split(']').next()).any(|c| song::parse_chord(c).is_some());
+    // ("[Intro] Am F" and "[Verse 1]" are common above chords written over the words. A lone
+    // "A" or "E" is a word in Portuguese, unless other lines are surely chords)
+    if !inline && t.lines().any(|l| !matches!(l.trim(), "A" | "E") && crate::overlyrics::is_noted_chord_line(l)) {
+        t = crate::overlyrics::convert_chords_over_lyrics(&crate::overlyrics::headings_apart(&t));
+    }
     t.trim().to_string() + "\n"
+}
+
+/// Chord sites in Portuguese and Spanish write the key as "Tom: G" above the chart.
+fn named_key(t: &str) -> String {
+    if t.lines().any(|l| song::meta_line(l.trim()).is_some_and(|(k, _)| k == "key")) {
+        return t.to_string();
+    }
+    let mut found = false;
+    let line = |l: &str| {
+        let key = l.trim().split_once(':').filter(|(k, _)| ["tom", "tono", "tonalidade", "tonalidad"].contains(&k.trim().to_lowercase().as_str())).map(|(_, v)| v.trim());
+        match key.filter(|k| !found && k.len() <= 5 && song::parse_chord(k).is_some()) {
+            Some(k) => {
+                found = true;
+                format!("Key: {k}")
+            }
+            None => l.to_string(),
+        }
+    };
+    t.split('\n').map(line).collect::<Vec<_>>().join("\n")
 }
 
 // ------------------------------------------------------------ set package
@@ -197,6 +263,12 @@ pub fn read_bundle(t: &str) -> Option<Library> {
     }
     let b: Bundle = serde_json::from_str(t).ok()?;
     Some(Library { songs: b.songs, sets: vec![b.set], ..Default::default() })
+}
+
+/// Do two sets have the same songs, in the same order and keys?
+pub fn same_set(la: &Library, a: &SongSet, lb: &Library, b: &SongSet) -> bool {
+    let played = |l: &Library, s: &SongSet| s.songs.iter().filter_map(|id| Some((l.song(*id)?.text.clone(), s.keys.get(id).copied()))).collect::<Vec<_>>();
+    played(la, a) == played(lb, b)
 }
 
 // ------------------------------------------------------------ find and replace
@@ -243,10 +315,10 @@ pub fn body_start(text: &str) -> usize {
             n == 0
         } else if directive {
             !["{c", "{so", "{start_of"].iter().any(|d| t.starts_with(d)) || t.starts_with("{capo")
-        } else if t.contains('[') || t.ends_with(':') {
-            false
         } else if song::meta_line(t).is_some() {
             true
+        } else if t.contains('[') || t.ends_with(':') {
+            false
         } else {
             names += 1;
             names <= 2 && (names == 1 || song::section_heading(t, true).is_none())
@@ -275,7 +347,7 @@ pub(crate) fn counted_chords(line: &str) -> Option<String> {
     if counts.is_empty() || only_counts(first) || !song::is_chord_line(&chords.join(" ")) {
         return None;
     }
-    Some(line.split_whitespace().map(|w| if only_counts(w) { w.to_string() } else { format!("[{w}]") }).collect::<Vec<_>>().join(" "))
+    Some(line.split_whitespace().map(|w| if only_counts(w) { w.to_string() } else { crate::overlyrics::marks_apart(0, w).iter().map(|(_, c)| format!("[{c}]")).collect::<Vec<_>>().join(" ") }).collect::<Vec<_>>().join(" "))
 }
 
 /// The chart as chord sites show it (Cifra Club and the like): "Tom: X",
@@ -283,53 +355,51 @@ pub(crate) fn counted_chords(line: &str) -> Option<String> {
 /// words, each over its letter. The title and artist are left out (those
 /// sites ask for them in their own boxes).
 pub fn to_chords_over_lyrics(text: &str) -> String {
-    let key = song::parse(text).meta.key;
+    let song = song::parse(text);
     let mut out: Vec<String> = Vec::new();
-    if let Some(k) = key.filter(|k| !k.trim().is_empty()) {
+    if let Some(k) = song.meta.key.filter(|k| !k.trim().is_empty()) {
         out.push(format!("Tom: {}", k.trim()));
         out.push(String::new());
     }
-    for l in text.lines().skip(body_start(text)).skip_while(|l| l.trim().is_empty()) {
-        let t = l.trim();
-        // ChordPro's own marks mean nothing there
-        if t.starts_with('{') && t.ends_with('}') {
-            continue;
-        }
-        if t.ends_with(':') && !t.contains('[') && t.len() <= 40 {
-            out.push(format!("[{}]", t.trim_end_matches(':').trim()));
-            continue;
-        }
-        if !t.contains('[') {
-            out.push(l.trim_end().to_string());
-            continue;
-        }
-        // words without the chords, and each chord at its letter
-        let mut words = String::new();
-        let mut at: Vec<(usize, String)> = Vec::new();
-        let mut rest = l;
-        while let Some(a) = rest.find('[') {
-            let Some(b) = rest[a..].find(']') else { break };
-            words += &rest[..a];
-            at.push((words.chars().count(), rest[a + 1..a + b].to_string()));
-            rest = &rest[a + b + 1..];
-        }
-        words += rest;
-        if only_counts(&words) && !words.trim().is_empty() {
-            // "x4" stays right after the chords it repeats
-            out.push(l.replace(['[', ']'], "").trim().to_string());
-            continue;
-        }
-        let mut chords = String::new();
+    // each chord at its column; one too close to the last moves right, one space after it
+    let row = |at: &[(usize, String)]| {
+        let mut row = String::new();
         for (i, c) in at {
-            let n = chords.chars().count();
-            // a chord too close to the last one moves right, one space after it
-            let col = if n == 0 { i } else { i.max(n + 1) };
-            chords += &" ".repeat(col - n);
-            chords += &c;
+            let n = row.chars().count();
+            row += &" ".repeat(if n == 0 { *i } else { (*i).max(n + 1) } - n);
+            row += c;
         }
-        out.push(chords.trim_end().to_string());
-        if !words.trim().is_empty() {
-            out.push(words.trim_end().to_string());
+        row
+    };
+    for b in &song.blocks {
+        match b {
+            Block::Section(name) => out.push(format!("[{name}]")),
+            Block::Comment(c) => out.push(format!("({c})")),
+            Block::Blank => out.push(String::new()),
+            Block::Tab(t) => {
+                if !t.chords.is_empty() {
+                    out.push(row(&t.chords));
+                }
+                out.extend(t.lines.iter().cloned());
+            }
+            // "x4" stays right after the chords it repeats
+            Block::Line(l) if l.only_marks() => {
+                let words = l.segs.iter().flat_map(|(c, t)| c.as_deref().into_iter().chain(t.split_whitespace()));
+                out.push(words.collect::<Vec<_>>().join(" "));
+            }
+            Block::Line(l) => {
+                let (mut words, mut at) = (String::new(), Vec::new());
+                for (c, t) in &l.segs {
+                    at.extend(c.as_ref().map(|c| (words.chars().count(), c.clone())));
+                    words += t;
+                }
+                if !at.is_empty() {
+                    out.push(row(&at));
+                }
+                if !words.trim().is_empty() {
+                    out.push(words.trim_end().to_string());
+                }
+            }
         }
     }
     let mut s = out.join("\n");

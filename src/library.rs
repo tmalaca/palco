@@ -781,7 +781,10 @@ impl Library {
                 .iter()
                 .filter_map(|t| {
                     let want = norm(t);
-                    // the songs just brought in first, then any song with that title
+                    // by the name of its file (OpenSong's way), then the songs just brought in, then any with that title
+                    if let Some(id) = imp.files.iter().find(|(_, f)| norm(f) == want).and_then(|(i, _)| ids.get(*i)) {
+                        return Some(*id);
+                    }
                     let found = |id: &u64| self.song(*id).map(|s| norm(&song::parse(&s.text).meta.title) == want).unwrap_or(false);
                     ids.iter().copied().find(|id| found(id)).or_else(|| self.songs.iter().map(|s| s.id).find(|id| found(id)))
                 })

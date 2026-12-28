@@ -529,7 +529,8 @@ impl Draft {
                 }
                 continue;
             }
-            body.push(l.text.clone());
+            // ("Am  F  x4": chords too)
+            body.push(crate::formats::counted_chords(&l.text).unwrap_or_else(|| l.text.clone()));
             prev = Some(l);
             i += 1;
         }
