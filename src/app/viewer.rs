@@ -17,6 +17,8 @@ pub(super) struct SongLayout {
     pub(super) rows: Vec<f32>,
     /// where every blank line (a break between stanzas) starts
     pub(super) breaks: Vec<f32>,
+    /// lines with a word broken for being wider than the page
+    pub(super) torn: Vec<f32>,
 }
 
 impl PalcoApp {
@@ -434,7 +436,10 @@ impl PalcoApp {
             }
             if capo_used > 0 {
                 match &m.key {
-                    Some(k) => right.push(crate::tf!("Capo {capo_used} (formas em {})", song::transpose_key(k, shift, s.enharmonic))),
+                    Some(k) => {
+                        let shapes = song::transpose_key(k, shift, s.enharmonic);
+                        right.push(crate::tf!("Capo {capo_used} (formas em {})", if s.chord_style == song::ChordStyle::Solfege { song::solfege(&shapes) } else { shapes }))
+                    }
                     None => right.push(crate::tf!("Capo {capo_used}")),
                 }
             } else if let Some(c) = m.capo.filter(|c| *c > 0) {
@@ -452,13 +457,15 @@ impl PalcoApp {
         }
         // the key (first line, when there is one) stands out from the rest
         let meta_f = |i: usize| if i == 0 && m.key.is_some() { strong(20.0 * sc) } else { FontId::new(16.0 * sc, fam.clone()) };
-        let mut right_w: f32 = 0.0;
+        let right_w = right.iter().map(|line| measure(line, &plain(21.0))).fold(0.0, f32::max);
+        let title_w = if right.is_empty() { width } else { (width - right_w - 24.0).max(width * 0.45) };
         let mut right_bottom = y + 4.0;
         let mut key_rect = None;
         for (i, line) in right.iter().enumerate() {
-            let f = meta_f(i);
+            // written smaller when it would run into the title
+            let mut f = meta_f(i);
+            f.size *= ((width - title_w - 10.0) / measure(line, &f)).min(1.0);
             let w = measure(line, &f);
-            right_w = right_w.max(measure(line, &plain(21.0)));
             let is_key = i == 0 && m.key.is_some();
             let at = pos2(width - w, right_bottom);
             right_bottom += ui.fonts(|fs| fs.row_height(&FontId::new(21.0 * sc, fam.clone())));
@@ -469,14 +476,16 @@ impl PalcoApp {
             }
             ops.push(Op::Text { pos: at, text: line.clone(), font: f, color: if is_key { label_col } else { sub_col }, bold: is_key, italic: false });
         }
-        let title_w = if right.is_empty() { width } else { (width - right_w - 24.0).max(width * 0.45) };
         let row = |size: f32| ui.fonts(|fs| fs.row_height(&plain(size)));
         let height = |t: &str, size: f32| ui.fonts(|fs| fs.layout(t.to_string(), plain(size), text_col, title_w)).size().y;
         let lay = |size: f32| ui.fonts(|fs| fs.layout(m.title.clone(), title(size * sc), text_col, title_w));
         let th = height(&m.title, 34.0);
         // as large as fits the place of the plain title; one line may rise a little above it
         let room = if th < row(34.0) * 1.5 { th + 11.0 * sc } else { th + 1.0 };
-        let g = [42.0, 38.0, 34.0, 30.0, 26.0].into_iter().map(lay).find(|g| g.size().y <= room).unwrap_or_else(|| lay(22.0));
+        // (no word of it broken in two)
+        let longest = m.title.split_whitespace().map(|w| measure(w, &title(sc * 22.0))).fold(1.0, f32::max) / 22.0;
+        let whole = title_w / longest;
+        let g = [42.0, 38.0, 34.0, 30.0, 26.0].into_iter().filter(|s| *s <= whole).map(lay).find(|g| g.size().y <= room).unwrap_or_else(|| lay(whole.clamp(10.0, 22.0)));
         // a title that now needs fewer lines leaves the room below the artist, not above
         let spare = if th - g.size().y > row(34.0) * 0.5 { th - g.size().y } else { 0.0 };
         ops.push(Op::Galley { pos: pos2(0.0, y + th - spare - g.size().y), galley: g, color: text_col, bold: true });
@@ -528,6 +537,7 @@ impl PalcoApp {
 
         let mut sections: Vec<(String, f32, f32)> = Vec::new();
         let mut breaks: Vec<f32> = Vec::new();
+        let mut torn: Vec<f32> = Vec::new();
         let gap = 0.3 * chord_f.size;
         let inline = s.chord_position == ChordPosition::Inline;
         let (lyrics_only, chords_only) = (s.show_mode == 1, s.show_mode == 2);
@@ -559,13 +569,19 @@ impl PalcoApp {
                     y += 4.0;
                     sections.push((name.clone(), y, y));
                     let shown = name.trim_end_matches(':').to_string();
-                    ops.push(Op::Text { pos: pos2(0.0, y), text: shown, font: label_f.clone(), color: label_col, bold: true, italic: false });
+                    let mut f = label_f.clone();
+                    f.size *= (width / measure(&shown, &f)).min(1.0);
+                    ops.push(Op::Text { pos: pos2(0.0, y), text: shown, font: f, color: label_col, bold: true, italic: false });
                     y += row(21.0) + 4.0;
                 }
                 Block::Comment(c) => {
                     rows_y.push(y);
-                    ops.push(Op::Text { pos: pos2(0.0, y), text: c.clone(), font: lyric_f.clone(), color: sub_col, bold: false, italic: true });
-                    y += lyric_h * s.line_spacing;
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append(c, 0.0, egui::TextFormat { font_id: lyric_f.clone(), color: sub_col, italics: true, ..Default::default() });
+                    job.wrap.max_width = width;
+                    let g = ui.fonts(|fs| fs.layout_job(job));
+                    y += (g.size().y - lyric_h).max(0.0) + lyric_h * s.line_spacing;
+                    ops.push(Op::Galley { pos: pos2(0.0, rows_y[rows_y.len() - 1]), galley: g, color: sub_col, bold: false });
                 }
                 Block::Tab(_) if lyrics_only => {}
                 Block::Tab(tab) if s.show_tabs && !chords_only => {
@@ -666,6 +682,7 @@ impl PalcoApp {
                     // flow into rows
                     #[allow(clippy::type_complexity)] // x, chord, words, width
                     let mut rows: Vec<Vec<(f32, Option<String>, String, f32)>> = vec![Vec::new()];
+                    let mut broken = false;
                     let mut x = 0.0;
                     for tok in tokens {
                         let mut parts = Vec::new();
@@ -688,6 +705,7 @@ impl PalcoApp {
                         if w > width && w - parts.last().map_or(0.0, |p| tail(&p.2)) > width {
                             // one word wider than the screen (a link, "hallelu-u-u-u…"):
                             // broken between its chords, and inside when that is not enough
+                            broken = true;
                             for (_, mut ch, t, mut adv) in parts {
                                 let mut rest = t.as_str();
                                 loop {
@@ -718,6 +736,9 @@ impl PalcoApp {
                             rows.last_mut().unwrap().push((x + dx, ch, t, adv));
                         }
                         x += w;
+                    }
+                    if broken {
+                        torn.push(y);
                     }
                     for row in rows {
                         if row.is_empty() {
@@ -760,7 +781,7 @@ impl PalcoApp {
             last.2 = y;
         }
         close_tint(&mut ops, &mut tint, y);
-        SongLayout { ops, height: y + 20.0, sections, diagrams, key_rect, rows: rows_y, breaks }
+        SongLayout { ops, height: y + 20.0, sections, diagrams, key_rect, rows: rows_y, breaks, torn }
     }
 
     // ------------------------------------------------------------ songs menu

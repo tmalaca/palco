@@ -224,6 +224,50 @@ fn a_chord_pasted_with_typeset_signs_can_be_read() {
     }
 }
 
+#[test]
+fn nothing_written_goes_past_the_edge_of_the_page() {
+    let mut h = app();
+    let note = "Devagar, com o baixo a entrar só na segunda vez e a guitarra a fechar com um acorde longo";
+    let id = open(&mut h, &format!("Uma canção de título comprido\nAna\nKey: F#m\nTempo: 120\nTime: 4/4\nCapo: 2\n\nPrimeira Parte Instrumental Longa Demais:\n[G]la\n{{c: {note}}}\nfim\n"));
+    h.state_mut().lib.settings.capo_enabled = true;
+    let ctx = h.ctx.clone();
+    for scale in [1., 1.6, 2.] {
+        h.state_mut().lib.song_mut(id).unwrap().zoom = Some(scale);
+        let a = h.state();
+        let song = a.current_song().unwrap();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let l = a.layout_song(ui, &song, &song::parse(&song.text), 324., 1.);
+                let mut boxes = Vec::new();
+                for op in &l.ops {
+                    let (r, t) = match op {
+                        Op::Text { pos, text, font, .. } => (Rect::from_min_size(*pos, ui.fonts(|f| f.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE).size())), text.clone()),
+                        Op::Galley { pos, galley, .. } => (galley.rect.translate(pos.to_vec2()), galley.text().to_string()),
+                        Op::Rect { .. } => continue,
+                    };
+                    assert!(r.right() <= 326., "{t:?} ends at {} at {scale}", r.right());
+                    boxes.push((r.shrink(2.), t));
+                }
+                for (i, a) in boxes.iter().enumerate() {
+                    for b in &boxes[i + 1..] {
+                        assert!(!a.0.intersects(b.0), "{:?} over {:?} at {scale}", a.1, b.1);
+                    }
+                }
+            });
+        });
+    }
+}
+
+#[test]
+fn stage_mode_shrinks_a_part_before_breaking_a_word() {
+    let mut h = app();
+    open(&mut h, "T\nA\n\nRefrão:\n[C]misericordiosamente [G]vem\n");
+    h.set_size(vec2(360., 780.));
+    h.state_mut().lib.settings.stage_mode = true;
+    h.run_steps(4);
+    assert!(find(&h, "misericordiosamente ").is_some(), "{:?}", texts(&h));
+}
+
 // ------------------------------------------------ keys, pedals, taps and fingers
 
 // ------------------------------------------------ switches that must do something

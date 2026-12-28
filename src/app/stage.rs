@@ -133,10 +133,12 @@ impl PalcoApp {
         let mul = match self.stage_cache {
             Some((k, m)) if k == key => m,
             _ => {
-                // largest size (0.25×–2.6×) at which the whole section fits the box
+                // largest size (0.25×–2.6×) at which the whole section fits the box, with no
+                // word broken in two to make it larger than usual
                 let fits = |m: f32| -> bool {
-                    let l = self.layout_song(ui, song, parsed, (area.width() - 24.0) / 1.0, m);
-                    stage_blocks(&l, &cuts).get(sec).map(|b| b.2 - b.1 <= area.height() - 20.0).unwrap_or(true)
+                    let l = self.layout_song(ui, song, parsed, area.width() - 24.0, m);
+                    let whole = |b: &(String, f32, f32)| m <= 1.0 || !l.torn.iter().any(|y| *y >= b.1 && *y < b.2);
+                    stage_blocks(&l, &cuts).get(sec).is_none_or(|b| b.2 - b.1 <= area.height() - 20.0 && whole(b))
                 };
                 let (mut lo, mut hi) = (0.25_f32, 2.6_f32);
                 if fits(hi) {
@@ -167,9 +169,13 @@ impl PalcoApp {
         let head_y = full.top() + head / 2.0;
         cue_bars(&painter, pos2(area.center().x, head_y), area.width() * 0.3, n, sec, low);
         // the title keeps clear of the bars in the middle
-        let left = Rect::from_min_max(pos2(area.left(), full.top()), pos2(area.left() + area.width() * 0.32, area.top()));
-        bold_text(&painter.with_clip_rect(left), pos2(area.left(), head_y), Align2::LEFT_CENTER, &parsed.meta.title, 15.0, sub);
-        painter.text(pos2(area.right(), head_y), Align2::RIGHT_CENTER, format!("{} / {}", sec + 1, n), FontId::proportional(15.0), sub);
+        let mut job = egui::text::LayoutJob::simple_singleline(parsed.meta.title.clone(), bold(15.0), sub);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(area.width() * 0.32);
+        let g = painter.layout_job(job);
+        painter.galley(pos2(area.left(), head_y - g.size().y / 2.0), g, sub);
+        // (and the count, of the × that leaves full screen)
+        let right = if self.full_screen { area.right().min(full.right() - 62.0) } else { area.right() };
+        painter.text(pos2(right, head_y), Align2::RIGHT_CENTER, format!("{} / {}", sec + 1, n), FontId::proportional(15.0), sub);
         let still = painter.clone();
         painter.multiply_opacity(opacity);
         if let Some((_, y0, y1)) = blocks.get(sec).cloned() {
@@ -261,7 +267,7 @@ mod tests {
     use super::*;
 
     fn lay(sections: Vec<(String, f32, f32)>, rows: Vec<f32>, breaks: Vec<f32>) -> SongLayout {
-        SongLayout { ops: Vec::new(), height: 520.0, sections, diagrams: Vec::new(), rows, breaks, key_rect: None }
+        SongLayout { ops: Vec::new(), height: 520.0, sections, diagrams: Vec::new(), rows, breaks, key_rect: None, torn: Vec::new() }
     }
 
     #[test]
