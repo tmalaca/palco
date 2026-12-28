@@ -74,6 +74,7 @@ impl Above {
 
 impl PalcoApp {
     pub(super) fn begin_edit(&mut self, id: Option<u64>) {
+        if !self.ready_for_editor() { return; }
         self.editor_song = id.and_then(|i| self.lib.song(i)).map(|s| (s.id, s.uid.clone(), s.text.clone()));
         self.editor_text = match &self.editor_song {
             Some((_, _, text)) => text.clone(),

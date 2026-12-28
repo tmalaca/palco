@@ -360,6 +360,9 @@ pub struct Library {
     /// changed since is not brought in again from the import folder.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub brought: std::collections::BTreeMap<u64, String>,
+    /// Only a matching no_backup record may grant device permissions.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub device_generation: String,
     /// What was last seen in each computer this device syncs with (by its code).
     pub lan_bases: std::collections::BTreeMap<String, crate::lan::Base>,
 }

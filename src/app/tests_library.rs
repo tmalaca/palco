@@ -1354,11 +1354,36 @@ fn cancelled_and_undone_drafts_stay_gone_after_a_restart() {
             h.state_mut().saved_at = 10000.0;
             press(&mut h, at, egui::PointerButton::Primary);
         } else {
-            h.state_mut().editor_text = template;
+            let a = h.state_mut();
+            a.editor_hist.watch(&template, &a.editor_text, 1., None);
+            h.input_mut().events.push(egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
+            h.run_steps(2);
+            assert_eq!(h.state().editor_text, template);
         }
         h.run_steps(4);
         assert!(!file.exists());
         killed(h);
         assert_eq!(start(&d, None, PHONE).state().lib.songs.len(), count);
     }
+}
+
+#[test]
+fn another_editor_cannot_replace_a_pending_save() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), PHONE);
+    tap(&mut h, "Português");
+    let a = h.state_mut();
+    a.begin_edit(None);
+    a.editor_text = "Still here\n".into();
+    a.keep_draft_file(&egui::Context::default(), 2.0);
+    a.save_editor(2.1);
+    a.panel = None;
+    let blocked = d.library().with_extension("tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    a.begin_edit(None);
+    assert!(a.panel != Some(Panel::Editor) && a.notice.is_some());
+    std::fs::remove_dir(blocked).unwrap();
+    killed(h);
+    let h = start(&d, None, PHONE);
+    assert!(h.state().lib.songs.iter().any(|s| s.text == "Still here\n"));
 }

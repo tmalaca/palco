@@ -111,11 +111,11 @@ jobs:
             done
             echo "$1 stayed empty"; return 1
           }
-          adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
+          adb shell am start -n com.tmalaca.palco/android.app.NativeActivity
+          adb shell cmd overlay enable com.android.internal.display.cutout.emulation.corner
           drawn android.png
           adb shell pidof com.tmalaca.palco
           # Reproduce the configuration change that used to hang NativeActivity.onDestroy.
-          adb shell cmd overlay enable com.android.internal.display.cutout.emulation.corner
           sleep 4
           drawn overlay.png
           adb shell cmd overlay disable com.android.internal.display.cutout.emulation.corner

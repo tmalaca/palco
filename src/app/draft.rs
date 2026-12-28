@@ -23,11 +23,22 @@ impl PalcoApp {
         self.data_file.as_ref().map(|p| p.with_file_name("rascunho.json"))
     }
 
+    /// Do not reuse the one recovery file before the previous edit is on disk.
+    pub(super) fn ready_for_editor(&mut self) -> bool {
+        if self.dirty && self.draft_kept.text.is_some() {
+            if let Err(e) = self.save_now() {
+                self.notice = Some(crate::tf!("Não consegui guardar a biblioteca: {e}"));
+                return false;
+            }
+        }
+        true
+    }
+
     pub(super) fn retire_draft(&mut self) {
         if self.draft_kept.text.is_none() { return; }
         if let Some(file) = self.draft_file() {
             match std::fs::remove_file(file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("Could not retire draft: {e}"),
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => self.notice = Some(crate::tf!("Não consegui remover o rascunho: {e}")),
                 _ => self.draft_kept = Kept::default(),
             }
         }

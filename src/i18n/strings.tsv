@@ -1096,3 +1096,4 @@ o servidor mudou a pasta de sítio: confirme o endereço na página dele	the ser
 O ficheiro não foi lido até ao fim: confirme as músicas e os alinhamentos	The file was not read to its end: check the songs and the sets	Le fichier n'a pas été lu jusqu'au bout : vérifiez les chansons et les listes	El archivo no se leyó hasta el final: compruebe las canciones y los repertorios
 Não consegui guardar o rascunho: {e}	Could not save the draft: {e}	Impossible d’enregistrer le brouillon : {e}	No se pudo guardar el borrador: {e}
 Não consegui guardar as permissões e o acesso à nuvem: {e}	Could not save permissions and cloud access: {e}	Impossible d’enregistrer les autorisations et l’accès au cloud : {e}	No se pudieron guardar los permisos y el acceso a la nube: {e}
+Não consegui remover o rascunho: {e}	Could not remove the draft: {e}	Impossible de supprimer le brouillon : {e}	No se pudo eliminar el borrador: {e}

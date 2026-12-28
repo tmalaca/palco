@@ -124,9 +124,21 @@ pub fn save(lib: &Library, path: &Path) -> std::io::Result<()> {
 /// not copy to the person's online backup (Android; see ADR 0002). The songs are saved even
 /// if the login cannot be: that problem is what comes back inside `Ok`.
 pub fn save_apart(lib: &Library, path: &Path, login: &Path) -> std::io::Result<Option<std::io::Error>> {
-    let account = lib.login();
-    let kept = if read_login(login).as_ref() == Some(&account) { Ok(()) } else { write_beside(&account, login).and_then(|tmp| std::fs::rename(tmp, login)) };
+    let mut account = lib.login();
+    let mut previous = read_login(login);
+    let generation = previous.as_mut().map(|old| std::mem::take(&mut old.generation)).unwrap_or_default();
+    let kept = if !generation.is_empty() && previous.as_ref() == Some(&account) {
+        account.generation = generation;
+        Ok(())
+    } else {
+        account.generation = crate::sync::new_uid();
+        write_beside(&account, login).and_then(|tmp| std::fs::rename(tmp, login))
+    };
     let mut copy = lib.without_secrets();
+    // A failed private write leaves the old permissions on disk. Never authorise them.
+    if kept.is_ok() {
+        copy.device_generation.clone_from(&account.generation);
+    }
     copy.revisions.clone_from(&lib.revisions);
     copy.seen_elsewhere.clone_from(&lib.seen_elsewhere);
     copy.brought.clone_from(&lib.brought);
@@ -134,7 +146,7 @@ pub fn save_apart(lib: &Library, path: &Path, login: &Path) -> std::io::Result<O
         // Only retain the very same login we opened, never a new one or a profile's.
         if let Some(mut old) = Library::load(path).or_else(|| Library::load(&previous_file(path))) {
             old.settings.tidy_login();
-            if old.login() == account {
+            if old.settings.cloud_url == lib.settings.cloud_url && old.settings.cloud_pass == lib.settings.cloud_pass {
                 copy.restore_password(lib.settings.cloud_url.clone(), lib.settings.cloud_pass.clone());
             }
         }
@@ -314,6 +326,24 @@ mod tests {
         for f in std::fs::read_dir(&d).unwrap() {
             assert_eq!(f.unwrap().metadata().unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn stale_permissions_do_not_return_after_a_failed_revocation() {
+        let d = folder("revoked");
+        let p = d.join("files/library.json");
+        let login = d.join("no_backup/login.json");
+        let mut lib = with_song("Um\n");
+        lib.settings.lan_serve = true;
+        lib.settings.midi_songs = true;
+        lib.settings.midi_sysex = true;
+        assert!(save_apart(&lib, &p, &login).unwrap().is_none());
+        lib.settings.clear_lan();
+        std::fs::create_dir(login.with_extension("tmp")).unwrap();
+        assert!(save_apart(&lib, &p, &login).unwrap().is_some());
+        let mut back = Library::load(&p).unwrap();
+        back.restore_login(read_login(&login).unwrap());
+        assert!(!back.settings.lan_serve && !back.settings.midi_songs && !back.settings.midi_sysex);
     }
 
     #[test]

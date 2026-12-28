@@ -11,6 +11,8 @@ pub struct Login {
     pass: String,
     #[serde(default)]
     device: Device,
+    #[serde(default)]
+    pub(crate) generation: String,
 }
 
 #[derive(Serialize, Deserialize, Default, PartialEq)]
@@ -116,6 +118,7 @@ impl Library {
         l.settings.cloud_url = url_without_login(&l.settings.cloud_url);
         l.settings.clear_lan();
         l.lan_bases.clear();
+        l.device_generation.clear();
         l.seen_elsewhere.clear();
         l.brought.clear();
         for (_, p) in &mut l.profiles {
@@ -131,6 +134,7 @@ impl Library {
         Login {
             url: s.cloud_url.clone(),
             pass: s.cloud_pass.clone(),
+            generation: String::new(),
             device: Device {
                 id: s.lan_device.clone(),
                 code: s.lan_code.clone(),
@@ -146,7 +150,11 @@ impl Library {
     /// Put back a login kept apart: only for the server it was written for, and never over
     /// one that is already here.
     pub fn restore_login(&mut self, login: Login) {
-        let d = login.device;
+        let d = if !login.generation.is_empty() && login.generation == self.device_generation {
+            login.device
+        } else {
+            Device::default()
+        };
         self.settings.lan_device = d.id;
         self.settings.lan_code = d.code;
         self.settings.lan_serve = d.serve;
