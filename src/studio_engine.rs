@@ -19,6 +19,10 @@ pub const RATE: u32 = 44_100;
 /// SHA-256 of each model, in the order of `MODELS`: another file is not used.
 const SUMS: [&str; 3] = ["534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111", "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", "236bbb7b43946f32c4027e93fb938f2f353d722e2e789ee17cdb3f721154255f"];
 
+/// The exact size of each model: a file cut short (a full disk, a copy that
+/// stopped) is fetched again instead of failing at every analysis.
+const SIZES: [u64; 3] = [66_762_490, 574_041_195, 13_044_180];
+
 /// The models: (file name, where to get it, about how many MB).
 pub const MODELS: [(&str, &str, u32); 3] = [
     ("UVR-MDX-NET-Voc_FT.onnx", "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Voc_FT.onnx", 67),
@@ -31,9 +35,75 @@ pub fn models_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("modelos")
 }
 
-/// Models not downloaded yet.
+/// Models not downloaded yet (or not whole).
 pub fn missing_models(dir: &Path) -> Vec<(&'static str, &'static str, u32)> {
-    MODELS.iter().copied().filter(|(name, _, _)| !dir.join(name).is_file()).collect()
+    let whole = |name: &str, size: u64| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.len() == size);
+    MODELS.iter().zip(SIZES).filter(|(m, size)| !whole(m.0, *size)).map(|(m, _)| *m).collect()
+}
+
+/// Fetch `url` into `to` by way of a ".part" file, if its SHA-256 is `sum`.
+/// `on` hears the bytes of each piece. The network is read on a thread of its
+/// own, so "cancel" is answered even while nothing arrives.
+fn fetch_file(url: &str, to: &Path, sum: &str, cancel: &AtomicBool, mut on: impl FnMut(u64)) -> Result<(), String> {
+    use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+    let (tx, rx) = sync_channel::<Result<Vec<u8>, String>>(8);
+    let from = url.to_string();
+    std::thread::spawn(move || {
+        let wait = std::time::Duration::from_secs(30);
+        let agent = ureq::AgentBuilder::new().timeout_connect(wait).timeout_read(wait).build();
+        let mut body = match agent.get(&from).call() {
+            Ok(r) => r.into_reader(),
+            Err(e) => {
+                let _ = tx.send(Err(match e {
+                    ureq::Error::Status(c, _) => crate::tf!("o site respondeu com o erro {c}"),
+                    ureq::Error::Transport(t) => crate::tf!("sem ligação ({})", t.kind()),
+                }));
+                return;
+            }
+        };
+        loop {
+            let mut buf = vec![0u8; 1 << 16];
+            let r = body.read(&mut buf).map(|n| {
+                buf.truncate(n);
+                buf
+            });
+            let last = !matches!(&r, Ok(b) if !b.is_empty());
+            if tx.send(r.map_err(|e| e.to_string())).is_err() || last {
+                return;
+            }
+        }
+    });
+    let part = PathBuf::from(format!("{}.part", to.display()));
+    let r = (|| {
+        let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(tr("Cancelado").to_string());
+            }
+            let buf = match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(b) => b?,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => Vec::new(),
+            };
+            if buf.is_empty() {
+                break;
+            }
+            f.write_all(&buf).map_err(|e| e.to_string())?;
+            hash.update(&buf);
+            on(buf.len() as u64);
+        }
+        f.flush().map_err(|e| e.to_string())?;
+        let got: String = hash.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        if got != sum {
+            return Err(tr("o ficheiro descarregado não é o esperado").to_string());
+        }
+        std::fs::rename(&part, to).map_err(|e| e.to_string())
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    r
 }
 
 /// Download the missing models; messages: (done 0..1, what).
@@ -45,39 +115,16 @@ pub fn download_models(dir: PathBuf, cancel: Arc<AtomicBool>) -> Receiver<Result
         let mut done: u64 = 0;
         let _ = std::fs::create_dir_all(&dir);
         for (name, url, _) in todo {
-            let part = dir.join(format!("{name}.part"));
-            let r = (|| -> Result<(), String> {
-                let resp = ureq::get(url).call().map_err(|e| e.to_string())?;
-                let mut body = resp.into_reader();
-                let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-                let mut buf = vec![0u8; 1 << 16];
-                let mut last = 0u64;
-                let mut sum = ring::digest::Context::new(&ring::digest::SHA256);
-                loop {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err(tr("Cancelado").into());
-                    }
-                    let n = body.read(&mut buf).map_err(|e| e.to_string())?;
-                    if n == 0 {
-                        break;
-                    }
-                    f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-                    sum.update(&buf[..n]);
-                    done += n as u64;
-                    if done - last > 2_000_000 {
-                        last = done;
-                        let _ = tx.send(Ok(((done as f32 / total as f32).min(0.999), name.to_string())));
-                    }
+            let Some(sum) = MODELS.iter().position(|m| m.0 == name).map(|i| SUMS[i]) else { continue };
+            let mut last = done;
+            let r = fetch_file(url, &dir.join(name), sum, &cancel, |n| {
+                done += n;
+                if done - last > 2_000_000 {
+                    last = done;
+                    let _ = tx.send(Ok(((done as f32 / total as f32).min(0.999), name.to_string())));
                 }
-                f.flush().map_err(|e| e.to_string())?;
-                let got: String = sum.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
-                if MODELS.iter().position(|m| m.0 == name).map(|i| SUMS[i]) != Some(got.as_str()) {
-                    return Err(tr("o ficheiro descarregado não é o esperado").into());
-                }
-                std::fs::rename(&part, dir.join(name)).map_err(|e| e.to_string())
-            })();
+            });
             if let Err(e) = r {
-                let _ = std::fs::remove_file(&part);
                 let _ = tx.send(Err(e));
                 return;
             }
@@ -89,13 +136,42 @@ pub fn download_models(dir: PathBuf, cancel: Arc<AtomicBool>) -> Receiver<Result
 
 /// A whole file as stereo at 44.1 kHz.
 pub fn decode(path: &Path) -> Result<(Vec<f32>, Vec<f32>), String> {
-    let (mut src, _) = crate::player::open_source(path, RATE)?;
+    decode_whole(path).map(|(l, r, _)| (l, r))
+}
+
+/// The same, and how many seconds the file says it has (0 = it does not say).
+fn decode_whole(path: &Path) -> Result<(Vec<f32>, Vec<f32>, f32), String> {
+    let (mut src, says) = crate::player::open_source(path, RATE)?;
     let mut frames: Vec<[f32; 2]> = Vec::new();
     while src.next(&mut frames).is_some() {}
     if frames.is_empty() {
         return Err(tr("sem som no ficheiro").into());
     }
-    Ok((frames.iter().map(|f| f[0]).collect(), frames.iter().map(|f| f[1]).collect()))
+    Ok((frames.iter().map(|f| f[0]).collect(), frames.iter().map(|f| f[1]).collect(), says))
+}
+
+/// Seconds of music needed to hear a tempo, a key and chords.
+const SHORTEST: f32 = 5.0;
+
+/// The recording to analyse, and what to tell the person when it is cut short.
+#[allow(clippy::type_complexity)]
+fn read_song(path: &Path) -> Result<(Vec<f32>, Vec<f32>, Option<String>), String> {
+    let (l, r, says) = decode_whole(path)?;
+    if l.iter().chain(&r).all(|v| v.abs() < 0.002) {
+        return Err(tr("sem som no ficheiro").into());
+    }
+    let secs = l.len() as f32 / RATE as f32;
+    if secs < SHORTEST {
+        return Err(crate::tf!("a gravação é curta demais: são precisos pelo menos {} segundos", SHORTEST));
+    }
+    // (an MP3 does not always say how long it is: the length is then a guess)
+    let guess = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
+    let cut = (!guess && says - secs > (0.02 * says).max(2.0)).then(|| {
+        let time = |t: f32| format!("{}:{:02}", t.round() as u32 / 60, t.round() as u32 % 60);
+        let (has, all) = (time(secs), time(says));
+        crate::tf!("Este ficheiro está cortado: tem {has} dos {all} que devia ter. Só essa parte foi analisada.")
+    });
+    Ok((l, r, cut))
 }
 
 /// 16-bit stereo WAV.
@@ -691,6 +767,8 @@ pub enum Msg {
     Step(&'static str, f32),
     /// what it works on: the graphics card's name, or None for the processor
     Card(Option<String>),
+    /// the file is cut short: what to tell the person
+    Cut(String),
     Done(Box<Result<Analysis, String>>),
 }
 
@@ -699,9 +777,34 @@ pub fn start(path: PathBuf, opts: Options, cancel: Arc<AtomicBool>) -> Receiver<
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let r = run(&path, &opts, &cancel, &tx);
+        if let (Err(_), Some(band)) = (&r, &opts.band_out) {
+            let _ = std::fs::remove_file(band);
+        }
         let _ = tx.send(Msg::Done(Box::new(r)));
     });
     rx
+}
+
+/// The words sung in `voice` (at `RATE`), with Whisper on a thread of its own.
+fn write_words(voice: &[f32], opts: &Options, cancel: &Arc<AtomicBool>, step: &dyn Fn(&'static str, f32)) -> Result<Vec<Word>, String> {
+    let v16 = studio::resample_mono(voice, RATE, 16_000);
+    let (ptx, prx) = channel();
+    let model = opts.models.join(MODELS[1].0);
+    let lang = opts.language.clone();
+    let c2 = cancel.clone();
+    let relisten = !opts.lyrics_known;
+    let handle = std::thread::spawn(move || transcribe(&model, &v16, lang.as_deref(), relisten, c2, ptx));
+    // (whisper keeps its progress callback, so the channel never closes: poll)
+    while !handle.is_finished() {
+        if let Ok(p) = prx.recv_timeout(std::time::Duration::from_millis(200)) {
+            step("A escrever a letra…", 0.4 + 0.5 * p);
+        }
+    }
+    let words = handle.join().map_err(|_| "whisper".to_string())??;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(tr("Cancelado").into());
+    }
+    Ok(words)
 }
 
 fn run(path: &Path, opts: &Options, cancel: &Arc<AtomicBool>, tx: &Sender<Msg>) -> Result<Analysis, String> {
@@ -718,7 +821,10 @@ fn run(path: &Path, opts: &Options, cancel: &Arc<AtomicBool>, tx: &Sender<Msg>) 
     };
     step("A ler o ficheiro…", 0.01);
     let _ = tx.send(Msg::Card(card_name()));
-    let (l, r) = decode(path)?;
+    let (l, r, cut) = read_song(path)?;
+    if let Some(c) = cut {
+        let _ = tx.send(Msg::Cut(c));
+    }
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16);
     step("A separar a voz…", 0.03);
     let voice_model = opts.models.join(MODELS[0].0);
@@ -743,29 +849,8 @@ fn run(path: &Path, opts: &Options, cancel: &Arc<AtomicBool>, tx: &Sender<Msg>) 
         write_wav(out, &bl, &br, RATE)?;
     }
     step("A escrever a letra…", 0.4);
-    let v16 = studio::resample_mono(&voice, RATE, 16_000);
-    let (ptx, prx) = channel();
-    let model = opts.models.join(MODELS[1].0);
-    let lang = opts.language.clone();
-    let c2 = cancel.clone();
-    let relisten = !opts.lyrics_known;
-    let handle = std::thread::spawn(move || transcribe(&model, &v16, lang.as_deref(), relisten, c2, ptx));
-    // (whisper keeps its progress callback, so the channel never closes: poll)
-    while !handle.is_finished() {
-        if let Ok(p) = prx.recv_timeout(std::time::Duration::from_millis(200)) {
-            step("A escrever a letra…", 0.4 + 0.5 * p);
-        }
-    }
-    let mut words = handle.join().map_err(|_| "whisper".to_string())??;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(tr("Cancelado").into());
-    }
-    // words where nobody sings are the model imagining things
-    let lv = studio::levels(&voice, RATE);
-    words.retain(|w| {
-        let (a, b) = ((w.start / studio::PEAK_DT) as usize, ((w.end / studio::PEAK_DT) as usize + 1).min(lv.len()));
-        a < b && lv[a..b].iter().cloned().fold(0.0, f32::max) > 0.12
-    });
+    let words = if studio::somebody_sings(&mix, &voice) { write_words(&voice, opts, cancel, &step)? } else { Vec::new() };
+    let words = studio::sung_words(words, &studio::levels(&voice, RATE));
     // for checking the analysis without the models: PALCO_STUDIO_DUMP=folder
     if let Some(dir) = std::env::var_os("PALCO_STUDIO_DUMP").map(PathBuf::from) {
         let _ = std::fs::create_dir_all(&dir);
@@ -782,6 +867,9 @@ fn run(path: &Path, opts: &Options, cancel: &Arc<AtomicBool>, tx: &Sender<Msg>) 
         None
     };
     let a = studio::analyse_with(&mix, Some(&voice), RATE, words, frames.as_ref());
+    if cancel.load(Ordering::Relaxed) {
+        return Err(tr("Cancelado").into());
+    }
     if times {
         eprintln!("\n[{:6.1} s] done", t0.elapsed().as_secs_f32());
     }
@@ -913,6 +1001,28 @@ mod voiced_tests {
     use super::*;
 
     #[test]
+    fn a_recording_with_nothing_to_hear_says_so() {
+        let d = std::env::temp_dir().join(format!("palco-read-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&d).unwrap();
+        let tone = |secs: usize, amp: f32| (0..secs * RATE as usize).map(|i| (i as f32 * 0.05).sin() * amp).collect::<Vec<f32>>();
+        let file = |n: &str, x: &[f32]| {
+            write_wav(&d.join(n), x, x, RATE).unwrap();
+            d.join(n)
+        };
+        assert_eq!(read_song(&file("silent.wav", &tone(8, 0.0))).err(), Some(tr("sem som no ficheiro").to_string()));
+        assert!(read_song(&file("two.wav", &tone(2, 0.5))).err().is_some_and(|e| e.contains('5')));
+        let whole = file("whole.wav", &tone(20, 0.5));
+        assert_eq!(read_song(&whole).unwrap().2, None);
+        // a copy that stopped half way: what is there, and a word about it
+        let b = std::fs::read(&whole).unwrap();
+        std::fs::write(d.join("cut.wav"), &b[..b.len() / 2 + 3]).unwrap();
+        let (l, _, cut) = read_song(&d.join("cut.wav")).unwrap();
+        assert!((l.len() as f32 / RATE as f32 - 10.0).abs() < 0.2);
+        assert!(cut.as_deref().is_some_and(|c| c.contains("0:10") && c.contains("0:20")), "{cut:?}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn the_real_graphics_card_comes_first() {
         assert!(gpu_rank("NVIDIA GeForce RTX 5060 Laptop GPU") > gpu_rank("Intel(R) Graphics (RPL-S)"));
         assert!(gpu_rank("AMD Radeon RX 7600") > gpu_rank("AMD Radeon(TM) Graphics"));
@@ -933,6 +1043,78 @@ mod voiced_tests {
         assert!((unmap(&map, 0.5) - 20.0).abs() < 0.06);
         let second = map[1].0;
         assert!((unmap(&map, second + 1.0) - 60.5).abs() < 0.06);
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A server on this computer that answers once with `body`, saying it is `says` long.
+    fn serve(body: &'static [u8], says: usize, stay: Duration) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}/m", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let _ = s.read(&mut [0; 2048]);
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {says}\r\n\r\n").as_bytes());
+            let _ = s.write_all(body);
+            std::thread::sleep(stay);
+        });
+        at
+    }
+
+    fn folder() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("palco-models-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// SHA-256 of "modelo"
+    const SUM: &str = "8cce676e2f83bf17677057a2ed35e199bb465755e22987c1cff8c9e8bcd1e480";
+
+    #[test]
+    fn a_whole_file_is_kept_and_a_damaged_one_is_not() {
+        let d = folder();
+        let go = AtomicBool::new(false);
+        let mut heard = 0;
+        fetch_file(&serve(b"modelo", 6, Duration::ZERO), &d.join("a"), SUM, &go, |n| heard += n).unwrap();
+        assert_eq!((std::fs::read(d.join("a")).unwrap().as_slice(), heard), (&b"modelo"[..], 6));
+        // other content, and a connection that falls half way
+        assert!(fetch_file(&serve(b"modela", 6, Duration::ZERO), &d.join("b"), SUM, &go, |_| ()).is_err());
+        assert!(fetch_file(&serve(b"mod", 6, Duration::ZERO), &d.join("b"), SUM, &go, |_| ()).is_err());
+        assert!(fetch_file("http://127.0.0.1:1/m", &d.join("b"), SUM, &go, |_| ()).is_err(), "no network");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "nothing left behind");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn cancel_is_answered_while_the_network_is_silent() {
+        let d = folder();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s2 = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            s2.store(true, Ordering::Relaxed);
+        });
+        let t = Instant::now();
+        assert!(fetch_file(&serve(b"mod", 6, Duration::from_secs(8)), &d.join("a"), SUM, &stop, |_| ()).is_err());
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_model_cut_short_is_asked_for_again() {
+        let d = folder();
+        assert_eq!(missing_models(&d).len(), 3);
+        for (m, size) in MODELS.iter().zip(SIZES) {
+            std::fs::File::create(d.join(m.0)).unwrap().set_len(size).unwrap();
+        }
+        assert!(missing_models(&d).is_empty());
+        std::fs::write(d.join(MODELS[1].0), "half").unwrap();
+        assert_eq!(missing_models(&d), [MODELS[1]]);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
 
