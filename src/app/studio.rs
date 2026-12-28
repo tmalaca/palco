@@ -87,7 +87,7 @@ pub(crate) struct StudioState {
     placing: Option<String>,
     /// the check left with "Voltar": the chart it began with, and as the person left it
     placed: Option<(String, String)>,
-    /// the recording being analysed is cut short: said when the result is shown
+    /// the recording being analysed is cut short: said above the result
     cut: Option<String>,
 }
 
@@ -316,6 +316,7 @@ impl PalcoApp {
         st.title = t;
         st.artist = a;
         st.path = Some(p);
+        st.cut = None;
         st.result = None;
         st.placing = None;
         st.placed = None;
@@ -477,10 +478,7 @@ impl PalcoApp {
                 self.studio.job = None;
                 self.studio.cancel = None;
                 match r {
-                    Ok(a) => {
-                        self.studio_show(a);
-                        self.studio.note = self.studio.cut.take();
-                    }
+                    Ok(a) => self.studio_show(a),
                     Err(e) => self.studio.error = Some(e),
                 }
             }
@@ -616,7 +614,9 @@ impl PalcoApp {
         egui::CentralPanel::default().frame(Frame::default().fill(WINDOW_BG).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(tr("Estúdio IA")).size(24.0).strong().color(Color32::WHITE));
-                ui.label(RichText::new(tr("de uma gravação a uma música com letra e acordes")).size(14.0).color(DARK_LABEL));
+                if ui.available_width() > 480.0 {
+                    ui.label(RichText::new(tr("de uma gravação a uma música com letra e acordes")).size(14.0).color(DARK_LABEL));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add(egui::Button::new(RichText::new(tr("Fechar")).size(15.0)).min_size(vec2(90.0, 34.0))).clicked() {
                         if self.studio.job.is_some() {
@@ -629,11 +629,17 @@ impl PalcoApp {
             });
             ui.add_space(10.0);
             if self.studio.result.is_some() {
-                self.studio_review(ui, now);
+                // (what does not fit a low window is reached by scrolling)
+                egui::ScrollArea::vertical().id_salt("studio_review").auto_shrink([false, false]).show(ui, |ui| self.studio_review(ui, now));
             } else if self.studio.job.is_some() {
                 self.studio_running(ui, now);
             } else {
                 self.studio_start_screen(ui, now);
+            }
+            #[cfg(test)]
+            {
+                let over = ui.min_rect().right() - ui.ctx().screen_rect().right() + 18.0;
+                ui.ctx().data_mut(|d| d.insert_temp(Id::new("studio_over"), over));
             }
         });
     }
@@ -641,7 +647,7 @@ impl PalcoApp {
     fn studio_start_screen(&mut self, ui: &mut Ui, now: f64) {
         let missing = engine::missing_models(&models_dir());
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.set_max_width(720.0);
+            ui.set_max_width(ui.available_width().min(720.0));
             // the recording
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(720.0), 150.0), Sense::click());
             let hover = resp.hovered() || ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
@@ -650,7 +656,9 @@ impl PalcoApp {
                 Some(p) => (p.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string(), tr("Clique para escolher outro ficheiro").to_string()),
                 None => (tr("Largue aqui um MP3 ou WAV").to_string(), tr("ou clique para escolher um ficheiro").to_string()),
             };
-            ui.painter().text(r.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, line1, FontId::proportional(20.0), Color32::WHITE);
+            // (a long name ends in "…")
+            let name = egui::WidgetText::from(RichText::new(line1).color(Color32::WHITE)).into_galley(ui, Some(egui::TextWrapMode::Truncate), r.width() - 24.0, FontId::proportional(20.0));
+            ui.painter().galley(r.center() - vec2(0.0, 14.0) - name.size() / 2.0, name, Color32::WHITE);
             ui.painter().text(r.center() + vec2(0.0, 16.0), Align2::CENTER_CENTER, line2, FontId::proportional(14.0), DARK_LABEL);
             if resp.clicked() && self.studio.picker.is_none() {
                 self.studio_pick_file();
@@ -659,15 +667,15 @@ impl PalcoApp {
             // or a link
             if self.studio.link_job.is_some() {
                 ui.label(RichText::new(&self.studio.link_step).color(Color32::WHITE));
-                ui.horizontal(|ui| {
-                    ui.add(egui::ProgressBar::new(self.studio.link_progress).desired_width(420.0).show_percentage());
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::ProgressBar::new(self.studio.link_progress).desired_width(ui.available_width().min(420.0)).show_percentage());
                     if ui.button(tr("Cancelar")).clicked() {
                         self.studio.stop_link();
                     }
                 });
             } else {
-                ui.horizontal(|ui| {
-                    let edit = ui.add(egui::TextEdit::singleline(&mut self.studio.link).hint_text(tr("ou cole um link (YouTube ou outro site)")).desired_width(470.0));
+                ui.horizontal_wrapped(|ui| {
+                    let edit = ui.add(egui::TextEdit::singleline(&mut self.studio.link).hint_text(tr("ou cole um link (YouTube ou outro site)")).desired_width(ui.available_width().min(470.0)));
                     let go = ui.add_enabled(engine::is_link(&self.studio.link), egui::Button::new(tr("Buscar o áudio"))).clicked()
                         || (edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && engine::is_link(&self.studio.link));
                     if go {
@@ -678,12 +686,13 @@ impl PalcoApp {
             }
             ui.add_space(12.0);
             if self.studio.path.is_some() {
+                let names_w = (ui.available_width() - 140.0).min(420.0);
                 egui::Grid::new("studio_names").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     ui.label(tr("Título"));
-                    ui.add(egui::TextEdit::singleline(&mut self.studio.title).desired_width(420.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.studio.title).desired_width(names_w));
                     ui.end_row();
                     ui.label(tr("Artista"));
-                    ui.add(egui::TextEdit::singleline(&mut self.studio.artist).desired_width(420.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.studio.artist).desired_width(names_w));
                     ui.end_row();
                     ui.label(tr("Língua da letra"));
                     egui::ComboBox::from_id_salt("studio_lang").selected_text(tr(LANGS[self.studio.lang].1)).show_ui(ui, |ui| {
@@ -702,7 +711,7 @@ impl PalcoApp {
                 } else {
                     ui.label(tr("Letra (opcional)"));
                 }
-                ui.add(egui::TextEdit::multiline(&mut self.studio.lyrics).hint_text(tr("Se tiver a letra certa, cole-a aqui: uma linha por verso e uma linha em branco entre as partes. A app encaixa-a na gravação e põe os acordes por cima.")).desired_rows(5).desired_width(620.0));
+                ui.add(egui::TextEdit::multiline(&mut self.studio.lyrics).hint_text(tr("Se tiver a letra certa, cole-a aqui: uma linha por verso e uma linha em branco entre as partes. A app encaixa-a na gravação e põe os acordes por cima.")).desired_rows(5).desired_width(ui.available_width().min(620.0)));
                 ui.add_space(4.0);
                 self.studio_lyrics_search(ui);
                 ui.add_space(8.0);
@@ -750,7 +759,7 @@ impl PalcoApp {
     }
 
     fn studio_running(&mut self, ui: &mut Ui, now: f64) {
-        ui.set_max_width(720.0);
+        ui.set_max_width(ui.available_width().min(720.0));
         card(ui, |ui| {
             ui.label(RichText::new(tr(self.studio.step)).size(18.0).color(Color32::WHITE));
             ui.add(egui::ProgressBar::new(self.studio.progress).show_percentage().animate(true));
@@ -914,7 +923,7 @@ impl PalcoApp {
         ui.add_space(6.0);
         let mut done = false;
         let mut back = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if primary_button(ui, tr("Está certo, criar a música"), APP_COLOR) {
                 done = true;
             }
@@ -942,7 +951,7 @@ impl PalcoApp {
                 }
             }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if let Some(pt) = pos {
                     ui.label(RichText::new(format!("{} / {}", mmss(pt), mmss(v.dur))).color(DARK_LABEL));
                 }
@@ -960,7 +969,7 @@ impl PalcoApp {
             self.studio.result = Some(a);
             ui.add_space(6.0);
         }
-        egui::ScrollArea::both().id_salt("studio_placing").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::both().id_salt("studio_placing").auto_shrink([false, false]).min_scrolled_height(300.0).show(ui, |ui| {
             Frame::default().fill(Color32::from_rgb(0xF4, 0xF4, 0xF4)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let before = text.clone();
@@ -1007,7 +1016,7 @@ impl PalcoApp {
         let mut dragged = None;
         let mut undone = false;
         // facts and names
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr("Título"));
             ui.add(egui::TextEdit::singleline(&mut self.studio.title).desired_width(260.0));
             ui.label(tr("Artista"));
@@ -1024,10 +1033,13 @@ impl PalcoApp {
                 ui.label(RichText::new(text).size(15.0).color(Color32::from_rgb(0xFF, 0xE0, 0xA0)));
             });
         };
+        if let Some(c) = &self.studio.cut {
+            banner(ui, c);
+        }
         if !self.studio.chorus_answered && !chorus.is_empty() {
             let times: Vec<String> = chorus.iter().map(|s| format!("{}–{}", mmss(s.start), mmss(s.end))).collect();
             banner(ui, &crate::tf!("Acho que o refrão é a parte a laranja ({t}). Está certo?", t = times.join(", ")));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if primary_button(ui, tr("Sim, é o refrão"), APP_COLOR) {
                     self.studio.chorus_answered = true;
                 }
@@ -1043,7 +1055,7 @@ impl PalcoApp {
                     self.studio.note = Some(tr("Arraste com o rato sobre a onda, no sítio do refrão, e carregue em «Refrão».").into());
                 }
             });
-        } else if chorus.is_empty() && !self.studio.chorus_answered {
+        } else if chorus.is_empty() && !a.chorus_found && !a.words.is_empty() && self.studio.note.is_none() {
             banner(ui, tr("Não encontrei um refrão que se repita. Se houver, arraste com o rato sobre a onda nesse sítio e carregue em «Refrão»."));
         } else {
             banner(ui, self.studio.note.as_deref().unwrap_or(tr("Na faixa colorida, arraste uma parte ou a sua borda para a mudar de sítio ou de tamanho: as do lado encolhem ou crescem com ela. Clique numa parte para a escolher inteira, ou arraste sobre a onda para escolher um trecho e dizer que parte é.")));
@@ -1138,7 +1150,7 @@ impl PalcoApp {
         let (mut new_zoom, mut new_t0) = self.timeline_wheel(ui, &resp, &v, &a, pos);
         // transport
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let playing = self.studio.player.as_ref().is_some_and(|p| p.playing());
             if ui.add(egui::Button::new(RichText::new(if playing { tr("⏸ Pausa") } else { tr("▶ Ouvir") }).size(15.0)).min_size(vec2(100.0, 32.0))).clicked() {
                 self.studio_play(None);
@@ -1250,13 +1262,13 @@ impl PalcoApp {
         }
         ui.add_space(8.0);
         // the right lyrics
-        egui::CollapsingHeader::new(if self.studio.lyrics_used && self.studio.lyrics_from_video { tr("Letra (da descrição do vídeo)") } else if self.studio.lyrics_used && self.studio.lyrics_web.is_some() { tr("Letra (encontrada na internet)") } else if self.studio.lyrics_used { tr("Letra (a sua)") } else { tr("Tem a letra certa? Cole-a aqui ou procure-a online") }).id_salt("studio_lyrics").default_open(false).show(ui, |ui| {
+        egui::CollapsingHeader::new(if self.studio.lyrics_used && self.studio.lyrics_from_video { tr("Letra (da descrição do vídeo)") } else if self.studio.lyrics_used && self.studio.lyrics_web.is_some() { tr("Letra (encontrada na internet)") } else if self.studio.lyrics_used { tr("Letra (a sua)") } else if ui.available_width() < 460.0 { tr("Letra (opcional)") } else { tr("Tem a letra certa? Cole-a aqui ou procure-a online") }).id_salt("studio_lyrics").default_open(false).show(ui, |ui| {
             ui.label(RichText::new(tr("Uma linha por verso e uma linha em branco entre as partes (pode escrever o nome da parte por cima, ex.: «Refrão:»). Cada palavra é encaixada no sítio onde foi cantada.")).size(12.0).color(DARK_LABEL));
             egui::ScrollArea::vertical().id_salt("studio_lyrics_text").max_height(160.0).show(ui, |ui| {
                 ui.add(egui::TextEdit::multiline(&mut self.studio.lyrics).desired_rows(6).desired_width(f32::INFINITY));
             });
             let chosen = self.studio_lyrics_search(ui);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if (primary_button(ui, tr("Usar esta letra"), APP_COLOR) || chosen) && !self.studio.lyrics.trim().is_empty() {
                     use_lyrics(&mut a, &self.studio.heard, &self.studio.lyrics);
                     self.studio.lyrics_used = true;
@@ -1279,7 +1291,7 @@ impl PalcoApp {
         // the chart as it will be
         let text = studio::chart(&a, &self.studio.title, &self.studio.artist, |p| p.title(&a.part_names, |n| tr(n).to_string()));
         let mut keep = true;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if primary_button(ui, tr("Criar a música"), APP_COLOR) {
                 // first the check of where the chords fall (or to put them by hand)
                 if a.chords.is_empty() && a.words.is_empty() {
@@ -1314,11 +1326,9 @@ impl PalcoApp {
             ui.label(RichText::new(tr("Depois pode corrigir a letra e os acordes no editor, como em qualquer música.")).size(12.0).color(DARK_LABEL));
         });
         ui.add_space(6.0);
-        egui::ScrollArea::vertical().id_salt("studio_chart").show(ui, |ui| {
-            Frame::default().fill(Color32::from_rgb(0xEE, 0xEE, 0xEE)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new(&text).font(FontId::monospace(14.0)).color(Color32::from_gray(25)));
-            });
+        Frame::default().fill(Color32::from_rgb(0xEE, 0xEE, 0xEE)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(&text).font(FontId::monospace(14.0)).color(Color32::from_gray(25)));
         });
         if !undone && self.studio.part_drag.is_none() {
             let start = (dragged.unwrap_or(start.0), start.1, start.2);

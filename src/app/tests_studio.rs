@@ -72,9 +72,10 @@ fn a_file_cut_short_is_said_with_the_result() {
     let mut h = app();
     let (tx, _) = running(&mut h, "/x/a.wav");
     tx.send(Msg::Cut("cortado: 0:20 de 2:15".into())).unwrap();
-    tx.send(Msg::Done(Box::new(Ok(example())))).unwrap();
+    // also while it asks about the chorus
+    tx.send(Msg::Done(Box::new(Ok(Analysis { chorus_found: true, ..example() })))).unwrap();
     h.run_steps(3);
-    assert!(h.state().studio.result.is_some());
+    assert!(h.state().studio.result.is_some() && !h.state().studio.chorus_answered);
     h.get_by_label_contains("cortado: 0:20 de 2:15");
 }
 
@@ -217,12 +218,111 @@ fn the_space_bar_and_the_wave_play_the_recording() {
     assert!((asked[0].unwrap() - 10.0).abs() < 0.2 && asked[1].is_none(), "{asked:?}");
 }
 
+#[test]
+fn a_song_without_a_chorus_is_said_and_the_answers_about_one_are_followed() {
+    let mut h = app();
+    let mut a = example();
+    a.sections[1].part = Part::Verse;
+    a.sections[2].part = Part::Verse;
+    h.state_mut().open_studio(None);
+    h.state_mut().studio_show(a);
+    h.run_steps(3);
+    h.get_by_label_contains(tr("Não encontrei um refrão que se repita. Se houver, arraste com o rato sobre a onda nesse sítio e carregue em «Refrão»."));
+    // one was found, and it is not the chorus
+    h.state_mut().studio_show(Analysis { chorus_found: true, ..example() });
+    h.run_steps(3);
+    press(&mut h, tr("Não, vou marcá-lo eu"));
+    assert!(h.state().studio.result.as_ref().unwrap().sections.iter().all(|s| s.part != Part::Chorus));
+    h.get_by_label_contains(tr("Arraste com o rato sobre a onda, no sítio do refrão, e carregue em «Refrão»."));
+    // it is
+    h.state_mut().studio_show(Analysis { chorus_found: true, ..example() });
+    h.run_steps(3);
+    press(&mut h, tr("Sim, é o refrão"));
+    assert!(h.state().studio.chorus_answered && h.state().studio.result.as_ref().unwrap().sections[2].part == Part::Chorus);
+}
+
+#[test]
+fn the_recording_without_the_voice_goes_with_the_song() {
+    let dir = std::env::temp_dir().join(format!("palco-studio-{}", crate::sync::new_uid()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |n: &str| {
+        engine::write_wav(&dir.join(n), &vec![0.1; 4410], &vec![0.1; 4410], 44_100).unwrap();
+        dir.join(n)
+    };
+    let (wav, band) = (file("Tema.wav"), file("sem-voz.wav"));
+    let mut h = app();
+    h.state_mut().files_dir = Some(dir.join("anexos"));
+    h.state_mut().open_studio(Some(wav));
+    h.state_mut().studio_show(example());
+    h.state_mut().studio.band_file = Some(band.clone());
+    h.run_steps(2);
+    press(&mut h, tr("Criar a música"));
+    press(&mut h, tr("Está certo, criar a música"));
+    let files = h.state().current_song().unwrap().files.clone();
+    assert_eq!(files.len(), 2);
+    assert!(!band.exists(), "the engine's temporary file is not left behind");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn bottom(h: &H, label: &str) -> f32 {
+    h.get_by_label(label).raw_bounds().map_or(f32::MAX, |b| b.y1 as f32)
+}
+
+/// A small window (the app goes down to 320 points): nothing is cut off at the
+/// right, and what does not fit in height is reached by scrolling.
+#[test]
+fn every_screen_fits_a_small_window() {
+    let mut h = app();
+    let mut wrong = Vec::new();
+    for (wide, high) in [(900.0, 600.0), (640.0, 480.0), (360.0, 780.0)] {
+        h.set_size(vec2(wide, high));
+        for screen in ["start", "file", "running", "review", "chords"] {
+            let mut last = tr("Fechar");
+            h.state_mut().studio = StudioState::default();
+            let mut keep = None;
+            match screen {
+                "start" => h.state_mut().open_studio(None),
+                "file" => h.state_mut().open_studio(Some("/x/Banda - Uma canção com um nome bastante comprido.mp3".into())),
+                "running" => keep = Some(running(&mut h, "/x/a.mp3")),
+                "review" => {
+                    h.state_mut().studio_example(false);
+                    h.state_mut().studio.selection = Some((8.0, 20.0));
+                    last = tr("Criar a música");
+                }
+                _ => {
+                    h.state_mut().studio_example(true);
+                    last = tr("Está certo, criar a música");
+                }
+            }
+            h.run_steps(3);
+            let over = h.ctx.data(|d| d.get_temp::<f32>(Id::new("studio_over"))).unwrap();
+            if over > 1.0 {
+                wrong.push(format!("{screen} {wide}: {over:.0} points cut off"));
+            }
+            // the wheel, with the pointer below the wave (over it, the wheel zooms)
+            h.input_mut().events.push(Event::PointerMoved(pos2(30.0, high - 22.0)));
+            for _ in 0..12 {
+                h.input_mut().events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -60.0), modifiers: Default::default() });
+                h.run_steps(4);
+                if bottom(&h, last) <= high {
+                    break;
+                }
+            }
+            if bottom(&h, last) > high {
+                wrong.push(format!("{screen} {wide}: \"{last}\" cannot be reached ({})", bottom(&h, last)));
+            }
+            drop(keep);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// PALCO_SHOTS=folder: the Studio's screens as pictures, to look at.
 #[test]
 #[ignore]
 fn pictures() {
     let dir = PathBuf::from(std::env::var("PALCO_SHOTS").unwrap());
-    for (w, hgt) in [(1280.0, 800.0), (900.0, 600.0), (640.0, 480.0)] {
+    for (w, hgt) in [(1280.0, 800.0), (900.0, 600.0), (640.0, 480.0), (360.0, 780.0)] {
         let shot = |h: &mut H, n: &str| {
             h.run_steps(4);
             h.render().unwrap().save(dir.join(format!("studio-{w}-{n}.png"))).unwrap();
