@@ -49,14 +49,14 @@ pub(super) fn song_menu(ui: &mut Ui, lib: &Library, si: usize, id: u64, ask: &mu
 
 impl PalcoApp {
     /// After a set changed, keep the place in it: the same song, the second time if it was
-    /// that one. When it is gone, the one after it.
+    /// that one. When it is gone, the place of the one after it: past the end, if it was the last.
     pub(super) fn follow_set_pos(&mut self, si: usize, old: &[u64]) {
         let Some(new) = self.lib.sets.get(si).map(|s| &s.songs) else { return };
         let place = |pos: usize| {
             let before = old.get(..pos).unwrap_or(old);
             let nth = old.get(pos).map_or(0, |id| before.iter().filter(|x| *x == id).count());
             let at = |id: &u64| (0..new.len()).filter(|i| new[*i] == *id).take(nth + 1).last();
-            old.get(pos).and_then(at).unwrap_or_else(|| before.iter().filter(|id| new.contains(id)).count().min(new.len().saturating_sub(1)))
+            old.get(pos).and_then(at).unwrap_or_else(|| before.iter().filter(|id| new.contains(id)).count())
         };
         if self.active_set == Some(si) {
             self.set_pos = place(self.set_pos);
@@ -64,6 +64,25 @@ impl PalcoApp {
         if let Some((_, pos)) = self.paused_set.as_mut().filter(|p| p.0 == si) {
             *pos = place(*pos);
         }
+    }
+
+    /// The place of the song after (or before, `dir` < 0) the open one in the set playing;
+    /// `None` after the last (or before the first). Also what the screen says comes next.
+    pub(super) fn place_in_set(&self, dir: i32) -> Option<usize> {
+        let songs = &self.lib.sets.get(self.active_set?)?.songs;
+        let place = if dir < 0 {
+            self.set_pos.min(songs.len()).checked_sub(1)?
+        } else {
+            // the open song was taken out of the set: the next one is already in its place
+            self.set_pos + songs.get(self.set_pos).is_some_and(|id| Some(*id) == self.current) as usize
+        };
+        (place < songs.len()).then_some(place)
+    }
+
+    /// The next song of the set playing, if there is one.
+    pub(super) fn next_in_set(&self) -> Option<&Song> {
+        let place = self.place_in_set(1)?;
+        self.lib.song(self.lib.sets[self.active_set?].songs[place])
     }
 
     /// The name of a set or folder. Its sets find a folder by its name, so while the name

@@ -433,7 +433,7 @@ impl PalcoApp {
                             self.turn_page(-1, now);
                         }
                         if let Some(s) = self.active_set.and_then(|i| self.lib.sets.get(i)).filter(|_| !asking) {
-                            ui.label(format!("{} / {}", self.set_pos + 1, s.songs.len()));
+                            ui.label(format!("{} / {}", (self.set_pos + 1).min(s.songs.len()), s.songs.len()));
                         }
                     });
                 });

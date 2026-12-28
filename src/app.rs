@@ -411,6 +411,8 @@ impl PalcoApp {
     /// Go back to the set left by `pause_set`.
     fn resume_set(&mut self, now: f64) {
         if let Some((si, pos)) = self.paused_set.take() {
+            // (what was the last song may have been taken out)
+            let pos = pos.min(self.lib.sets.get(si).map_or(0, |s| s.songs.len()).saturating_sub(1));
             if let Some(id) = self.lib.sets.get(si).and_then(|s| s.songs.get(pos)).copied() {
                 self.active_set = Some(si);
                 self.set_pos = pos;
@@ -498,15 +500,10 @@ impl PalcoApp {
         self.desk.exit = false;
         if let Some(si) = self.active_set {
             if let Some(set) = self.lib.sets.get(si) {
-                if set.songs.is_empty() {
-                    return;
-                }
-                // the song open was taken out of the set: the next one is already in its place
-                let gone = dir > 0 && self.current.is_some_and(|c| !set.songs.contains(&c));
-                let np = (self.set_pos as i32 + if gone { 0 } else { dir }).clamp(0, set.songs.len() as i32 - 1) as usize;
-                if np != self.set_pos || self.current != Some(set.songs[np]) {
-                    self.set_pos = np;
-                    let id = set.songs[np];
+                // before the first song and after the last one there is nowhere to go
+                if let Some(p) = self.place_in_set(dir) {
+                    let id = set.songs[p];
+                    self.set_pos = p;
                     self.open_song(id, now);
                 }
             }
