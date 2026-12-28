@@ -160,6 +160,9 @@ impl PalcoApp {
             self.toast(tr("Não foi possível ler a cópia"), now);
             return;
         };
+        if self.look_only {
+            return self.restore_library(lib, now); // it says why not, and no file is unpacked
+        }
         if let Err(e) = unpack_files(&p.bytes, &dir) {
             self.toast(crate::tf!("Erro: {e}"), now);
             return;

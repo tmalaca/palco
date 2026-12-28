@@ -143,8 +143,11 @@ impl PalcoApp {
     /// The app was killed with the editor open: what was being written goes to the library.
     pub(super) fn recover_draft(&mut self) {
         let Some(bytes) = self.draft_file().and_then(|f| std::fs::read(f).ok()) else { return };
-        let Ok(Draft { song, text, handed }) = serde_json::from_slice(&bytes) else { return };
+        let Ok(Draft { song, mut text, handed }) = serde_json::from_slice(&bytes) else { return };
         self.draft_kept.text = Some(text.clone()); // taken away after the next save
+        if let Some((_, _, before)) = song.as_ref().filter(|_| handed && text.trim().is_empty()) {
+            text.clone_from(before); // the box was emptied, and an empty song is never saved
+        }
         let untouched = !handed && song.as_ref().is_some_and(|s| s.2 == text);
         let saved = match &song {
             Some((_, uid, _)) => {

@@ -196,7 +196,7 @@ impl PalcoApp {
                 return false;
             }
         }
-        self.toast(tr("Música guardada"), now);
+        self.toast(tr(if self.look_only { "A alteração só dura até fechar a app: nada está a ser guardado." } else { "Música guardada" }), now);
         true
     }
 }

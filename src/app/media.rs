@@ -834,6 +834,8 @@ impl PalcoApp {
                 let uid = self.rec_song.take().map(|uid| crate::names::current(&self.lib.renamed, &uid).to_string());
                 let id = self.lib.songs.iter().find(|s| Some(&s.uid) == uid.as_ref()).map(|s| s.id);
                 let kept = match id {
+                    // no song would name it at the next start: it stays where it can be found
+                    _ if self.look_only => None,
                     Some(id) => Some(self.lib.attach(id, &path, &dir)),
                     // deleted meanwhile: it comes back with the song
                     None => uid.and_then(|uid| self.lib.attach_deleted(&uid, &path, &dir)),

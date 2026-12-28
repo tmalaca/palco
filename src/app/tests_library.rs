@@ -1597,7 +1597,7 @@ fn a_song_only_in_memory_is_not_called_saved_nor_replaced() {
     for at in [2.0, 3.0] {
         assert!(!a.save_editor(at), "at {at}");
         assert!(a.notice.take().is_some());
-        assert!(a.toast.as_ref().is_none_or(|t| t.0 != "Música guardada"), "{:?}", a.toast);
+        assert!(a.toast.as_ref().is_none_or(|t| t.0 != tr("Música guardada")), "{:?}", a.toast);
     }
     assert!(a.back(&egui::Context::default(), 4.0) && a.panel.is_none(), "leaving works");
     a.begin_edit(None);
@@ -1636,4 +1636,56 @@ fn cancelling_after_a_refused_close_gives_up_only_what_came_later() {
     std::fs::remove_dir(blocked).unwrap();
     let h = start(&d, None, DESKTOP);
     assert_eq!(h.state().lib.songs.iter().filter(|s| s.text.starts_with("Before")).map(|s| s.text.as_str()).collect::<Vec<_>>(), ["Before\n"]);
+}
+
+/// The same, with the text box emptied: leaving it like that gives up nothing from before.
+#[test]
+fn an_emptied_editor_does_not_lose_what_was_handed_over() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), DESKTOP);
+    h.state_mut().ask_language = false;
+    h.run_steps(8);
+    h.state_mut().begin_edit(None);
+    h.state_mut().editor_text = "Before\n".into();
+    let blocked = d.library().with_extension("tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(held_open(&mut h));
+    let a = h.state_mut();
+    let ctx = egui::Context::default();
+    a.editor_text.clear();
+    a.keep_draft_file(&ctx, 1e6);
+    a.notice = None;
+    assert!(a.back(&ctx, 1e6 + 0.1) && a.panel.is_none());
+    killed(h);
+    std::fs::remove_dir(blocked).unwrap();
+    let h = start(&d, None, DESKTOP);
+    assert!(h.state().lib.songs.iter().any(|s| s.text == "Before\n"));
+}
+
+#[test]
+fn only_looking_says_an_edit_is_not_kept_and_unpacks_no_backup() {
+    let d = Folder::new();
+    std::fs::create_dir_all(d.library().parent().unwrap()).unwrap();
+    let mut mine = Library::default();
+    let id = mine.add_song("Minha\n".into());
+    crate::storage::save(&mine, &d.library()).unwrap();
+    // a whole backup, with a file
+    let sheet = d.0.join("folha.pdf");
+    std::fs::write(&sheet, "pdf").unwrap();
+    let mut other = Library::default();
+    let o = other.add_song("Outra\n".into());
+    other.song_mut(o).unwrap().files.push(crate::song::Attachment { name: "folha.pdf".into(), path: sheet.to_string_lossy().into_owned(), kind: crate::sheet::FileKind::Pdf });
+    let backup = d.0.join("a.palcobackup");
+    std::fs::write(&backup, crate::app::backup::backup_zip(&other).unwrap().0).unwrap();
+    let mut h = only_look(&d);
+    let a = h.state_mut();
+    a.begin_edit(Some(id));
+    a.editor_text += "mais\n";
+    assert!(a.save_editor(1.0));
+    assert!(a.toast.as_ref().is_some_and(|t| t.0 == tr("A alteração só dura até fechar a app: nada está a ser guardado.")), "{:?}", a.toast);
+    assert!(a.offer_restore(&backup));
+    a.restore_pending(2.0);
+    assert!(a.lib.songs[0].text.starts_with("Minha"));
+    let files = std::fs::read_dir(d.0.join("dados/anexos")).map(|r| r.count()).unwrap_or(0);
+    assert_eq!(files, 0);
 }
