@@ -291,6 +291,30 @@ fn a_repeat_link_jumps_when_touched() {
 }
 
 #[test]
+fn a_link_can_start_on_the_ring_of_another() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Sheet\n");
+    attach(&mut h, id, &pdf(&d.0, "a.pdf", 3), FileKind::Pdf);
+    settle(&mut h);
+    let mid = h.ctx.screen_rect().center();
+    let link = |h: &mut App, to: i32| {
+        h.state_mut().sheet.link_mode = true;
+        h.run_steps(1);
+        press(h, mid);
+        let t = now(h);
+        (0..to).for_each(|_| h.state_mut().turn_page(1, t));
+        settle(h);
+        press(h, mid + vec2(20.0, 60.0));
+        h.state_mut().page = 0;
+        settle(h);
+    };
+    link(&mut h, 1);
+    link(&mut h, 2);
+    let links = &h.state().lib.song(id).unwrap().links;
+    assert_eq!(links.iter().map(|l| (l.a_page, l.b_page)).collect::<Vec<_>>(), [(0, 1), (0, 2)]);
+}
+
+#[test]
 fn a_file_taken_away_keeps_the_marks_of_the_others() {
     let d = Folder::new();
     let (mut h, id) = with_song("Sheet\n");

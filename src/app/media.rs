@@ -286,6 +286,10 @@ impl PalcoApp {
                         let c = pos2(r.left() + at[0] * r.width(), r.top() + at[1] * r.height());
                         painter.circle_stroke(c, 14.0, Stroke::new(3.0_f32, APP_COLOR.gamma_multiply(0.8)));
                         painter.text(c, Align2::CENTER_CENTER, format!("{}", other + 1), FontId::proportional(11.0), APP_COLOR);
+                        // while a link is being made they are paper like the rest
+                        if self.sheet.link_mode {
+                            continue;
+                        }
                         let hit = Rect::from_center_size(c, vec2(44.0, 44.0));
                         if ui.interact(hit, Id::new(("link", here, (at[0] * 1000.0) as i32, (at[1] * 1000.0) as i32)), Sense::click()).clicked() {
                             jump = Some(other);
@@ -294,7 +298,7 @@ impl PalcoApp {
                 }
             }
         }
-        if let Some(p) = jump.filter(|_| !self.sheet.link_mode) {
+        if let Some(p) = jump {
             self.page = if two { p - p % 2 } else { p };
             self.sheet.half = false;
         } else if resp.clicked() {
