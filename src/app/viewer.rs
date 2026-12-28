@@ -195,10 +195,10 @@ impl PalcoApp {
         });
     }
 
-    /// Page view (or stage mode, whose pages are sections) is on, and not
+    /// Page view (or stage mode, whose pages are sections; or sheet music) is on, and not
     /// while drawing, which needs the long page.
     pub(super) fn page_mode_on(&self) -> bool {
-        (self.performance() || self.s().page_mode || self.s().stage_mode) && !self.drawing
+        (self.performance() || self.s().page_mode || self.s().stage_mode || self.sheet.active) && !self.drawing
     }
 
     /// Go one page forward or back; past the last/first page, to the

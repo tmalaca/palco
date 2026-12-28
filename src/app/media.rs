@@ -89,6 +89,24 @@ const SHEET_BG: Color32 = WINDOW_BG;
 /// A microphone that gives nothing at all.
 pub(super) const DEAF: &str = "O microfone não dá som nenhum: autorize o Palco nas definições de privacidade do sistema";
 
+/// `n` pages left the song's sheet music at `first`: its bookmarks and links go with them,
+/// and those of the pages after keep to their page.
+fn drop_pages(s: &mut Song, first: usize, n: usize) {
+    let moved = |p: usize| match p {
+        p if p < first => Some(p),
+        p if p < first + n => None,
+        p => Some(p - n),
+    };
+    s.bookmarks.retain_mut(|b| moved(b.page).map(|p| b.page = p).is_some());
+    s.links.retain_mut(|l| match (moved(l.a_page), moved(l.b_page)) {
+        (Some(a), Some(b)) => {
+            (l.a_page, l.b_page) = (a, b);
+            true
+        }
+        _ => false,
+    });
+}
+
 impl PalcoApp {
     /// Pages of a song's sheet music: (file, page) in order.
     pub(super) fn sheet_pages(&mut self, song: &Song) -> Vec<(String, usize)> {
@@ -97,7 +115,7 @@ impl PalcoApp {
             if !matches!(f.kind, FileKind::Pdf | FileKind::Image) {
                 continue;
             }
-            let n = *self.sheet.counts.entry(f.path.clone()).or_insert_with(|| sheet::page_count(Path::new(&f.path)));
+            let n = *self.sheet.counts.entry(f.path.clone()).or_insert_with(|| sheet::page_count(Path::new(&f.path)).max(1)); // one to say what is wrong
             for p in 0..n {
                 out.push((f.path.clone(), p));
             }
@@ -168,8 +186,9 @@ impl PalcoApp {
         let area = Rect::from_min_max(pos2(full.left() + 6.0, full.top() + 6.0), pos2(full.right() - 6.0, full.bottom() - footer));
         let two = self.s().sheet_two_pages && n > 1 && area.width() > area.height() * 1.15;
         self.sheet.two_up = two;
-        if two && self.page % 2 == 1 && self.page + 1 == n {
-            // last page alone on the right is fine; keep pairs starting even
+        if two {
+            self.page -= self.page % 2; // pairs start on the left
+            self.sheet.half = false;
         }
         let slots: Vec<(Rect, usize)> = if two {
             let w = (area.width() - 8.0) / 2.0;
@@ -244,10 +263,16 @@ impl PalcoApp {
                         Some(e) => crate::tf!("Página {} ilegível: {e}", pg + 1),
                         None => tr("A preparar a página…").to_string(),
                     };
-                    painter.text(slot.center(), Align2::CENTER_CENTER, msg, FontId::proportional(16.0), Color32::from_gray(220));
+                    let g = painter.layout(msg, FontId::proportional(16.0), Color32::from_gray(220), slot.width() - 24.0);
+                    painter.galley(slot.center() - g.size() / 2.0, g, Color32::WHITE);
                 }
             }
         }
+        // a long book: only the pages around this one stay in memory
+        let from = turn.and_then(|(_, _, from)| from);
+        self.sheet.tex.retain(|k, _| (k.3, k.4) == (crop, invert) && pages.iter().enumerate().any(|(i, p)| (i.abs_diff(self.page) <= 3 || from == Some(i)) && p.0 == k.0 && p.1 == k.1));
+        // the page takes the touches that its links, over it, do not
+        let resp = ui.interact(area, Id::new("sheet_page"), Sense::click());
         // link points: small teal rings; a tap jumps to the other end
         let mut jump: Option<usize> = None;
         let pointer = ui.ctx().input(|i| i.pointer.interact_pos());
@@ -266,8 +291,7 @@ impl PalcoApp {
                 }
             }
         }
-        let resp = ui.interact(area, Id::new("sheet_page"), Sense::click());
-        if let Some(p) = jump {
+        if let Some(p) = jump.filter(|_| !self.sheet.link_mode) {
             self.page = if two { p - p % 2 } else { p };
             self.sheet.half = false;
         } else if resp.clicked() {
@@ -338,6 +362,8 @@ impl PalcoApp {
         // and the floating buttons the bottom-right
         let menu_rect = Rect::from_min_size(pos2(full.center().x + 50.0, full.bottom() - footer + 2.0), vec2(160.0, footer - 4.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(menu_rect).layout(Layout::left_to_right(Align::Center)));
+        child.spacing_mut().button_padding.y = 2.0;
+        child.spacing_mut().interact_size.y = footer - 6.0;
         let (mut add_mark, mut goto, mut link, mut chart) = (false, None, false, false);
         child.menu_button(RichText::new(tr("Marcadores…")).size(13.0).color(Color32::WHITE), |ui| {
             for b in &song.bookmarks {
@@ -564,8 +590,11 @@ impl PalcoApp {
             ui.label(RichText::new(tr("Sem ficheiros anexados.")).color(DARK_LABEL));
         }
         if let Some(i) = remove {
+            let first = self.sheet_pages(&Song { files: song.files[..i].to_vec(), ..song.clone() }).len();
+            let pages = self.sheet_pages(&Song { files: vec![song.files[i].clone()], ..song.clone() }).len();
             let gone = self.lib.song_mut(song.id).map(|s| s.files.remove(i));
             if let (Some(f), Some(s)) = (gone, self.lib.song_mut(song.id)) {
+                drop_pages(s, first, pages);
                 if !s.files.iter().any(|f| matches!(f.kind, FileKind::Pdf | FileKind::Image)) {
                     s.sheet = false;
                     s.bookmarks.clear();

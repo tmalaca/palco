@@ -192,6 +192,156 @@ fn every_time_signature_has_its_lamps_inside_the_panel() {
     }
 }
 
+// ------------------------------------------------------------ sheet music
+
+#[test]
+fn two_pages_stay_in_pairs() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Sheet\n");
+    let next = h.state_mut().lib.add_song("Sheet, the next\n\nla".into());
+    h.set_size(DESKTOP);
+    attach(&mut h, id, &pdf(&d.0, "a.pdf", 4), FileKind::Pdf);
+    settle(&mut h);
+    assert!(h.state().sheet.two_up);
+    // back from the next song: the last pair, not the last page alone
+    let t = now(&h);
+    h.state_mut().lib.settings.sort_by = SortBy::Title;
+    h.state_mut().open_song(next, t);
+    h.run_steps(2);
+    let t = now(&h);
+    h.state_mut().turn_page(-1, t);
+    settle(&mut h);
+    assert_eq!((h.state().current, h.state().page), (Some(id), 2));
+    // turned upright on the second page and back
+    h.set_size(PHONE);
+    h.state_mut().page = 1;
+    settle(&mut h);
+    assert_eq!(h.state().page, 1);
+    h.set_size(DESKTOP);
+    settle(&mut h);
+    assert_eq!(h.state().page, 0);
+}
+
+#[test]
+fn pedals_turn_the_sheet_in_the_scrolling_view_too() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Sheet\n");
+    h.state_mut().lib.settings.page_mode = false;
+    attach(&mut h, id, &pdf(&d.0, "a.pdf", 3), FileKind::Pdf);
+    settle(&mut h);
+    for (key, page) in [(Key::PageDown, 1), (Key::ArrowRight, 2), (Key::PageUp, 1), (Key::ArrowLeft, 0)] {
+        h.press_key(key);
+        h.run_steps(3);
+        assert_eq!((h.state().current, h.state().page), (Some(id), page), "{key:?}");
+    }
+}
+
+#[test]
+fn a_swipe_on_the_sheet_turns_its_page_in_the_scrolling_view_too() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Sheet\n");
+    h.state_mut().lib.settings.page_mode = false;
+    attach(&mut h, id, &pdf(&d.0, "a.pdf", 3), FileKind::Pdf);
+    settle(&mut h);
+    drag(&mut h, &[pos2(380.0, 400.0), pos2(250.0, 400.0), pos2(120.0, 400.0)]);
+    assert_eq!((h.state().current, h.state().page), (Some(id), 1));
+}
+
+#[test]
+fn half_pages_turn_one_half_at_a_time() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Sheet\n");
+    h.state_mut().lib.settings.half_page = true;
+    attach(&mut h, id, &pdf(&d.0, "a.pdf", 2), FileKind::Pdf);
+    settle(&mut h);
+    let mut seen = Vec::new();
+    for dir in [1, -1, 1, 1, -1] {
+        let t = now(&h);
+        h.state_mut().turn_page(dir, t);
+        settle(&mut h);
+        seen.push((h.state().page, h.state().sheet.half));
+    }
+    assert_eq!(seen, [(0, true), (0, false), (0, true), (1, false), (0, false)]);
+    assert_eq!(h.state().current, Some(id));
+}
+
+#[test]
+fn a_repeat_link_jumps_when_touched() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Sheet\n");
+    attach(&mut h, id, &pdf(&d.0, "a.pdf", 3), FileKind::Pdf);
+    settle(&mut h);
+    h.state_mut().sheet.link_mode = true;
+    h.run_steps(1);
+    let mid = h.ctx.screen_rect().center();
+    press(&mut h, mid);
+    let t = now(&h);
+    h.state_mut().turn_page(1, t);
+    h.state_mut().turn_page(1, t);
+    settle(&mut h);
+    press(&mut h, mid + vec2(20.0, 60.0));
+    assert_eq!(h.state().lib.song(id).unwrap().links.len(), 1);
+    assert_eq!(h.state().page, 2);
+    press(&mut h, mid + vec2(20.0, 60.0));
+    assert_eq!(h.state().page, 0, "to the first place");
+    settle(&mut h);
+    press(&mut h, mid);
+    assert_eq!(h.state().page, 2, "and to the other");
+    assert!(!h.state().full_screen);
+}
+
+#[test]
+fn a_file_taken_away_keeps_the_marks_of_the_others() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Sheet\n");
+    attach(&mut h, id, &pdf(&d.0, "a.pdf", 2), FileKind::Pdf);
+    attach(&mut h, id, &pdf(&d.0, "b.pdf", 3), FileKind::Pdf);
+    let s = h.state_mut().lib.song_mut(id).unwrap();
+    s.bookmarks = vec![song::Bookmark { name: "a2".into(), page: 1 }, song::Bookmark { name: "b2".into(), page: 3 }];
+    s.links = vec![song::LinkPoint { a_page: 0, a: [0.5; 2], b_page: 4, b: [0.5; 2] }, song::LinkPoint { a_page: 2, a: [0.5; 2], b_page: 4, b: [0.5; 2] }];
+    h.state_mut().panel = Some(Panel::Attachments);
+    h.run_steps(3);
+    let first = h.get_all_by_label(tr("Tirar")).next().unwrap().raw_bounds().unwrap();
+    press(&mut h, pos2((first.x0 + first.x1) as f32 / 2.0, (first.y0 + first.y1) as f32 / 2.0));
+    let s = h.state().lib.song(id).unwrap();
+    assert_eq!(s.files.len(), 1);
+    assert_eq!(s.bookmarks.iter().map(|b| (b.name.as_str(), b.page)).collect::<Vec<_>>(), [("b2", 1)]);
+    assert_eq!(s.links.iter().map(|l| (l.a_page, l.b_page)).collect::<Vec<_>>(), [(0, 2)]);
+}
+
+#[test]
+fn damaged_and_missing_sheets_say_so_and_the_rest_goes_on() {
+    let d = Folder::new();
+    for (name, bytes) in [("cut.pdf", &b"%PDF-1.7\n1 0 obj"[..]), ("junk.pdf", b"not a pdf"), ("junk.png", b"\x89PNG\r\n\x1a\njunk"), ("empty.jpg", b"")] {
+        let (mut h, id) = with_song("Sheet\n");
+        let p = d.0.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        attach(&mut h, id, &p, FileKind::Pdf);
+        attach(&mut h, id, &pdf(&d.0, "good.pdf", 1), FileKind::Pdf);
+        settle(&mut h);
+        assert_eq!(h.state().page_count, 2, "{name}: the damaged file has a page that says so");
+        let t = now(&h);
+        h.state_mut().turn_page(1, t);
+        settle(&mut h);
+        assert!(h.state().sheet.shown() >= 1, "{name}: the good one is drawn");
+    }
+}
+
+#[test]
+fn a_long_book_does_not_keep_every_page_in_memory() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Sheet\n");
+    attach(&mut h, id, &pdf(&d.0, "a.pdf", 30), FileKind::Pdf);
+    settle(&mut h);
+    for _ in 0..29 {
+        let t = now(&h);
+        h.state_mut().turn_page(1, t);
+        settle(&mut h);
+    }
+    assert_eq!(h.state().page, 29);
+    assert!(h.state().sheet.shown() <= 10, "{} pages kept", h.state().sheet.shown());
+}
+
 // ------------------------------------------------------------ backing track, pad and drums
 
 fn wav(dir: &Path, name: &str, secs: f32) -> PathBuf {
