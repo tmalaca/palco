@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// Held for as long as this Palco is open.
 pub struct Only {
-    _lock: Option<File>,
+    _lock: File,
 }
 
 fn inbox(dir: &Path) -> PathBuf {
@@ -36,8 +36,9 @@ fn hand_over(dir: &Path, files: &[PathBuf]) -> std::io::Result<PathBuf> {
 /// `Some`: this is the only Palco open. `None`: another one took the files, so close.
 pub fn claim(dir: &Path, files: &[PathBuf]) -> Option<Only> {
     let _ = std::fs::create_dir_all(dir);
-    let Ok(lock) = File::options().create(true).truncate(false).write(true).open(dir.join("palco.aberto")) else {
-        return Some(Only { _lock: None });
+    let lock = match File::options().create(true).truncate(false).write(true).open(dir.join("palco.aberto")) {
+        Ok(lock) => lock,
+        Err(e) => { eprintln!("Cannot open the library lock: {e}"); return None; }
     };
     let mut left: Option<PathBuf> = None;
     let start = Instant::now();
@@ -48,11 +49,11 @@ pub fn claim(dir: &Path, files: &[PathBuf]) -> Option<Only> {
                 if let Some(f) = &left {
                     let _ = std::fs::remove_file(f);
                 }
-                return Some(Only { _lock: Some(lock) });
+                return Some(Only { _lock: lock });
             }
             Err(TryLockError::WouldBlock) => {}
             // a folder that cannot lock files (some network ones)
-            Err(TryLockError::Error(_)) => return Some(Only { _lock: None }),
+            Err(TryLockError::Error(e)) => { eprintln!("Cannot lock the library: {e}"); return None; }
         }
         match &left {
             None => {
@@ -110,6 +111,14 @@ pub fn watch(dir: &Path, woke: impl Fn() + Send + 'static) -> Receiver<Vec<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unavailable_lock_never_allows_a_writer() {
+        let dir = std::env::temp_dir().join(crate::sync::new_uid());
+        std::fs::create_dir_all(dir.join("palco.aberto")).unwrap();
+        assert!(claim(&dir, &[]).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn second_palco_hands_its_files_to_the_first() {

@@ -1315,3 +1315,22 @@ fn draft_retries_and_recovers_the_right_song() {
     let h = start(&d, None, PHONE);
     assert_eq!(h.state().lib.song(id).unwrap().text, "Second\n");
 }
+
+#[test]
+fn saving_before_the_next_frame_retires_the_old_draft() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), PHONE);
+    tap(&mut h, "Português");
+    let a = h.state_mut();
+    a.begin_edit(None);
+    a.editor_text = "Earlier\n".into();
+    a.keep_draft_file(&egui::Context::default(), 2.0);
+    a.editor_text = "Latest\n".into();
+    a.save_editor(2.1);
+    a.panel = None;
+    a.save_now().unwrap();
+    killed(h);
+    let h = start(&d, None, PHONE);
+    assert!(!h.state().lib.songs.iter().any(|s| s.text == "Earlier\n"));
+    assert!(h.state().lib.songs.iter().any(|s| s.text == "Latest\n"));
+}

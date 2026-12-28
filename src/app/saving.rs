@@ -85,6 +85,7 @@ impl PalcoApp {
             }
         }
         self.dirty = false;
+        if self.panel != Some(Panel::Editor) { self.retire_draft(); }
         Ok(())
     }
 

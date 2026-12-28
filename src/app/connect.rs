@@ -290,7 +290,7 @@ impl PalcoApp {
             None if self.conn.take_songs => {
                 self.conn.taken += cost;
                 self.dirty = true;
-                self.lib.add_song(st.text.clone())
+                self.lib.add_song(super::midi::band_chart(&st.text))
             }
             None => {
                 self.conn.status = crate::tf!("O líder está em \"{}\", que não existe neste aparelho", st.title);

@@ -121,6 +121,13 @@ jobs:
           adb shell cmd overlay disable com.android.internal.display.cutout.emulation.corner
           sleep 4
           drawn restored.png
+          # Remove the task normally to exercise Activity destruction before a fresh launch.
+          task=$(adb shell am stack list | sed -n 's/.*taskId=\([0-9]*\).*com\.tmalaca\.palco.*/\1/p' | sed -n '1p')
+          test -n "$task"
+          adb shell am stack remove "$task"
+          sleep 4
+          adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
+          drawn reopen.png
           for n in 1 2 3 4 5; do
             adb shell am force-stop com.tmalaca.palco
             adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
@@ -138,6 +145,7 @@ jobs:
             android.png
             overlay.png
             restored.png
+            reopen.png
             restart-*.png
             invitation.png
             emulator.log

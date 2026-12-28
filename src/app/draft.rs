@@ -23,14 +23,23 @@ impl PalcoApp {
         self.data_file.as_ref().map(|p| p.with_file_name("rascunho.json"))
     }
 
+    pub(super) fn retire_draft(&mut self) {
+        if self.draft_kept.text.is_none() { return; }
+        if let Some(file) = self.draft_file() {
+            match std::fs::remove_file(file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return,
+                _ => self.draft_kept = Kept::default(),
+            }
+        }
+    }
+
     /// Every frame, and after the last save: keep what is being written, and take the draft
     /// away once the library has it or it was given up.
     pub(super) fn keep_draft_file(&mut self, ctx: &egui::Context, now: f64) {
         let Some(file) = self.draft_file() else { return };
         if self.panel != Some(Panel::Editor) {
-            if !self.dirty && self.draft_kept.text.is_some() {
-                let _ = std::fs::remove_file(file);
-                self.draft_kept = Kept::default();
+            if !self.dirty {
+                self.retire_draft();
             }
             return;
         }

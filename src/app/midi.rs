@@ -5,6 +5,16 @@ use super::*;
 #[cfg(not(target_os = "android"))]
 use std::sync::mpsc::channel;
 
+fn directive(line: &str) -> Option<&str> {
+    let (key, value) = line.trim().split_once(':')?;
+    key.trim().trim_start_matches('{').eq_ignore_ascii_case("midi").then(|| value.trim().trim_end_matches('}'))
+}
+
+/// A leader can share words and chords, never install commands on an instrument.
+pub(super) fn band_chart(text: &str) -> String {
+    text.split_inclusive('\n').filter(|line| directive(line).is_none()).collect()
+}
+
 /// MIDI messages of a song's "MIDI:" lines. Words: `PC5` program change
 /// (1-128), `CC7:100` control change, `MSB0` / `LSB1` bank select,
 /// `N60` note on+off, `@2` channel for what follows, or raw hex bytes `B0 07 64`.
@@ -12,13 +22,7 @@ pub fn midi_messages(text: &str, channel: u8) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut ch = channel.clamp(1, 16) - 1;
     for line in text.lines() {
-        let t = line.trim();
-        let body = if let Some((k, v)) = t.split_once(':') {
-            let k = k.trim().trim_start_matches('{').to_lowercase();
-            if k == "midi" { v.trim().trim_end_matches('}') } else { continue }
-        } else {
-            continue;
-        };
+        let Some(body) = directive(line) else { continue };
         let words: Vec<&str> = body.split([' ', ',', ';']).filter(|w| !w.is_empty()).collect();
         let mut i = 0;
         while i < words.len() {
@@ -219,6 +223,7 @@ impl PalcoApp {
         if s.midi_next.is_some() || s.midi_prev.is_some() || s.midi_songs && self.lib.songs.iter().any(sends) {
             self.midi_start(now);
         }
+        if self.desk.mode == desk::Mode::Home { return; }
         if let Some(song) = self.current_song() {
             self.midi_song_opened(&song, now);
         }
@@ -373,6 +378,28 @@ mod tests {
     use super::*;
 
     /// Android opens the instruments one by one, after the song is on the screen.
+    #[test]
+    fn home_does_not_send_the_hidden_song() {
+        let mut h = crate::app::tests::app();
+        let a = h.state_mut();
+        a.lib.settings.midi_songs = true;
+        a.current = Some(a.lib.add_song("Song\nMIDI: PC5\n".into()));
+        a.shot_mode = false;
+        a.panel = None;
+        a.desk.mode = desk::Mode::Home;
+        h.run_steps(2);
+        assert!(h.state().conn.midi_sent.is_empty());
+        h.state_mut().desk.mode = desk::Mode::Read;
+        h.state_mut().midi_at_start(1.0);
+        assert_eq!(h.state().conn.midi_sent, [[0xC0, 4]]);
+    }
+
+    #[test]
+    fn a_band_chart_cannot_install_instrument_commands() {
+        let chart = "Song\nMIDI: PC5\n {Midi: F0 43 F7}\nWords\n";
+        assert_eq!(band_chart(chart), "Song\nWords\n");
+    }
+
     #[test]
     fn revoked_permissions_stop_queued_midi() {
         for songs in [true, false] {
