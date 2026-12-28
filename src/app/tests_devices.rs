@@ -642,6 +642,7 @@ fn an_interrupted_sync_goes_on_where_it_was() {
         pc.attach("Um\n", &format!("pauta{n}.pdf"), &vec![n; 200_000]);
     }
     let mut tries = 0;
+    let mut had = 0;
     while tab.texts().len() < 2 {
         tries += 1;
         assert!(tries < 6, "never ends: {}", tab.a().sync.status);
@@ -650,6 +651,8 @@ fn an_interrupted_sync_goes_on_where_it_was() {
         meet(&mut pc, &mut tab);
         if tab.texts().len() < 2 {
             assert!(tab.a().sync.status.contains("connection"), "{}", tab.a().sync.status);
+            assert!(tab.a().sync.came.len() > had, "nothing new came");
+            had = tab.a().sync.came.len();
         }
     }
     assert!(tries > 1);
@@ -657,6 +660,30 @@ fn an_interrupted_sync_goes_on_where_it_was() {
     assert_eq!((pc.texts().len(), pc.a().lib.trash.len()), (2, 0));
     let left = std::fs::read_dir(tab.dir.join("anexos")).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().ends_with(".part")).count();
     assert_eq!(left, 0);
+}
+
+/// The files of songs deleted for good, still in the folder, are nobody else's business.
+#[test]
+fn the_names_of_files_no_song_has_stay_here() {
+    let mut tab = device(&["Um\n"]);
+    tab.attach("Um\n", "pauta.pdf", b"pauta");
+    std::fs::write(tab.dir.join("anexos/segredo.pdf"), "x").unwrap();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    let dir = tab.dir.clone();
+    let computer = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut have = Vec::new();
+        let _ = crate::lan::serve(&mut s, "pc", &dir, |_| true, |hello| {
+            have = hello.have;
+            None
+        });
+        have
+    });
+    let ctx = tab.h.ctx.clone();
+    tab.a().sync_now(&ctx, at);
+    let have = computer.join().unwrap();
+    assert!(have.len() == 1 && have[0].ends_with("-pauta.pdf"), "{have:?}");
 }
 
 #[test]

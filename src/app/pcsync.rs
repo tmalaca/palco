@@ -7,7 +7,7 @@ use super::nets::{self, device_label};
 use super::panels::primary_button;
 use super::*;
 use crate::lan::{self, Base, Door, Hello, Reply};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -16,6 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 type Files = HashMap<String, PathBuf>;
+
+/// How a visit ended, and the files that arrived.
+type Answer = (Result<(String, Reply), String>, Vec<String>);
 
 /// Who comes in has this long to give the code, or the others wait for nothing.
 const KNOCK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
@@ -77,7 +80,7 @@ impl Drop for Server {
 pub(super) struct Visit {
     addr: String,
     sent: Base,
-    answer: Receiver<Result<(String, Reply), String>>,
+    answer: Receiver<Answer>,
 }
 
 #[derive(Default)]
@@ -86,6 +89,8 @@ pub(crate) struct SyncState {
     pub(super) server: Option<Server>,
     pub(super) server_error: String,
     pub(super) visit: Option<Visit>,
+    /// files that arrived before the line was cut: here, though no song has them yet
+    pub(super) came: HashSet<String>,
     pub status: String,
     pub addr_text: String,
     pub code_text: String,
@@ -191,8 +196,14 @@ fn line_error(e: &std::io::Error) -> String {
     }
 }
 
-/// Tablet: send the library, take the joined one and the missing files.
-fn start_client(target: String, code: String, hello: Hello, bases: BTreeMap<String, Base>, files: Files, dir: PathBuf, ctx: egui::Context) -> Receiver<Result<(String, Reply), String>> {
+/// The names of what is in a folder.
+fn listing(dir: &Path) -> HashSet<String> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect()
+}
+
+/// Tablet: send the library, take the joined one and the missing files. Also says which files
+/// arrived, however it ended.
+fn start_client(target: String, code: String, hello: Hello, bases: BTreeMap<String, Base>, files: Files, dir: PathBuf, ctx: egui::Context) -> Receiver<Answer> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let run = || -> Result<(String, Reply), String> {
@@ -206,7 +217,10 @@ fn start_client(target: String, code: String, hello: Hello, bases: BTreeMap<Stri
                 Err(e) => line_error(&e),
             })
         };
-        let _ = tx.send(run());
+        let before = listing(&dir);
+        let r = run();
+        let came = listing(&dir).difference(&before).cloned().collect();
+        let _ = tx.send((r, came));
         ctx.request_repaint();
     });
     rx
@@ -251,10 +265,11 @@ impl PalcoApp {
         let done = self.sync.visit.as_ref().and_then(|v| match v.answer.try_recv() {
             Ok(r) => Some(r),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err(tr("a ligação caiu").to_string())),
+            Err(TryRecvError::Disconnected) => Some((Err(tr("a ligação caiu").to_string()), Vec::new())),
         });
-        if let (Some(r), Some(v)) = (done, self.sync.visit.as_ref().map(|v| (v.addr.clone(), v.sent.clone()))) {
+        if let (Some((r, came)), Some(v)) = (done, self.sync.visit.as_ref().map(|v| (v.addr.clone(), v.sent.clone()))) {
             self.sync.visit = None;
+            self.sync.came.extend(came);
             match r.and_then(|(device, reply)| self.sync_finish(device, reply, &v.0, &v.1, now)) {
                 Ok(()) => {}
                 Err(e) => self.sync_failed(e, now),
@@ -328,7 +343,7 @@ impl PalcoApp {
     fn sync_answer(&mut self, h: Hello, now: f64) -> Result<(Reply, Files), String> {
         self.join_device(&h.lib, &h.base, None, now)?;
         let files = lan::local_files(&self.lib);
-        let theirs: std::collections::HashSet<String> = h.have.into_iter().collect();
+        let theirs: HashSet<String> = h.have.into_iter().collect();
         let (sending, need) = lan::plan_files(&lan::file_names(&self.lib), &files, &theirs, h.audio, crate::sync::KEEPS_AUDIO);
         let who = if h.name.is_empty() { tr("o tablet").to_string() } else { h.name.chars().take(40).collect() };
         let when = library::format_date_time(library::unix_now());
@@ -343,9 +358,10 @@ impl PalcoApp {
             return;
         }
         let files = lan::local_files(&self.lib);
-        // what came before a line was cut is there, though no song has it yet
-        let here = std::fs::read_dir(self.files_dir()).into_iter().flatten().flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|n| !n.starts_with('.'));
-        let have = files.keys().cloned().chain(here).collect();
+        // what came before a line was cut, too; the rest of the folder is of songs that are gone
+        let dir = self.files_dir();
+        self.sync.came.retain(|n| dir.join(n).is_file());
+        let have = files.keys().chain(&self.sync.came).cloned().collect::<HashSet<_>>().into_iter().collect();
         let hello = Hello { name: device_name(&self.lib), base: Base::default(), lib: lan::outgoing(&self.lib), have, audio: crate::sync::KEEPS_AUDIO };
         self.sync.status = crate::tf!("A sincronizar com {addr}…");
         let answer = start_client(nets::with_port(&addr, self.conn.ports.sync), self.sync.code_text.clone(), hello, self.lib.lan_bases.clone(), files, self.files_dir(), ctx.clone());
@@ -355,6 +371,7 @@ impl PalcoApp {
     fn sync_finish(&mut self, computer: String, reply: Reply, addr: &str, sent: &Base, now: f64) -> Result<(), String> {
         let base = self.lib.lan_bases.get(&computer).cloned().unwrap_or_default();
         let o = self.join_device(&reply.lib, &base, Some((computer, sent)), now)?;
+        self.sync.came.clear(); // the songs have them now
         // the cable's address changes every time: the Wi-Fi one stays the remembered one
         let cable = self.conn.nets().iter().any(|n| n.usb && n.reaches(addr));
         if !cable || self.lib.settings.lan_last.is_empty() {
