@@ -978,6 +978,20 @@ fn a_songs_midi_lines_are_sent_when_it_opens() {
     assert!(slides.iter().all(|s| s.lines.iter().all(|l| !l.contains("PC5"))), "{slides:?}");
 }
 
+#[test]
+fn while_the_instruments_open_only_the_song_on_the_screen_waits() {
+    let mut d = opened(&["Um\nMIDI: PC1\n", "Dois\nMIDI: PC2\n"], |s| s.midi_songs = true);
+    let ids: Vec<u64> = d.a().lib.songs.iter().map(|s| s.id).collect();
+    d.a().conn.midi_sent.clear();
+    d.a().conn.midi_wait = Some(Default::default());
+    d.a().open_song(ids[0], 1.0);
+    d.a().open_song(ids[1], 1.0);
+    assert!(d.a().conn.midi_sent.is_empty());
+    d.a().midi_tick(1.0);
+    assert_eq!(d.a().conn.midi_sent, [[0xC0, 1]]);
+    assert!(d.a().conn.midi_wait.is_none());
+}
+
 /// A song may come from anybody, also from the leader of the band.
 #[test]
 fn a_song_sends_no_midi_unless_the_person_wants_it() {

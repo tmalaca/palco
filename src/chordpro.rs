@@ -11,6 +11,13 @@ pub(crate) fn directive(inner: &str) -> (String, &str) {
     (k.to_lowercase(), v.strip_prefix(':').unwrap_or(v).trim())
 }
 
+/// A line in braces: `{title: X}`, `{title X}` or `{meta: title X}`.
+pub(crate) fn braces(line: &str) -> Option<(String, String)> {
+    let (k, v) = directive(line.trim().strip_prefix('{')?.strip_suffix('}')?);
+    let (k, v) = if k == "meta" { directive(v) } else { (k, v) };
+    Some((k, v.to_string()))
+}
+
 /// The name given to a part ("Verso 2", `label="Verso 2"`), or `usual`.
 pub(crate) fn part_label(v: &str, usual: &str) -> String {
     let quoted = v.split_once("label=").map(|(_, l)| match l.chars().next() {

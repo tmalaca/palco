@@ -71,6 +71,7 @@ pub(crate) struct ConnState {
     pub(super) midi_in: Vec<midir::MidiInputConnection<()>>,
     #[cfg(not(target_os = "android"))]
     pub(super) midi_out: Vec<midir::MidiOutputConnection>,
+    pub(super) midi_wait: Option<super::midi::Waiting>,
     pub(super) midi_rx: Option<Receiver<Vec<u8>>>,
     /// what would have gone out
     #[cfg(test)]
@@ -209,6 +210,7 @@ impl PalcoApp {
             }
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
+        self.midi_tick(now);
         // MIDI in
         let mut msgs: Vec<Vec<u8>> = Vec::new();
         #[cfg(target_os = "android")]

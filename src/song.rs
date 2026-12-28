@@ -248,17 +248,17 @@ pub(crate) fn meta_line(line: &str) -> Option<(String, String)> {
 
 /// The song's text with another title: only the line that gives the title changes.
 pub(crate) fn retitle(text: &str, title: &str, new: &str) -> String {
-    let directive = |t: &str| t.strip_prefix('{').and_then(|t| t.strip_suffix('}')).and_then(|t| t.split_once(':')).map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string()));
     let mut lines: Vec<&str> = text.split('\n').collect();
     let named = |l: &&str| {
         let l = l.trim();
-        directive(l).or_else(|| meta_line(l)).is_some_and(|(k, v)| matches!(k.as_str(), "title" | "t") && v.trim() == title)
+        crate::chordpro::braces(l).or_else(|| meta_line(l)).is_some_and(|(k, v)| matches!(k.as_str(), "title" | "t") && v.trim() == title)
     };
     // the last one wins, as in `parse`; without any, the title is a line of its own
     let i = lines.iter().rposition(named).or_else(|| lines.iter().position(|l| l.trim_start_matches('\u{feff}').trim() == title));
     let Some(i) = i else { return text.to_string() };
     let l = lines[i];
-    let at = l.find(':').filter(|_| named(&l)).map_or(0, |c| c + 1);
+    // the name of the line comes before: "{title: Title}"
+    let at = l.rfind(title).unwrap_or(0);
     let line = format!("{}{}", &l[..at], l[at..].replacen(title, new, 1));
     lines[i] = &line;
     lines.join("\n")
@@ -302,7 +302,7 @@ pub fn parse(text: &str) -> Parsed {
     let mut header_lines = 0usize; // title + artist slots
     let mut in_header = true;
     // {title: …}: the artist comes in braces too, and is not the first line of the song
-    let title_in_braces = text.lines().map(|l| l.trim_start().to_lowercase()).any(|l| l.starts_with("{title:") || l.starts_with("{t:"));
+    let title_in_braces = text.lines().filter_map(crate::chordpro::braces).any(|(k, _)| k == "title" || k == "t");
     // ChordPro: "#" lines are notes to whoever edits the file
     let chordpro = text.lines().any(|l| l.trim_start().starts_with('{'));
     // the artist when there is no {artist}

@@ -98,8 +98,51 @@ fn trigger_name(t: u8) -> String {
     if t >= 128 { crate::tf!("controlador {}", t - 128) } else { crate::tf!("nota {t}") }
 }
 
+/// Messages of a song that opened before the instruments did: on Android they open one by
+/// one, some time after being asked.
+#[derive(Default)]
+pub(super) struct Waiting {
+    messages: Vec<Vec<u8>>,
+    until: f64,
+    /// how many instruments were open, and since when
+    open: (usize, f64),
+}
+
+impl Waiting {
+    const LONGEST: f64 = 6.0;
+    /// with no other instrument opening in this time, all are there
+    const QUIET: f64 = 0.7;
+
+    fn begin(now: f64) -> Self {
+        Waiting { messages: Vec::new(), until: now + Self::LONGEST, open: (0, now) }
+    }
+
+    /// `None` while waiting; then what to send.
+    fn over(&mut self, open: usize, now: f64) -> Option<Vec<Vec<u8>>> {
+        if open != self.open.0 {
+            self.open = (open, now);
+        }
+        let ready = open > 0 && now - self.open.1 >= Self::QUIET;
+        (ready || now >= self.until).then(|| std::mem::take(&mut self.messages))
+    }
+}
+
 impl PalcoApp {
-    pub(super) fn midi_start(&mut self) {
+    /// The instruments being opened, and the song's messages when they are.
+    pub(super) fn midi_tick(&mut self, now: f64) {
+        #[cfg(target_os = "android")]
+        if self.conn.midi_wait.is_some() {
+            self.conn.midi_devices = crate::ime::midi::devices();
+        }
+        let open = self.conn.midi_devices.len();
+        let Some(w) = &mut self.conn.midi_wait else { return };
+        if let Some(messages) = w.over(open, now) {
+            self.conn.midi_wait = None;
+            messages.iter().for_each(|m| self.midi_send(m));
+        }
+    }
+
+    pub(super) fn midi_start(&mut self, now: f64) {
         if self.conn.midi_started || self.shot_mode {
             return;
         }
@@ -107,11 +150,13 @@ impl PalcoApp {
         if cfg!(test) {
             return; // no real device in a test
         }
+        self.conn.midi_wait = cfg!(target_os = "android").then(|| Waiting::begin(now));
         #[cfg(target_os = "android")]
         {
             if crate::ime::midi::start() {
                 self.conn.midi_devices = crate::ime::midi::devices();
             } else {
+                self.conn.midi_wait = None;
                 self.conn.midi_devices = vec![tr("Este aparelho não tem MIDI").into()];
             }
         }
@@ -166,7 +211,7 @@ impl PalcoApp {
         let s = &self.lib.settings;
         let sends = |x: &Song| !midi_messages(&x.text, s.midi_channel).is_empty();
         if s.midi_next.is_some() || s.midi_prev.is_some() || s.midi_songs && self.lib.songs.iter().any(sends) {
-            self.midi_start();
+            self.midi_start(now);
         }
         if let Some(song) = self.current_song() {
             self.midi_song_opened(&song, now);
@@ -196,10 +241,13 @@ impl PalcoApp {
         }
         let msgs = self.midi_of(song);
         if !msgs.is_empty() {
-            self.midi_start();
+            self.midi_start(now);
         }
-        if self.conn.midi_started {
-            msgs.iter().for_each(|m| self.midi_send(m));
+        match &mut self.conn.midi_wait {
+            // the song on the screen, not the one before
+            Some(w) => w.messages = msgs,
+            None if self.conn.midi_started => msgs.iter().for_each(|m| self.midi_send(m)),
+            None => {}
         }
     }
 
@@ -249,8 +297,7 @@ impl PalcoApp {
     }
 
     pub(super) fn midi_panel(&mut self, ui: &mut Ui, now: f64) {
-        let _ = now;
-        self.midi_start();
+        self.midi_start(now);
         group_label(ui, tr("Aparelhos"));
         if ui.button(tr("Procurar outra vez")).clicked() {
             self.conn.midi_started = false;
@@ -259,7 +306,7 @@ impl PalcoApp {
                 self.conn.midi_in.clear();
                 self.conn.midi_out.clear();
             }
-            self.midi_start();
+            self.midi_start(now);
         }
         #[cfg(target_os = "android")]
         if ui.button(tr("Ligar aparelhos MIDI Bluetooth emparelhados")).clicked() {
@@ -318,6 +365,20 @@ impl PalcoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Android opens the instruments one by one, after the song is on the screen.
+    #[test]
+    fn messages_wait_for_the_instruments_to_open() {
+        let mut w = Waiting::begin(10.0);
+        w.messages = vec![vec![0xC0, 4]];
+        assert_eq!(w.over(0, 10.5), None);
+        assert_eq!(w.over(1, 11.0), None);
+        assert_eq!(w.over(2, 11.5), None, "one more has just opened");
+        assert_eq!(w.over(2, 12.0), None);
+        assert_eq!(w.over(2, 12.3), Some(vec![vec![0xC0, 4]]));
+        // with none, it does not wait for ever
+        assert_eq!(Waiting::begin(10.0).over(0, 16.0), Some(vec![]));
+    }
 
     #[test]
     fn a_song_sends_so_much_and_no_more() {

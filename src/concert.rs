@@ -157,21 +157,47 @@ pub(crate) fn fold(text: &str) -> String {
         })
         .collect()
 }
+
+/// A song as the search reads it.
+struct Searched {
+    body: String,
+    /// without the chords, which cut words in two
+    lyrics: String,
+    key: Option<String>,
+}
+
+thread_local! {
+    /// Kept by the song's text: the lists search the whole library at each frame.
+    static SEARCHED: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<Searched>>> = Default::default();
+}
+
+fn searched(text: &str) -> std::rc::Rc<Searched> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    SEARCHED.with_borrow_mut(|kept| {
+        // old versions of songs being written also stay here
+        if kept.len() > 20_000 {
+            kept.clear();
+        }
+        kept.entry(h.finish())
+            .or_insert_with(|| {
+                let body = fold(text);
+                let lyrics = if body.contains('[') { fold(&crate::song::to_plain_lyrics(text)) } else { String::new() };
+                std::rc::Rc::new(Searched { body, lyrics, key: crate::song::parse(text).meta.key })
+            })
+            .clone()
+    })
+}
+
 pub fn matches_song(text: &str, query: &str) -> bool {
     if query.trim().is_empty() {
         return true;
     }
-    let body = fold(text);
-    let lyrics = if body.contains('[') {
-        fold(&crate::song::to_plain_lyrics(text))
-    } else {
-        String::new()
-    };
-    fold(query).split_whitespace().all(|word| {
-        if let Some(key) = word.strip_prefix('#') {
-            return crate::song::parse(text).meta.key.is_some_and(|k| k.eq_ignore_ascii_case(key));
-        }
-        body.contains(word) || lyrics.contains(word)
+    let s = searched(text);
+    fold(query).split_whitespace().all(|word| match word.strip_prefix('#') {
+        Some(key) => s.key.as_ref().is_some_and(|k| k.eq_ignore_ascii_case(key)),
+        None => s.body.contains(word) || s.lyrics.contains(word),
     })
 }
 
@@ -205,6 +231,30 @@ mod tests {
         assert!(matches!(result[0].as_ref(),Some(r) if r.key.is_none() && r.no_duration && r.missing == ["part.pdf"]));
         assert!(result[1].is_none());
         assert!(l.preflight(i, |_| true)[0].as_ref().unwrap().missing.is_empty());
+    }
+    #[test]
+    fn a_copy_is_told_apart_however_the_title_is_written() {
+        for (text, copy) in [
+            ("{title Um}\n[C]la\n", "{title Um (cópia)}\n[C]la\n"),
+            ("{meta: title Um}\nla\n", "{meta: title Um (cópia)}\nla\n"),
+            ("{t: t}\nt\n", "{t: t (cópia)}\nt\n"),
+            ("Um\nArtista\n", "Um (cópia)\nArtista\n"),
+            ("Title: Title\nla\n", "Title: Title (cópia)\nla\n"),
+        ] {
+            let title = crate::song::parse(text).meta.title;
+            assert_eq!(crate::song::retitle(text, &title, &format!("{title} (cópia)")), copy);
+        }
+    }
+    /// `cargo test --lib search_time -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn search_time() {
+        let songs: Vec<String> = (0..2000).map(|i| format!("Song {i}\nArtist\nKey: G\n\n{}", "[G]Uma linha com a[C]cordes e palavras\n".repeat(40))).collect();
+        for word in ["palavras", "acordes", "#g"] {
+            let t = std::time::Instant::now();
+            assert_eq!(songs.iter().filter(|s| matches_song(s, word)).count(), 2000);
+            println!("{word}: {:?}", t.elapsed());
+        }
     }
     #[test]
     fn rehearsal_tempo_stays_within_the_metronome() {
