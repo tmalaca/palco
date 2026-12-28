@@ -309,10 +309,19 @@ pub fn parse(text: &str) -> Parsed {
     let mut subtitle = String::new();
     // inside {start_of_tab}: Some(true) once the staff has begun
     let mut staff: Option<bool> = None;
+    // whether that part has its {end_of_tab}: without it, it goes as far as the next part
+    let mut closed = true;
 
     let mut lines = text.lines().peekable();
     // chords read from the line right above a staff
     let mut above: Vec<(usize, String)> = Vec::new();
+    // that line as written: with no staff right under it, it is a line of the song
+    let mut row = "";
+    let alone = |blocks: &mut Vec<Block>, above: &mut Vec<_>, row: &str| {
+        if !std::mem::take(above).is_empty() {
+            blocks.push(Block::Line(parse_line(row)));
+        }
+    };
     while let Some(raw) = lines.next() {
         let line = raw.trim_end();
         let trimmed = line.trim();
@@ -332,16 +341,22 @@ pub fn parse(text: &str) -> Parsed {
         if lines.peek().is_some_and(|n| is_tab_line(n) || ["{sot", "{start_of_tab"].iter().any(|d| n.trim_start().starts_with(d))) {
             // ("[Solo]" over a staff is its heading)
             if let Some(c) = only_chords(line).filter(|_| section_heading(trimmed, false).is_none()) {
-                above = c;
+                alone(&mut blocks, &mut above, row);
+                (above, row) = (c, line);
                 continue;
             }
         }
 
+        if staff.is_some() && !closed && (is_section_label(trimmed) || section_heading(trimmed, false).is_some()) {
+            staff = None;
+            alone(&mut blocks, &mut above, row);
+        }
         // a staff written in another way ("|--3--|", a drum part): as it is too
         if let Some(begun) = staff.filter(|_| !trimmed.is_empty() && !trimmed.starts_with('{')) {
             let more = lines.peek().is_some_and(|n| !n.trim().is_empty() && !n.trim().starts_with('{'));
             if let Some(c) = only_chords(line).filter(|_| more) {
-                above = c;
+                alone(&mut blocks, &mut above, row);
+                (above, row) = (c, line);
                 staff = Some(false);
                 continue;
             }
@@ -372,10 +387,13 @@ pub fn parse(text: &str) -> Parsed {
                 "sob" | "start_of_bridge" => Some(part_label(v, "Bridge")),
                 "sot" | "start_of_tab" | "sog" | "start_of_grid" => {
                     staff = matches!(k.as_str(), "sot" | "start_of_tab").then_some(false);
+                    let mut marks = lines.clone().filter_map(|l| Some(directive(l.trim().strip_prefix('{')?.strip_suffix('}')?).0));
+                    closed = marks.find(|k| ["sot", "start_of_tab", "eot", "end_of_tab"].contains(&k.as_str())).is_some_and(|k| k.starts_with('e'));
                     Some(part_label(v, "")).filter(|n| !n.is_empty())
                 }
                 "eot" | "end_of_tab" => {
                     staff = None;
+                    alone(&mut blocks, &mut above, row);
                     None
                 }
                 "meta" => {
@@ -402,6 +420,10 @@ pub fn parse(text: &str) -> Parsed {
             };
             if let Some(name) = part {
                 in_header = false;
+                if !closed && !matches!(k.as_str(), "sot" | "start_of_tab") {
+                    staff = None;
+                    alone(&mut blocks, &mut above, row);
+                }
                 blocks.push(Block::Section(name));
             }
             continue;
@@ -456,6 +478,7 @@ pub fn parse(text: &str) -> Parsed {
         in_header = false;
         blocks.push(Block::Line(parse_line(line)));
     }
+    alone(&mut blocks, &mut above, row);
     while matches!(blocks.last(), Some(Block::Blank)) {
         blocks.pop();
     }

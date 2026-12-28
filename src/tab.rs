@@ -167,4 +167,42 @@ mod tests {
         assert!(!is_tab_line("E | A | D - G - A - B") && !is_tab_line("Amor - - - -") && !is_tab_line("F|---"));
         assert!(is_tab_line("Eb|--3--|") && is_tab_line("  D|-0-0-0-|"));
     }
+
+    fn shown(text: &str) -> Vec<String> {
+        let one = |b: &Block| match b {
+            Block::Section(s) => format!("# {s}"),
+            Block::Tab(t) => format!("tab {} {}", t.chords.iter().map(|c| c.1.as_str()).collect::<Vec<_>>().join(" "), t.lines.join("/")),
+            Block::Line(l) => l.segs.iter().map(|(c, t)| c.as_ref().map(|c| format!("[{c}]")).unwrap_or_default() + t).collect(),
+            Block::Comment(c) => format!("({c})"),
+            Block::Blank => String::new(),
+        };
+        parse(text).blocks.iter().map(one).filter(|s| !s.is_empty()).collect()
+    }
+
+    /// {sot} that nobody closed goes only as far as the next part.
+    #[test]
+    fn a_new_part_ends_a_tab_left_open() {
+        let sung = ["[C]Canta co[G]migo", "outra linha"];
+        for (part, name) in [("{soc}", "Chorus"), ("{sov: Verso 2}", "Verso 2"), ("{start_of_intro}", "Intro"), ("{c: Refrão}", "Refrão"), ("Refrão:", "Refrão"), ("[Refrão]", "Refrão"), ("Refrão", "Refrão")] {
+            let text = format!("{{t: T}}\n{{sot}}\n|--3--|\n{part}\n{}\n{{sot}}\n|--5--|\n{{eot}}\n", sung.join("\n"));
+            let name = format!("# {name}");
+            assert_eq!(shown(&text), ["tab  |--3--|", &name, sung[0], sung[1], "tab  |--5--|"], "{part}");
+            assert!(to_plain_lyrics(&text).contains("Canta comigo\noutra linha"), "{part}");
+        }
+        // one that is closed keeps everything up to its end
+        assert_eq!(shown("{t: T}\n{sot}\n|--3--|\nSolo:\n|--5--|\n{eot}\nla"), ["tab  |--3--|/Solo:/|--5--|", "la"]);
+    }
+
+    #[test]
+    fn lines_of_chords_in_a_tab_are_all_kept() {
+        let rows = "[Am] [F]\n[C] [G]\n[Dm]\n";
+        for staff in ["|--3--|", "e|--3--|"] {
+            let got = shown(&format!("{{t: T}}\n{{sot}}\n{rows}{staff}\n{{eot}}\n"));
+            assert_eq!(got, ["[Am] [F]", "[C] [G]", &format!("tab Dm {staff}")]);
+        }
+        assert_eq!(shown("{t: T}\n[Am]\n{sot}\n[C]\n|--3--|\n{eot}\n"), ["[Am]", "tab C |--3--|"]);
+        // and before another part, when the tab was left open
+        assert_eq!(shown("{t: T}\n{sot}\n|--3--|\n[Am]\nRefrão:\nla\n"), ["tab  |--3--|", "[Am]", "# Refrão", "la"]);
+        assert_eq!(shown("{t: T}\n[Am]\n{sot}\n{eot}\nla\n"), ["[Am]", "la"]);
+    }
 }
