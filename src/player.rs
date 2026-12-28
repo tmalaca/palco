@@ -9,7 +9,7 @@
 use crate::i18n::tr;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -37,8 +37,18 @@ impl Default for Levels {
 /// Seconds of decoded sound kept ready.
 const AHEAD_S: f32 = 1.5;
 
+/// Frames put in the queue each time: the sound card never waits for more than this copy.
+const PIECE: usize = 1024;
+
+/// The sound card's callback waits for the queue, because going on without it is a hole in the
+/// music. So whoever else holds it only copies a few frames: it has all its room from the
+/// start (`ahead`), nothing is decoded with it held, and the screen reads `queued` instead.
 struct Shared {
     queue: Mutex<VecDeque<[f32; 2]>>,
+    /// how many frames are in the queue
+    queued: AtomicUsize,
+    /// how many it may have
+    ahead: usize,
     playing: AtomicBool,
     /// frames sent to the speakers since the last load/seek
     played: AtomicU64,
@@ -48,8 +58,9 @@ struct Shared {
     gain_bits: AtomicU32,
     /// the decoder reached the end (the queue may still have sound)
     ended: AtomicBool,
-    /// the file could not be played
-    failed: AtomicBool,
+    /// number of the last load (or unload), and of the last one whose file could not be played
+    file: AtomicU64,
+    failed: AtomicU64,
     /// number of the last load or seek asked for, and of the one the queue holds: while
     /// they differ the queue is of another place, or another song
     asked: AtomicU64,
@@ -77,6 +88,7 @@ impl Shared {
     fn begin(&self, n: u64, at: f32) {
         let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         q.clear();
+        self.queued.store(0, Ordering::Release);
         self.played.store(0, Ordering::Relaxed);
         setf(&self.base_bits, at);
         self.ended.store(false, Ordering::Relaxed);
@@ -147,16 +159,20 @@ impl Pad {
 }
 
 impl Shared {
-    fn new() -> Arc<Self> {
+    fn new(rate: u32) -> Arc<Self> {
+        let ahead = (AHEAD_S * rate as f32) as usize;
         Arc::new(Shared {
-            queue: Mutex::new(VecDeque::new()),
+            queue: Mutex::new(VecDeque::with_capacity(ahead)),
+            queued: AtomicUsize::new(0),
+            ahead,
             playing: AtomicBool::new(false),
             played: AtomicU64::new(0),
             base_bits: AtomicU32::new(0f32.to_bits()),
             total_bits: AtomicU32::new(0f32.to_bits()),
             gain_bits: AtomicU32::new(0.8f32.to_bits()),
             ended: AtomicBool::new(false),
-            failed: AtomicBool::new(false),
+            file: AtomicU64::new(0),
+            failed: AtomicU64::new(u64::MAX),
             asked: AtomicU64::new(0),
             held: AtomicU64::new(0),
             asked_bits: AtomicU32::new(0f32.to_bits()),
@@ -201,7 +217,6 @@ impl Mixer {
             (s2.drum_on.load(Ordering::Relaxed), f(&s2.drum_bpm_bits), s2.drum_style.load(Ordering::Relaxed) as usize, f(&s2.drum_gain_bits));
         let ready = s2.ready();
         let ended = s2.ended.load(Ordering::Acquire);
-        // the decoder holds the queue for microseconds: waiting is better than a hole in the music
         let mut q = if playing || self.open > 0.0 { s2.queue.lock().ok() } else { None };
         if playing && ready && self.open == 0.0 && s2.played.load(Ordering::Relaxed) == 0 && f(&s2.base_bits) == 0.0 && q.as_ref().is_some_and(|q| !q.is_empty()) {
             self.open = 1.0; // from its very start: the first note is whole
@@ -226,6 +241,9 @@ impl Mixer {
             }
         }
         s2.played.fetch_add(n, Ordering::Relaxed);
+        if let Some(q) = &q {
+            s2.queued.store(q.len(), Ordering::Release);
+        }
         if playing && ready && ended && q.is_some_and(|q| q.is_empty()) {
             s2.playing.store(false, Ordering::Relaxed);
         }
@@ -240,7 +258,7 @@ impl Player {
         let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
         let rate = cfg.sample_rate().0;
         let channels = cfg.channels().max(1) as usize;
-        let sh = Shared::new();
+        let sh = Shared::new(rate);
         let mut mixer = Mixer::new(sh.clone(), rate, channels);
         let mut write = move |data: &mut [f32]| mixer.fill(data);
         let lost = Arc::new(AtomicBool::new(false));
@@ -273,7 +291,7 @@ impl Player {
     /// A player without a sound card, and the mixer that would feed it.
     #[cfg(test)]
     pub(crate) fn silent(rate: u32) -> (Self, Mixer) {
-        let sh = Shared::new();
+        let sh = Shared::new(rate);
         (Self::with(None, sh.clone(), rate), Mixer::new(sh, rate, 2))
     }
 
@@ -310,18 +328,26 @@ impl Player {
         self.sh.asked.fetch_add(1, Ordering::AcqRel) + 1
     }
 
+    /// Another file, or none: what the last one still has to say no longer matters.
+    fn another(&self) -> u64 {
+        let n = self.ask(0.0);
+        let mut e = self.error.lock().unwrap_or_else(|e| e.into_inner());
+        self.sh.file.store(n, Ordering::Release);
+        *e = None;
+        n
+    }
+
     /// Get a track ready (paused at the start).
     pub fn load(&mut self, path: &Path) {
         self.sh.playing.store(false, Ordering::Relaxed);
-        self.sh.failed.store(false, Ordering::Relaxed);
         setf(&self.sh.total_bits, 0.0);
-        let _ = self.tx.send(Cmd::Load(path.to_path_buf(), self.ask(0.0)));
+        let _ = self.tx.send(Cmd::Load(path.to_path_buf(), self.another()));
         self.loaded = Some(path.to_path_buf());
     }
 
     pub fn unload(&mut self) {
         self.sh.playing.store(false, Ordering::Relaxed);
-        let _ = self.tx.send(Cmd::Unload(self.ask(0.0)));
+        let _ = self.tx.send(Cmd::Unload(self.another()));
         self.loaded = None;
     }
 
@@ -338,7 +364,7 @@ impl Player {
 
     /// The file could not be played: it has to be loaded again.
     pub fn failed(&self) -> bool {
-        self.sh.failed.load(Ordering::Relaxed)
+        self.sh.failed.load(Ordering::Acquire) == self.sh.file.load(Ordering::Acquire)
     }
 
     pub fn seek(&self, secs: f32) {
@@ -362,7 +388,7 @@ impl Player {
     }
 
     pub fn ended(&self) -> bool {
-        self.sh.ready() && self.sh.ended.load(Ordering::Acquire) && self.sh.queue.lock().map(|q| q.is_empty()).unwrap_or(true)
+        self.sh.ready() && self.sh.ended.load(Ordering::Acquire) && self.sh.queued.load(Ordering::Acquire) == 0
     }
 
     /// Pad on the song's key: `root_hz` of the key's root, minor or major.
@@ -537,15 +563,17 @@ fn worker(rx: Receiver<Cmd>, sh: Arc<Shared>, out_rate: u32, error: Arc<Mutex<Op
     let mut path = PathBuf::new();
     // sound has come out of the file since it was opened
     let mut heard = false;
-    let fail = |e: String| {
-        sh.failed.store(true, Ordering::Relaxed);
-        sh.playing.store(false, Ordering::Relaxed);
-        if let Ok(mut x) = error.lock() {
+    // the load it came from; if there was another since, nobody wants to know
+    let mut file = 0;
+    let fail = |file: u64, e: String| {
+        let mut x = error.lock().unwrap_or_else(|e| e.into_inner());
+        if sh.file.load(Ordering::Acquire) == file {
+            sh.failed.store(file, Ordering::Release);
             *x = Some(e);
         }
     };
-    let ahead = (AHEAD_S * out_rate as f32) as usize;
-    let mut buf = Vec::new();
+    // decoded, and how much of it is already in the queue
+    let (mut buf, mut sent) = (Vec::new(), 0);
     loop {
         // commands first
         let cmd = if src.is_some() && !sh.ended.load(Ordering::Relaxed) {
@@ -560,20 +588,22 @@ fn worker(rx: Receiver<Cmd>, sh: Arc<Shared>, out_rate: u32, error: Arc<Mutex<Op
                 Err(_) => return,
             }
         };
+        if cmd.is_some() {
+            buf.clear();
+            sent = 0;
+        }
         match cmd {
             Some(Cmd::Load(p, n)) => {
                 path = p;
+                file = n;
                 heard = false;
                 src = None;
                 match open_source(&path, out_rate) {
                     Ok((s, total)) => {
                         setf(&sh.total_bits, total);
                         src = Some(s);
-                        if let Ok(mut e) = error.lock() {
-                            *e = None;
-                        }
                     }
-                    Err(e) => fail(e),
+                    Err(e) => fail(file, e),
                 }
                 sh.begin(n, 0.0);
                 continue;
@@ -586,7 +616,7 @@ fn worker(rx: Receiver<Cmd>, sh: Arc<Shared>, out_rate: u32, error: Arc<Mutex<Op
                             src = Some(s);
                             at = really;
                         }
-                        Err(e) => fail(e),
+                        Err(e) => fail(file, e),
                     }
                 }
                 sh.begin(n, at);
@@ -600,22 +630,26 @@ fn worker(rx: Receiver<Cmd>, sh: Arc<Shared>, out_rate: u32, error: Arc<Mutex<Op
             None => {}
         }
         let Some(s) = src.as_mut() else { continue };
-        let queued = sh.queue.lock().map(|q| q.len()).unwrap_or(0);
-        if queued >= ahead {
+        let room = sh.ahead.saturating_sub(sh.queued.load(Ordering::Acquire));
+        if room == 0 {
             std::thread::sleep(std::time::Duration::from_millis(20));
             continue;
         }
+        if sent < buf.len() {
+            let piece = &buf[sent..buf.len().min(sent + room.min(PIECE))];
+            let mut q = sh.queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.extend(piece);
+            sh.queued.store(q.len(), Ordering::Release);
+            sent += piece.len();
+            continue;
+        }
         buf.clear();
+        sent = 0;
         match s.next(&mut buf) {
-            Some(()) => {
-                heard |= !buf.is_empty();
-                if let Ok(mut q) = sh.queue.lock() {
-                    q.extend(buf.iter().copied());
-                }
-            }
+            Some(()) => heard |= !buf.is_empty(),
             None => {
                 if !heard {
-                    fail(tr("sem som no ficheiro").into());
+                    fail(file, tr("sem som no ficheiro").into());
                 }
                 sh.ended.store(true, Ordering::Release);
             }
@@ -832,6 +866,69 @@ mod tests {
         m.fill(&mut buf);
         busy.join().unwrap();
         assert!(buf.iter().any(|v| v.abs() > 0.1), "10 ms of silence");
+    }
+
+    #[test]
+    fn the_screen_never_waits_for_the_queue_and_it_never_grows() {
+        let dir = std::env::temp_dir().join(format!("palco-room-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // from 8 kHz each packet becomes six times longer
+        let slow = dir.join("slow.wav");
+        wav(&slow, 8_000, 6.0, 300.0);
+        let (mut p, mut m) = Player::silent(48_000);
+        let room = p.sh.queue.lock().unwrap().capacity();
+        for path in [slow, media("tone.flac"), media("tone.mp3")] {
+            p.load(&path);
+            ready(&p);
+            p.set_playing(true);
+            for _ in 0..50 {
+                listen(&mut m, 0.03);
+                let q = p.sh.queue.lock().unwrap();
+                assert!(q.capacity() == room && q.len() <= p.sh.ahead, "{path:?}: {} of {room}", q.len());
+            }
+        }
+        listen(&mut m, 3.0);
+        let sh = p.sh.clone();
+        let (tx, rx) = channel();
+        let busy = std::thread::spawn(move || {
+            let _q = sh.queue.lock().unwrap();
+            tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        });
+        rx.recv().unwrap();
+        let t = std::time::Instant::now();
+        assert!(p.ended() && t.elapsed().as_millis() < 250, "it waited {:?}", t.elapsed());
+        busy.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_late_failure_does_not_stop_the_next_track() {
+        let dir = std::env::temp_dir().join(format!("palco-late-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let junk = dir.join("junk.mp3");
+        std::fs::write(&junk, vec![7u8; 400_000]).unwrap();
+        for _ in 0..10 {
+            let (mut p, mut m) = Player::silent(48_000);
+            p.load(&junk);
+            p.load(&media("tone.flac"));
+            p.set_playing(true);
+            ready(&p);
+            listen(&mut m, 0.1);
+            assert!(p.playing() && !p.failed() && p.error.lock().unwrap().is_none());
+            // but its own failure, with the place changed since, is said
+            p.load(&junk);
+            p.seek(1.0);
+            p.set_playing(true);
+            for _ in 0..500 {
+                if p.failed() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(!p.playing() && p.error.lock().unwrap().is_some());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
