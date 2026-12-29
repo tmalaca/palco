@@ -665,8 +665,8 @@ pub fn parse_chord(raw: &str) -> Option<Chord> {
 /// "Assim", "Duas" or "Cama" alone on a line are lyrics, not chords.
 fn is_quality(suffix: &str) -> bool {
     const WORDS: [&str; 16] = ["maj", "Maj", "min", "Min", "dim", "aug", "aum", "sus", "add", "no", "mi", "Mi", "m", "M", "b", "h"];
-    // short forms that only make sense before a number ("ma7", "s4", "j7")
-    const BEFORE_NUMBER: [&str; 5] = ["ma", "Ma", "a", "s", "j"];
+    // short forms that only make sense before a number ("ma7", "dom7", "s4", "j7")
+    const BEFORE_NUMBER: [&str; 6] = ["ma", "Ma", "dom", "a", "s", "j"];
     let mut s = suffix;
     while let Some(c) = s.chars().next() {
         if !c.is_ascii_alphabetic() {
@@ -975,6 +975,8 @@ mod tests {
         assert_eq!(render_chord("G", &o), "A");
         assert_eq!(render_chord("D/F#", &o), "E/G#");
         assert_eq!(render_chord("Em7", &o), "F#m7");
+        assert_eq!(render_chord("Cdom7", &o), "Ddom7");
+        assert!(parse_chord("Adom").is_none());
     }
 
     #[test]
