@@ -167,6 +167,74 @@ pub fn key_name(key: (usize, bool)) -> String {
     format!("{}{}", note_name(key.0, key), if key.1 { "m" } else { "" })
 }
 
+/// Moves the detected key and every chord by `semitones`, so the chart keeps
+/// the same chords heard in another key.
+pub fn transpose(a: &mut Analysis, semitones: i32) {
+    let s = semitones.rem_euclid(12) as usize;
+    a.key.0 = (a.key.0 + s) % 12;
+    for c in &mut a.chords {
+        c.root = (c.root + s) % 12;
+    }
+}
+
+/// Changes the key to its relative major/minor, keeping the sounding chords.
+pub fn relative_key(a: &mut Analysis) {
+    a.key = if a.key.1 { ((a.key.0 + 3) % 12, false) } else { ((a.key.0 + 9) % 12, true) };
+}
+
+/// One BPM slower or faster, counted from the tempo on screen.
+pub fn nudge_tempo(a: &mut Analysis, delta: f32) {
+    if a.tempo <= 0.0 {
+        return;
+    }
+    a.tempo = (a.tempo.round() + delta).clamp(20.0, 400.0);
+}
+
+/// Twice the tempo heard: the beats in between are kept too, so parts still
+/// snap to the beat, and the first downbeat stays where it was.
+pub fn double_tempo(a: &mut Analysis) {
+    if a.tempo <= 0.0 {
+        return;
+    }
+    let step = 60.0 / a.tempo;
+    a.tempo = (a.tempo.round() * 2.0).clamp(20.0, 400.0);
+    let old = std::mem::take(&mut a.beats);
+    if old.is_empty() {
+        a.downbeat = 0;
+        return;
+    }
+    let mut out = Vec::with_capacity(old.len() * 2);
+    for (i, &b) in old.iter().enumerate() {
+        out.push(b);
+        let next = old.get(i + 1).copied().unwrap_or(b + step);
+        let mid = (b + next) / 2.0;
+        if mid > b + 0.001 && mid < next && (a.duration <= 0.0 || mid <= a.duration) {
+            out.push(mid);
+        }
+    }
+    a.beats = out;
+    a.downbeat = (a.downbeat.min(old.len().saturating_sub(1)) * 2).min(a.beats.len().saturating_sub(1));
+}
+
+/// Half the tempo heard: every other beat is kept.
+pub fn halve_tempo(a: &mut Analysis) {
+    if a.tempo <= 0.0 {
+        return;
+    }
+    a.tempo = (a.tempo.round() / 2.0).clamp(20.0, 400.0);
+    let old = std::mem::take(&mut a.beats);
+    let last = old.len().saturating_sub(1);
+    a.beats = old.into_iter().step_by(2).collect();
+    a.downbeat = (a.downbeat.min(last) / 2).min(a.beats.len().saturating_sub(1));
+}
+
+/// Changes the time signature (beats in a bar, of a quarter note).
+pub fn set_meter(a: &mut Analysis, meter: usize) {
+    if meter > 0 {
+        a.meter = meter;
+    }
+}
+
 // ------------------------------------------------------------ signal basics
 
 /// Mono at another rate: a windowed-sinc low-pass taken only at the output points.
@@ -2942,6 +3010,79 @@ pub fn analyse_with(mix: &[f32], voice: Option<&[f32]>, rate: u32, words: Vec<Wo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn correcting_the_key_transposes_the_chords_and_keeps_their_spelling() {
+        let mut a = Analysis {
+            key: (7, false),
+            chords: vec![
+                ChordSpan { start: 0.0, end: 1.0, root: 7, minor: false },
+                ChordSpan { start: 1.0, end: 2.0, root: 4, minor: true },
+            ],
+            ..Default::default()
+        };
+        transpose(&mut a, 2);
+        assert_eq!(a.key, (9, false));
+        assert_eq!(a.chords.iter().map(|c| chord_name(c, a.key)).collect::<Vec<_>>(), ["A", "F#m"]);
+        transpose(&mut a, -2);
+        assert_eq!(a.key, (7, false));
+        assert_eq!(a.chords.iter().map(|c| chord_name(c, a.key)).collect::<Vec<_>>(), ["G", "Em"]);
+        transpose(&mut a, -1);
+        assert_eq!(a.key, (6, false));
+        assert_eq!(a.chords[0].root, 6);
+    }
+
+    #[test]
+    fn the_relative_key_changes_the_key_and_not_the_chords() {
+        let mut a = Analysis {
+            key: (9, true),
+            chords: vec![ChordSpan { start: 0.0, end: 1.0, root: 9, minor: true }],
+            ..Default::default()
+        };
+        relative_key(&mut a);
+        assert_eq!(a.key, (0, false));
+        assert_eq!(a.chords[0].root, 9);
+        relative_key(&mut a);
+        assert_eq!(a.key, (9, true));
+    }
+
+    #[test]
+    fn doubling_the_tempo_adds_the_beats_between_and_keeps_the_downbeat() {
+        let mut a = Analysis { tempo: 100.0, duration: 4.0, beats: vec![0.0, 0.6, 1.2, 1.8], downbeat: 1, ..Default::default() };
+        double_tempo(&mut a);
+        assert_eq!(a.tempo, 200.0);
+        assert_eq!(a.downbeat, 2);
+        assert_eq!(a.beats.len(), 8);
+        assert!((a.beats[1] - 0.3).abs() < 1e-4);
+        assert!((a.beats[7] - 2.1).abs() < 1e-4);
+        let mut one = Analysis { tempo: 90.0, duration: 1.0, beats: vec![0.2], ..Default::default() };
+        double_tempo(&mut one);
+        assert_eq!(one.beats.len(), 2);
+    }
+
+    #[test]
+    fn halving_the_tempo_keeps_every_other_beat() {
+        let mut a = Analysis { tempo: 168.0, duration: 3.0, beats: vec![0.0, 0.357, 0.714, 1.071, 1.429], downbeat: 0, ..Default::default() };
+        halve_tempo(&mut a);
+        assert_eq!(a.tempo, 84.0);
+        assert_eq!(a.beats, vec![0.0, 0.714, 1.429]);
+    }
+
+    #[test]
+    fn nudging_and_meter_stay_in_range() {
+        let mut a = Analysis { tempo: 99.6, meter: 4, ..Default::default() };
+        nudge_tempo(&mut a, 1.0);
+        assert_eq!(a.tempo, 101.0);
+        nudge_tempo(&mut a, -1.0);
+        assert_eq!(a.tempo, 100.0);
+        let mut low = Analysis { tempo: 20.0, ..Default::default() };
+        nudge_tempo(&mut low, -5.0);
+        assert_eq!(low.tempo, 20.0);
+        set_meter(&mut a, 3);
+        assert_eq!(a.meter, 3);
+        set_meter(&mut a, 0);
+        assert_eq!(a.meter, 3);
+    }
 
     /// A synthetic song: plucked triads with harmonics and a click on each beat.
     fn synth(chords: &[(usize, bool)], beats_per_chord: usize, bpm: f32, rate: u32) -> Vec<f32> {

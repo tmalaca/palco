@@ -1024,6 +1024,38 @@ impl PalcoApp {
             ui.add(egui::TextEdit::singleline(&mut self.studio.artist).desired_width(200.0));
             ui.add_space(12.0);
             ui.label(RichText::new(crate::tf!("Tom {k}  ·  {t} BPM  ·  {m}/4", k = studio::key_name(a.key), t = a.tempo.round() as i32, m = a.meter)).size(15.0).color(APP_COLOR));
+            ui.add_space(8.0);
+            ui.label(tr("Tom"));
+            if ui.small_button("−").on_hover_text(tr("Um semitom abaixo")).clicked() {
+                studio::transpose(&mut a, -1);
+            }
+            if ui.small_button("+").on_hover_text(tr("Um semitom acima")).clicked() {
+                studio::transpose(&mut a, 1);
+            }
+            if ui.small_button(tr("Relativa")).on_hover_text(tr("Trocar entre maior e relativa menor")).clicked() {
+                studio::relative_key(&mut a);
+            }
+            ui.add_space(6.0);
+            ui.label("BPM");
+            if ui.small_button("½").on_hover_text(tr("Meio tempo")).clicked() {
+                studio::halve_tempo(&mut a);
+            }
+            if ui.small_button("×2").on_hover_text(tr("Dobro do tempo")).clicked() {
+                studio::double_tempo(&mut a);
+            }
+            if ui.small_button("−1").on_hover_text(tr("Diminuir um BPM")).clicked() {
+                studio::nudge_tempo(&mut a, -1.0);
+            }
+            if ui.small_button("+1").on_hover_text(tr("Aumentar um BPM")).clicked() {
+                studio::nudge_tempo(&mut a, 1.0);
+            }
+            ui.add_space(6.0);
+            ui.label(tr("Compasso"));
+            for m in [3usize, 4] {
+                if ui.selectable_label(a.meter == m, format!("{m}/4")).clicked() {
+                    studio::set_meter(&mut a, m);
+                }
+            }
         });
         ui.add_space(6.0);
         // the question

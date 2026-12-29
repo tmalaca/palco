@@ -348,3 +348,33 @@ fn pictures() {
         shot(&mut h, "chords");
     }
 }
+
+#[test]
+fn the_review_screen_corrects_tempo_key_and_meter_before_the_song() {
+        let mut h = app();
+        h.state_mut().studio_example(false);
+        h.run_steps(3);
+        let before = h.state().studio.result.clone().unwrap();
+        assert_eq!((before.tempo, before.meter, before.key), (120.0, 4, (0, false)));
+        press(&mut h, "×2");
+        {
+            let a = h.state().studio.result.as_ref().unwrap();
+            assert_eq!(a.tempo, 240.0);
+            assert_eq!(a.beats.len(), before.beats.len() * 2);
+        }
+        press(&mut h, "−1");
+        assert_eq!(h.state().studio.result.as_ref().unwrap().tempo, 239.0);
+        press(&mut h, "+1");
+        assert_eq!(h.state().studio.result.as_ref().unwrap().tempo, 240.0);
+        press(&mut h, tr("Relativa"));
+        {
+            let a = h.state().studio.result.as_ref().unwrap();
+            assert_eq!(a.key, (9, true));
+            assert_eq!(a.chords[0].root, before.chords[0].root);
+        }
+        press(&mut h, "3/4");
+        let a = h.state().studio.result.as_ref().unwrap();
+        assert_eq!(a.meter, 3);
+        let text = studio::chart(a, "Exemplo", "", |p| tr(p.name()).to_string());
+        assert!(text.contains("Key: Am") && text.contains("Tempo: 240") && text.contains("Time: 3/4"), "{text}");
+}

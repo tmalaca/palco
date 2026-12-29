@@ -38,6 +38,7 @@ Synthetic voice (`say`), one word a beat; not real singing.
 - A learned pedal key can be cleared on the MIDI screen.
 - Text in "Só a letra" is kept beside the library (`rascunho-letra.json`): closing the panel or the app does not lose it, and adding the song removes it.
 - The projector bar has its own strip above the song, so it no longer covers the title; turning the projector off leaves the desktop projection window open.
+- In the Studio review, the tempo (half, double, −1/+1 BPM), key (±1 semitone, relative major/minor) and time signature (3/4 or 4/4) can be corrected before creating the chart, so a half/double beat still produces the right chart.
 
 ## Not proven: needs the real device
 
