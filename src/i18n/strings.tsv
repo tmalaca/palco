@@ -1103,3 +1103,11 @@ Não consegui confirmar que este é o único Palco aberto ({e}). Pode ver as mú
 Nada do que fizer agora é guardado, por isso também não se sincroniza.	Nothing you do now is saved, so nothing is synced either.	Rien de ce que vous faites maintenant n’est enregistré, donc rien n’est synchronisé non plus.	Nada de lo que haga ahora se guarda, así que tampoco se sincroniza.
 A alteração só dura até fechar a app: nada está a ser guardado.	This change lasts until you close the app: nothing is being saved.	Cette modification dure jusqu’à la fermeture de l’application : rien n’est enregistré.	Este cambio dura hasta cerrar la app: no se está guardando nada.
 A gravação parou ({e}); o que há está em {}	The recording stopped ({e}); what there is was saved to {}	L’enregistrement s’est arrêté ({e}) ; ce qu’il y a est dans {}	La grabación se detuvo ({e}); lo que hay está en {}
+Um semitom abaixo	One semitone down	Un demi-ton plus bas	Un semitono abajo
+Um semitom acima	One semitone up	Un demi-ton plus haut	Un semitono arriba
+Relativa	Relative	Relative	Relativa
+Trocar entre maior e relativa menor	Switch between major and its relative minor	Basculer entre majeur et son relatif mineur	Cambiar entre mayor y su relativa menor
+Meio tempo	Half tempo	Moitié du tempo	La mitad del tempo
+Dobro do tempo	Double tempo	Double du tempo	El doble del tempo
+Diminuir um BPM	One BPM slower	Un BPM de moins	Un BPM menos
+Aumentar um BPM	One BPM faster	Un BPM de plus	Un BPM más
