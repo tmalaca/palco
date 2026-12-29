@@ -71,6 +71,10 @@ impl PalcoApp {
             let bar = ctx.memory(|m| m.area_rect(Id::new("draw_bar"))).map_or(46.0, |r| r.height());
             egui::TopBottomPanel::top("draw_strip").exact_height(bar + 14.0).show_separator_line(false).frame(Frame::default().fill(page_bg)).show(ctx, |_| {});
         }
+        if self.present_bar_visible() {
+            // the projector control has its own strip, so it does not cover the title
+            egui::TopBottomPanel::top("present_strip").exact_height(48.0).show_separator_line(false).frame(Frame::default().fill(page_bg)).show(ctx, |_| {});
+        }
         egui::CentralPanel::default().frame(Frame::default().fill(page_bg)).show(ctx, |ui| {
             let Some(song) = self.current_song() else {
                 ui.centered_and_justified(|ui| {

@@ -365,11 +365,11 @@ fn estimate_tempo(env: &[f32], fps: f32) -> f32 {
         }
         bpm += 0.5;
     }
-    // a slow pulse with the half beat as clear: the beat is the faster one
+    // a pulse below 90 with the half beat as clear: the beat is the faster one
     // (finer chord changes; the chart shows the tempo musicians count)
     let lag = fps * 60.0 / best.1;
     let ratio = env_ratio(autocorr(env, lag / 2.0), autocorr(env, lag));
-    if best.1 < 80.0 && ratio >= 0.35 {
+    if best.1 < 90.0 && ratio >= 0.35 {
         return best.1 * 2.0;
     }
     best.1
@@ -3090,6 +3090,15 @@ mod tests {
         for (part, t) in &at {
             let s = secs.iter().find(|s| s.start <= t + 0.6 && s.end > t + 0.6).unwrap();
             assert_eq!(s.part, *part, "at {t}: {secs:?}");
+        }
+    }
+
+    #[test]
+    fn a_fast_or_slow_beat_is_not_heard_at_another_speed() {
+        for bpm in [66.0, 84.0, 168.0] {
+            let x = synth(&[(9, true), (5, false), (0, false), (7, false)].repeat(4), 4, bpm, 22_050);
+            let (tempo, _) = detect_beats(&x, 22_050);
+            assert!((tempo - bpm).abs() <= 0.5, "{bpm} heard as {tempo}");
         }
     }
 

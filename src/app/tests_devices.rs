@@ -1033,6 +1033,28 @@ fn the_projector_is_led_from_the_song() {
 }
 
 #[test]
+fn turning_the_projector_off_leaves_its_window_and_the_title_clear_of_the_bar() {
+    let mut d = device(&[SONG]);
+    d.a().panel = Some(Panel::Video);
+    d.press("Ligar o projetor");
+    d.a().present.window = true;
+    d.a().panel = None;
+    d.h.run_steps(3);
+    // the bar has a strip of its own above the song, so it does not cover the title
+    let strip = d.h.ctx.read_response(Id::new("present_strip")).expect("present strip").rect;
+    let bar = d.h.ctx.memory(|m| m.area_rect(Id::new("present_bar"))).expect("present bar");
+    assert!(strip.bottom() >= bar.bottom() - 1.0 && strip.top() <= bar.top() + 1.0, "{strip:?} {bar:?}");
+    d.a().panel = Some(Panel::Video);
+    d.h.run_steps(2);
+    d.press("Desligar o projetor");
+    assert!(!d.a().present.on);
+    assert!(d.a().present.window, "the window on this computer stays");
+    d.a().panel = None;
+    d.h.run_steps(2);
+    assert!(d.a().present_bar_visible());
+}
+
+#[test]
 fn the_projector_page_speaks_the_persons_language() {
     let mut d = device(&[SONG]);
     d.a().panel = Some(Panel::Video);
@@ -1221,6 +1243,23 @@ fn pedals_are_learned_and_turn_the_pages() {
     d.a().conn.midi_learn = 2;
     d.a().on_midi(&[0xB0, 64, 127], 90.0);
     assert_eq!((d.a().lib.settings.midi_next, d.a().lib.settings.midi_prev), (None, Some(192)));
+}
+
+#[test]
+fn a_learned_pedal_can_be_cleared() {
+    let mut d = device(&["Um\n"]);
+    d.a().lib.settings.midi_next = Some(192);
+    d.a().lib.settings.midi_prev = Some(60);
+    d.a().panel = Some(Panel::Midi);
+    d.h.run_steps(3);
+    let clears: Vec<_> = d.h.get_all_by_label(tr("Limpar")).collect();
+    assert_eq!(clears.len(), 2);
+    clears[0].click();
+    d.h.run_steps(2);
+    assert_eq!((d.a().lib.settings.midi_next, d.a().lib.settings.midi_prev), (None, Some(60)));
+    d.h.get_all_by_label(tr("Limpar")).next().unwrap().click();
+    d.h.run_steps(2);
+    assert_eq!(d.a().lib.settings.midi_prev, None);
 }
 
 #[test]

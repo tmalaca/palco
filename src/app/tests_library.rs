@@ -1528,6 +1528,44 @@ fn cancelled_and_undone_drafts_stay_gone_after_a_restart() {
 }
 
 #[test]
+fn the_lyrics_only_draft_survives_closing_the_panel_and_a_restart() {
+    let d = Folder::new();
+    let mut h = start(&d, Some("songs"), PHONE);
+    tap(&mut h, "Português");
+    let count = h.state().lib.songs.len();
+    h.state_mut().panel = Some(Panel::LyricsOnly);
+    h.run_steps(2);
+    h.state_mut().words_new.title = "Barco".into();
+    h.state_mut().words_new.artist = "Ana".into();
+    h.state_mut().words_new.text = "A noite cai\nE vem\n".into();
+    h.run_steps(4);
+    let file = d.library().with_file_name("rascunho-letra.json");
+    assert!(file.is_file());
+    // closing the panel keeps what was written
+    h.state_mut().panel = None;
+    h.run_steps(2);
+    h.state_mut().panel = Some(Panel::LyricsOnly);
+    h.run_steps(2);
+    assert_eq!(h.state().words_new.text, "A noite cai\nE vem\n");
+    killed(h);
+    // the app opened again: the draft is there, and no song was added yet
+    let mut h = start(&d, None, DESKTOP);
+    assert_eq!(h.state().lib.songs.len(), count);
+    assert_eq!(
+        (h.state().words_new.title.as_str(), h.state().words_new.artist.as_str(), h.state().words_new.text.as_str()),
+        ("Barco", "Ana", "A noite cai\nE vem\n")
+    );
+    // adding it makes the song and the draft goes away
+    h.state_mut().panel = Some(Panel::LyricsOnly);
+    h.run_steps(2);
+    tap(&mut h, "Adicionar à biblioteca");
+    h.run_steps(3);
+    assert_eq!(h.state().lib.songs.len(), count + 1);
+    assert!(!file.exists());
+    assert!(h.state().words_new.text.is_empty());
+}
+
+#[test]
 fn another_editor_cannot_replace_a_pending_save() {
     let d = Folder::new();
     let mut h = start(&d, Some("songs"), PHONE);

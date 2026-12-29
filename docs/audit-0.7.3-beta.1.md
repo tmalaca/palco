@@ -28,13 +28,16 @@ Synthetic voice (`say`), one word a beat; not real singing.
 
 ## Known limits, not changed
 
-- The Studio can hear half or double the tempo (168 BPM as 84, 66 as 132). Tuning it needs real songs.
-- The Studio gives no warning for a cut MP3: the length an MP3 states can be a guess.
-- Cifra Club refuses its song pages (403): the app says so and offers the paste box. Coveralia sends no lyrics.
-- ALAC and Opus are not supported; the app says so.
-- A learned pedal key cannot be cleared.
-- Text in "Lyrics only" is lost if the panel closes before the song is added.
-- The projector bar covers the title until the page scrolls. Turning the projector off closes its window.
+- The Studio can still hear some tempos at half or double speed. A strong half beat below 90 BPM is now taken as the faster beat (a synthetic 168 BPM is no longer 84), but tuning the rest needs real songs.
+
+## Fixed after this audit
+
+- ALAC in M4A plays; `lossless.m4a` now decodes instead of being refused.
+- Opus in Ogg plays through `opus-pure` (pure Rust, no native library), with seeking and the player's worker thread.
+- A cut MP3 with a Xing, Info or VBRI tag says it is cut short; without one the length is only a guess and nothing is claimed.
+- A learned pedal key can be cleared on the MIDI screen.
+- Text in "Só a letra" is kept beside the library (`rascunho-letra.json`): closing the panel or the app does not lose it, and adding the song removes it.
+- The projector bar has its own strip above the song, so it no longer covers the title; turning the projector off leaves the desktop projection window open.
 
 ## Not proven: needs the real device
 
