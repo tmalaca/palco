@@ -1,8 +1,8 @@
 [package]
 name = "palco"
-version = "0.3.0"
+version = "0.7.3-beta.2"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
 license = "MIT"
 
@@ -14,6 +14,15 @@ crate-type = ["rlib", "cdylib"]
 [[bin]]
 name = "palco"
 path = "src/main.rs"
+
+[features]
+default = []
+# AI Studio (computers): the voice apart (ONNX Runtime) and the sung words (whisper.cpp).
+# Building it needs cmake, a C++ compiler and libclang.
+studio = ["dep:whisper-rs", "dep:ort", "dep:ring"]
+# The Studio on the graphics card (not in our packages): needs the Vulkan SDK, and
+# libwebgpu_dawn beside the program.
+gpu = ["studio", "whisper-rs/vulkan", "ort/webgpu"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -32,11 +41,25 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Backing tracks: MP3, WAV, OGG, FLAC, AAC/M4A decoded in pure Rust.
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis", "flac", "aac", "isomp4"] }
+# Studio: spectra for tempo, chords and parts (pure Rust).
+rustfft = "6"
+# Every network of this device: the sync also goes over a USB cable.
+if-addrs = "0.16"
+rusqlite = { version = "0.44.0", features = ["bundled", "hooks", "limits", "serialize"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # MIDI pedals and keyboards on computers and iPhone/iPad (Android uses its own MIDI service).
 midir = "0.11"
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
+
+# Studio on computers: voice separation (ONNX Runtime) and sung words (whisper.cpp),
+# native file dialogs.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+whisper-rs = { version = "0.16", optional = true }
+ort = { version = "2.0.0-rc.15", optional = true, default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls"] }
+# Checksums of the downloaded models (the TLS library already brings it).
+ring = { version = "0.17", optional = true }
+rfd = "0.18"
 
 # Android draws with wgpu (Vulkan, or OpenGL ES as fallback), like egui's own Android example.
 [target.'cfg(target_os = "android")'.dependencies]
@@ -47,15 +70,34 @@ jni = "0.21"
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
 
+[target."cfg(windows)".dependencies]
+tao = "0.38.0"
+wry = "0.58.2"
+# the ad blocker of the small browser window (the same versions wry uses)
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# Optimised even while developing: an unoptimised egui drops frames.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 opt-level = 2
+
+[build-dependencies]
+winresource = "0.1.34"
 
 [dev-dependencies]
 egui_kittest = { version = "0.31", features = ["eframe", "wgpu"] }
 
-# Android package (built with `cargo apk build --lib`)
+# Android package for a plain `cargo apk build --lib`, without the band invitation.
+# What is distributed is built by scripts/apk.sh from android/AndroidManifest.xml.
 [package.metadata.android]
-package = "org.palco.app"
+package = "com.tmalaca.palco"
 # 64-bit ARM (most tablets/phones), 32-bit ARM (older or budget tablets), x86_64 (emulators, a few tablets)
 build_targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
 
@@ -99,4 +141,4 @@ theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
 [package.metadata.android.application.activity]
 orientation = "unspecified"
 # Keep the app running (instead of restarting it) when a tablet rotates, docks a keyboard or changes size.
-config_changes = "orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density|navigation"
+config_changes = "orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density|navigation|fontScale|locale|layoutDirection|touchscreen|mcc|mnc|colorMode|fontWeightAdjustment"

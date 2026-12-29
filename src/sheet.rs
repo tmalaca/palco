@@ -25,10 +25,14 @@ pub fn kind_of(path: &Path) -> FileKind {
     }
 }
 
+/// File endings offered by a computer's window for opening files.
+pub const EXT_SHEETS: [&str; 5] = ["pdf", "png", "jpg", "jpeg", "webp"];
+pub const EXT_AUDIO: [&str; 8] = ["mp3", "wav", "ogg", "oga", "flac", "m4a", "aac", "mp4"];
+
 /// MIME types offered in the file picker for each use.
 pub const MIME_SHEETS: &str = "application/pdf,image/png,image/jpeg,image/webp";
 pub const MIME_AUDIO: &str = "audio/*,audio/mpeg,audio/wav,audio/x-wav,audio/ogg,audio/flac,audio/mp4,audio/aac";
-pub const MIME_SONGS: &str = "text/*,application/octet-stream,application/json,application/pdf,application/zip,application/x-zip-compressed,text/xml,application/xml";
+pub const MIME_SONGS: &str = "text/*,application/octet-stream,application/json,application/pdf,application/zip,application/x-zip-compressed,text/xml,application/xml,image/png,image/jpeg,image/webp";
 
 /// Number of pages (1 for an image, 0 if it can't be read).
 pub fn page_count(path: &Path) -> usize {
@@ -52,14 +56,19 @@ pub fn page_size(path: &Path, page: usize) -> Option<(f32, f32)> {
     }
 }
 
-/// Draw one page about `width` pixels wide.
+const MOST_IN_PICTURE: usize = 60;
+
 /// All pages of a PDF, one under the other, as one PNG file (OpenSong "Export image").
 pub fn pdf_to_png(pdf: &Path, png: &Path, width: u32) -> Result<(), String> {
-    let n = page_count(pdf);
-    if n == 0 {
+    let sheet = Sheet::open(pdf)?;
+    if sheet.pages() == 0 {
         return Err(tr("PDF sem páginas").into());
     }
-    let pages: Vec<ColorImage> = (0..n).map(|i| render(pdf, i, width, false, false)).collect::<Result<_, _>>()?;
+    // all of them are in memory at once
+    if sheet.pages() > MOST_IN_PICTURE {
+        return Err(crate::tf!("são {n} páginas e uma imagem leva até {most}: use o PDF", n = sheet.pages(), most = MOST_IN_PICTURE));
+    }
+    let pages: Vec<ColorImage> = (0..sheet.pages()).map(|i| sheet.draw(i, width)).collect::<Result<_, _>>()?;
     let w = pages.iter().map(|p| p.size[0]).max().unwrap_or(width as usize);
     let h: usize = pages.iter().map(|p| p.size[1]).sum();
     let mut out = image::RgbaImage::from_pixel(w as u32, h as u32, image::Rgba([255, 255, 255, 255]));
@@ -79,17 +88,50 @@ pub fn pdf_to_png(pdf: &Path, png: &Path, width: u32) -> Result<(), String> {
     out.save_with_format(png, image::ImageFormat::Png).map_err(|e| e.to_string())
 }
 
-pub fn render(path: &Path, page: usize, width: u32, crop: bool, invert: bool) -> Result<ColorImage, String> {
-    let mut img = match kind_of(path) {
-        FileKind::Pdf => render_pdf(path, page, width)?,
-        FileKind::Image => {
-            let im = image::open(path).map_err(|e| e.to_string())?;
-            let im = if im.width() > width.max(64) * 2 { im.resize(width.max(64) * 2, u32::MAX, image::imageops::FilterType::Triangle) } else { im };
-            let rgba = im.to_rgba8();
-            ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
+/// A file of sheet music, read once however many of its pages are drawn.
+pub enum Sheet {
+    Pdf(hayro::hayro_syntax::Pdf),
+    Image(image::DynamicImage),
+}
+
+/// The tallest picture that every graphics card takes.
+const MOST_SIDE: u32 = 8192;
+
+impl Sheet {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        match kind_of(path) {
+            FileKind::Pdf => {
+                let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+                Ok(Sheet::Pdf(hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| tr("PDF ilegível").to_string())?))
+            }
+            FileKind::Image => Ok(Sheet::Image(image::open(path).map_err(|e| e.to_string())?)),
+            _ => Err(tr("não é uma partitura").into()),
         }
-        _ => return Err(tr("não é uma partitura").into()),
-    };
+    }
+
+    pub fn pages(&self) -> usize {
+        match self {
+            Sheet::Pdf(pdf) => pdf.pages().len(),
+            Sheet::Image(_) => 1,
+        }
+    }
+
+    /// Draw one page about `width` pixels wide.
+    pub fn draw(&self, page: usize, width: u32) -> Result<ColorImage, String> {
+        match self {
+            Sheet::Pdf(pdf) => draw_pdf(pdf, page, width),
+            Sheet::Image(im) => {
+                let most = width.max(64) * 2;
+                // (a long screenshot is taller than a graphics card takes)
+                let rgba = if im.width() > most || im.height() > MOST_SIDE { im.resize(most, MOST_SIDE, image::imageops::FilterType::Triangle).to_rgba8() } else { im.to_rgba8() };
+                Ok(ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
+            }
+        }
+    }
+}
+
+pub fn render(path: &Path, page: usize, width: u32, crop: bool, invert: bool) -> Result<ColorImage, String> {
+    let mut img = Sheet::open(path)?.draw(page, width)?;
     if crop {
         img = auto_crop(&img);
     }
@@ -102,17 +144,19 @@ pub fn render(path: &Path, page: usize, width: u32, crop: bool, invert: bool) ->
     Ok(img)
 }
 
-fn render_pdf(path: &Path, page: usize, width: u32) -> Result<ColorImage, String> {
+fn draw_pdf(pdf: &hayro::hayro_syntax::Pdf, page: usize, width: u32) -> Result<ColorImage, String> {
     use hayro::hayro_interpret::InterpreterSettings;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings};
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let pdf = hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| tr("PDF ilegível").to_string())?;
     let pages = pdf.pages();
     let p = pages.get(page).ok_or(tr("página inexistente"))?;
     let (pw, ph) = p.render_dimensions();
     // keep the bitmap under ~4000 px either way
-    let scale = (width as f32 / pw.max(1.0)).clamp(0.2, 6.0).min(4000.0 / ph.max(1.0));
+    let scale = (width as f32 / pw.max(1.0)).clamp(0.2, 6.0).min(4000.0 / ph.max(1.0)).min(4000.0 / pw.max(1.0));
+    // a page like a thread has no picture, and a graphics card stops the app on an empty one
+    if !(pw * scale >= 1.0 && ph * scale >= 1.0) {
+        return Err(tr("PDF ilegível").into());
+    }
     let cache = RenderCache::new();
     let pix = hayro::render(
         p,
@@ -192,5 +236,27 @@ mod tests {
         assert_eq!(kind_of(Path::new("x.jpeg")), FileKind::Image);
         assert_eq!(kind_of(Path::new("x.m4a")), FileKind::Audio);
         assert_eq!(kind_of(Path::new("x.doc")), FileKind::Other);
+    }
+
+    /// Android's graphics stop the app on an empty picture, or on one too big.
+    #[test]
+    fn every_page_drawn_is_one_a_graphics_card_takes() {
+        let dir = std::env::temp_dir().join(format!("palco-sides-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("a.pdf");
+        for (w, h, drawn) in [(600, 800, true), (3000, 100, true), (1_000_000, 100, false), (200, 1_000_000, false), (1_000_000, 1_000_000, true)] {
+            let text = format!("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 {w} {h}]>>endobj\ntrailer<</Root 1 0 R>>");
+            std::fs::write(&pdf, text).unwrap();
+            let page = render(&pdf, 0, 900, true, false);
+            assert_eq!(page.is_ok(), drawn, "{w}×{h}");
+            assert!(page.map_or(true, |p| p.size.iter().all(|n| (1..=4001).contains(n))), "{w}×{h}");
+        }
+        let png = dir.join("a.png");
+        for (w, h) in [(300, 20_000), (20_000, 1), (1, 20_000)] {
+            image::RgbaImage::new(w, h).save(&png).unwrap();
+            let size = render(&png, 0, 900, true, false).unwrap().size;
+            assert!(size.iter().all(|n| (1..=8192).contains(n)), "{w}×{h}: {size:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

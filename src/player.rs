@@ -9,15 +9,46 @@
 use crate::i18n::tr;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+
+/// How loud each thing plays, kept with the settings.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Levels {
+    /// the metronome is heard (its lamps go on without it)
+    pub click: bool,
+    pub metronome: f32,
+    /// −1 left to 1 right
+    pub metronome_pan: f32,
+    pub track: f32,
+    pub pad: f32,
+    pub drums: f32,
+    pub tone: f32,
+}
+
+impl Default for Levels {
+    fn default() -> Self {
+        Self { click: true, metronome: 1.0, metronome_pan: 0.0, track: 0.8, pad: 0.5, drums: 0.6, tone: 0.5 }
+    }
+}
 
 /// Seconds of decoded sound kept ready.
 const AHEAD_S: f32 = 1.5;
 
+/// Frames put in the queue each time: the sound card never waits for more than this copy.
+const PIECE: usize = 1024;
+
+/// The sound card's callback waits for the queue, because going on without it is a hole in the
+/// music. So whoever else holds it only copies a few frames: it has all its room from the
+/// start (`ahead`), nothing is decoded with it held, and the screen reads `queued` instead.
 struct Shared {
     queue: Mutex<VecDeque<[f32; 2]>>,
+    /// how many frames are in the queue
+    queued: AtomicUsize,
+    /// how many it may have
+    ahead: usize,
     playing: AtomicBool,
     /// frames sent to the speakers since the last load/seek
     played: AtomicU64,
@@ -25,7 +56,17 @@ struct Shared {
     base_bits: AtomicU32,
     total_bits: AtomicU32,
     gain_bits: AtomicU32,
+    /// the decoder reached the end (the queue may still have sound)
     ended: AtomicBool,
+    /// number of the last load (or unload), and of the last one whose file could not be played
+    file: AtomicU64,
+    failed: AtomicU64,
+    /// number of the last load or seek asked for, and of the one the queue holds: while
+    /// they differ the queue is of another place, or another song
+    asked: AtomicU64,
+    held: AtomicU64,
+    /// position (s) asked for
+    asked_bits: AtomicU32,
     pad_on: AtomicBool,
     pad_hz_bits: AtomicU32,
     pad_minor: AtomicBool,
@@ -37,19 +78,39 @@ struct Shared {
     drum_fill: AtomicBool,
 }
 
+impl Shared {
+    /// The queue holds what was last asked for.
+    fn ready(&self) -> bool {
+        self.held.load(Ordering::Acquire) == self.asked.load(Ordering::Acquire)
+    }
+
+    /// Start the queue again, for request `n`, at `at` seconds.
+    fn begin(&self, n: u64, at: f32) {
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        q.clear();
+        self.queued.store(0, Ordering::Release);
+        self.played.store(0, Ordering::Relaxed);
+        setf(&self.base_bits, at);
+        self.ended.store(false, Ordering::Relaxed);
+        self.held.store(n, Ordering::Release);
+    }
+}
+
+/// Each with the number of the request.
 enum Cmd {
-    Load(PathBuf),
-    Seek(f32),
-    Unload,
+    Load(PathBuf, u64),
+    Seek(f32, u64),
+    Unload(u64),
 }
 
 pub struct Player {
-    _stream: cpal::Stream,
+    _stream: Option<cpal::Stream>,
     sh: Arc<Shared>,
     tx: Sender<Cmd>,
     rate: u32,
     pub loaded: Option<PathBuf>,
     pub error: Arc<Mutex<Option<String>>>,
+    lost: Arc<AtomicBool>,
 }
 
 fn f(bits: &AtomicU32) -> f32 {
@@ -97,22 +158,24 @@ impl Pad {
     }
 }
 
-impl Player {
-    pub fn open() -> Result<Self, String> {
-        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        let host = cpal::default_host();
-        let dev = host.default_output_device().ok_or(tr("sem saída de som"))?;
-        let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
-        let rate = cfg.sample_rate().0;
-        let channels = cfg.channels().max(1) as usize;
-        let sh = Arc::new(Shared {
-            queue: Mutex::new(VecDeque::new()),
+impl Shared {
+    fn new(rate: u32) -> Arc<Self> {
+        let ahead = (AHEAD_S * rate as f32) as usize;
+        Arc::new(Shared {
+            queue: Mutex::new(VecDeque::with_capacity(ahead)),
+            queued: AtomicUsize::new(0),
+            ahead,
             playing: AtomicBool::new(false),
             played: AtomicU64::new(0),
             base_bits: AtomicU32::new(0f32.to_bits()),
             total_bits: AtomicU32::new(0f32.to_bits()),
             gain_bits: AtomicU32::new(0.8f32.to_bits()),
             ended: AtomicBool::new(false),
+            file: AtomicU64::new(0),
+            failed: AtomicU64::new(u64::MAX),
+            asked: AtomicU64::new(0),
+            held: AtomicU64::new(0),
+            asked_bits: AtomicU32::new(0f32.to_bits()),
             pad_on: AtomicBool::new(false),
             pad_hz_bits: AtomicU32::new(196f32.to_bits()),
             pad_minor: AtomicBool::new(false),
@@ -122,35 +185,84 @@ impl Player {
             drum_style: AtomicU32::new(0),
             drum_gain_bits: AtomicU32::new(0.6f32.to_bits()),
             drum_fill: AtomicBool::new(false),
-        });
-        let s2 = sh.clone();
-        let mut pad = Pad { phases: [0.0; 12], amp: 0.0, lfo: 0.0 };
-        let mut drums = crate::drums::Drums::default();
-        let fr = rate as f32;
-        let mut write = move |data: &mut [f32]| {
-            let playing = s2.playing.load(Ordering::Relaxed);
-            let gain = f(&s2.gain_bits);
-            let (d_on, d_bpm, d_style, d_gain) =
-                (s2.drum_on.load(Ordering::Relaxed), f(&s2.drum_bpm_bits), s2.drum_style.load(Ordering::Relaxed) as usize, f(&s2.drum_gain_bits));
-            let mut q = if playing { s2.queue.try_lock().ok() } else { None };
-            let mut n = 0u64;
-            for frame in data.chunks_mut(channels) {
-                let [l, r] = match q.as_mut().and_then(|q| q.pop_front()) {
-                    Some(x) => {
-                        n += 1;
-                        x
-                    }
-                    None => [0.0, 0.0],
-                };
-                let p = pad.next(&s2, fr) + drums.next(d_on, d_bpm, d_style, &s2.drum_fill, fr) * d_gain;
-                for (c, o) in frame.iter_mut().enumerate() {
-                    let v = if channels == 1 { (l + r) * 0.5 } else if c % 2 == 0 { l } else { r };
-                    *o = (v * gain + p).clamp(-1.0, 1.0);
+        })
+    }
+}
+
+/// Track, pad and drums together, one buffer after the other (no device needed).
+pub(crate) struct Mixer {
+    sh: Arc<Shared>,
+    rate: f32,
+    channels: usize,
+    pad: Pad,
+    drums: crate::drums::Drums,
+    /// how open the track is (0 to 1): it opens and closes in a few milliseconds, without a click
+    open: f32,
+    last: [f32; 2],
+}
+
+/// Seconds a track takes to come in or go out.
+const RAMP_S: f32 = 0.005;
+
+impl Mixer {
+    fn new(sh: Arc<Shared>, rate: u32, channels: usize) -> Self {
+        Self { sh, rate: rate as f32, channels, pad: Pad { phases: [0.0; 12], amp: 0.0, lfo: 0.0 }, drums: Default::default(), open: 0.0, last: [0.0; 2] }
+    }
+
+    pub(crate) fn fill(&mut self, data: &mut [f32]) {
+        let (s2, fr, channels) = (&self.sh, self.rate, self.channels);
+        let playing = s2.playing.load(Ordering::Relaxed);
+        let gain = f(&s2.gain_bits);
+        let (d_on, d_bpm, d_style, d_gain) =
+            (s2.drum_on.load(Ordering::Relaxed), f(&s2.drum_bpm_bits), s2.drum_style.load(Ordering::Relaxed) as usize, f(&s2.drum_gain_bits));
+        let ready = s2.ready();
+        let ended = s2.ended.load(Ordering::Acquire);
+        let mut q = if playing || self.open > 0.0 { s2.queue.lock().ok() } else { None };
+        if playing && ready && self.open == 0.0 && s2.played.load(Ordering::Relaxed) == 0 && f(&s2.base_bits) == 0.0 && q.as_ref().is_some_and(|q| !q.is_empty()) {
+            self.open = 1.0; // from its very start: the first note is whole
+        }
+        let step = 1.0 / (RAMP_S * fr);
+        let mut n = 0u64;
+        for frame in data.chunks_mut(channels) {
+            let sound = q.as_ref().is_some_and(|q| !q.is_empty());
+            let to = if playing && ready && sound { 1.0 } else { 0.0 };
+            self.open = if self.open < to { (self.open + step).min(to) } else { (self.open - step).max(to) };
+            if self.open > 0.0 {
+                if let Some(x) = q.as_mut().and_then(|q| q.pop_front()) {
+                    n += 1;
+                    self.last = x;
                 }
             }
-            s2.played.fetch_add(n, Ordering::Relaxed);
-        };
-        let err = |e| eprintln!("player: {e}");
+            let [l, r] = self.last.map(|v| v * self.open);
+            let p = self.pad.next(s2, fr) + self.drums.next(d_on, d_bpm, d_style, &s2.drum_fill, fr) * d_gain;
+            for (c, o) in frame.iter_mut().enumerate() {
+                let v = if channels == 1 { (l + r) * 0.5 } else if c % 2 == 0 { l } else { r };
+                *o = (v * gain + p).clamp(-1.0, 1.0);
+            }
+        }
+        s2.played.fetch_add(n, Ordering::Relaxed);
+        if let Some(q) = &q {
+            s2.queued.store(q.len(), Ordering::Release);
+        }
+        if playing && ready && ended && q.is_some_and(|q| q.is_empty()) {
+            s2.playing.store(false, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Player {
+    pub fn open() -> Result<Self, String> {
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+        let host = cpal::default_host();
+        let dev = host.default_output_device().ok_or(tr("sem saída de som"))?;
+        let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
+        let rate = cfg.sample_rate().0;
+        let channels = cfg.channels().max(1) as usize;
+        let sh = Shared::new(rate);
+        let mut mixer = Mixer::new(sh.clone(), rate, channels);
+        let mut write = move |data: &mut [f32]| mixer.fill(data);
+        let lost = Arc::new(AtomicBool::new(false));
+        let err = crate::audio::on_error("player", &lost);
         let conf: cpal::StreamConfig = cfg.clone().into();
         let stream = match cfg.sample_format() {
             cpal::SampleFormat::F32 => dev.build_output_stream(&conf, move |d: &mut [f32], _| write(d), err, None),
@@ -173,39 +285,91 @@ impl Player {
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
+        Ok(Self { lost, ..Self::with(Some(stream), sh, rate) })
+    }
+
+    /// A player without a sound card, and the mixer that would feed it.
+    #[cfg(test)]
+    pub(crate) fn silent(rate: u32) -> (Self, Mixer) {
+        let sh = Shared::new(rate);
+        (Self::with(None, sh.clone(), rate), Mixer::new(sh, rate, 2))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lose(&self) {
+        self.lost.store(true, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pad_hz(&self) -> f32 {
+        f(&self.sh.pad_hz_bits)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drums_bpm(&self) -> f32 {
+        f(&self.sh.drum_bpm_bits)
+    }
+
+    fn with(stream: Option<cpal::Stream>, sh: Arc<Shared>, rate: u32) -> Self {
         let (tx, rx) = channel();
         let error = Arc::new(Mutex::new(None));
         let (s3, e3) = (sh.clone(), error.clone());
         std::thread::spawn(move || worker(rx, s3, rate, e3));
-        Ok(Self { _stream: stream, sh, tx, rate, loaded: None, error })
+        Self { _stream: stream, sh, tx, rate, loaded: None, error, lost: Default::default() }
+    }
+
+    /// The sound output went away (headphones unplugged, for example).
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    fn ask(&self, at: f32) -> u64 {
+        setf(&self.sh.asked_bits, at);
+        self.sh.asked.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Another file, or none: what the last one still has to say no longer matters.
+    fn another(&self) -> u64 {
+        let n = self.ask(0.0);
+        let mut e = self.error.lock().unwrap_or_else(|e| e.into_inner());
+        self.sh.file.store(n, Ordering::Release);
+        *e = None;
+        n
     }
 
     /// Get a track ready (paused at the start).
     pub fn load(&mut self, path: &Path) {
         self.sh.playing.store(false, Ordering::Relaxed);
-        let _ = self.tx.send(Cmd::Load(path.to_path_buf()));
+        setf(&self.sh.total_bits, 0.0);
+        let _ = self.tx.send(Cmd::Load(path.to_path_buf(), self.another()));
         self.loaded = Some(path.to_path_buf());
     }
 
     pub fn unload(&mut self) {
         self.sh.playing.store(false, Ordering::Relaxed);
-        let _ = self.tx.send(Cmd::Unload);
+        let _ = self.tx.send(Cmd::Unload(self.another()));
         self.loaded = None;
     }
 
     pub fn set_playing(&self, on: bool) {
-        if on && self.sh.ended.load(Ordering::Relaxed) {
+        if on && self.ended() {
             self.seek(0.0);
         }
         self.sh.playing.store(on, Ordering::Relaxed);
     }
 
     pub fn playing(&self) -> bool {
-        self.sh.playing.load(Ordering::Relaxed)
+        self.sh.playing.load(Ordering::Relaxed) && !self.failed()
+    }
+
+    /// The file could not be played: it has to be loaded again.
+    pub fn failed(&self) -> bool {
+        self.sh.failed.load(Ordering::Acquire) == self.sh.file.load(Ordering::Acquire)
     }
 
     pub fn seek(&self, secs: f32) {
-        let _ = self.tx.send(Cmd::Seek(secs.max(0.0)));
+        let secs = secs.max(0.0);
+        let _ = self.tx.send(Cmd::Seek(secs, self.ask(secs)));
     }
 
     pub fn set_gain(&self, g: f32) {
@@ -214,13 +378,17 @@ impl Player {
 
     /// (position, length) in seconds.
     pub fn position(&self) -> (f32, f32) {
-        let pos = f(&self.sh.base_bits) + self.sh.played.load(Ordering::Relaxed) as f32 / self.rate as f32;
+        let pos = if self.sh.ready() {
+            f(&self.sh.base_bits) + self.sh.played.load(Ordering::Relaxed) as f32 / self.rate as f32
+        } else {
+            f(&self.sh.asked_bits)
+        };
         let total = f(&self.sh.total_bits);
         (if total > 0.0 { pos.min(total) } else { pos }, total)
     }
 
     pub fn ended(&self) -> bool {
-        self.sh.ended.load(Ordering::Relaxed) && self.sh.queue.lock().map(|q| q.is_empty()).unwrap_or(true)
+        self.sh.ready() && self.sh.ended.load(Ordering::Acquire) && self.sh.queued.load(Ordering::Acquire) == 0
     }
 
     /// Pad on the song's key: `root_hz` of the key's root, minor or major.
@@ -280,15 +448,19 @@ pub fn open_source(path: &Path, out_rate: u32) -> Result<(Source, f32), String> 
     let format = probed.format;
     let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or(tr("sem som no ficheiro"))?;
     let rate = track.codec_params.sample_rate.unwrap_or(44_100);
+    // (a few bytes that say "1 Hz" would become hours)
+    if !(4_000..=768_000).contains(&rate) {
+        return Err(crate::tf!("formato não reconhecido: {e}", e = format!("{rate} Hz")));
+    }
     let total = track.codec_params.n_frames.map(|n| n as f32 / rate as f32).unwrap_or(0.0);
-    let decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(|e| format!("codec: {e}"))?;
+    let decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(|e| crate::tf!("formato não reconhecido: {e}"))?;
     let id = track.id;
     Ok((Source { format, decoder, track: id, rate, rs: Resample::new(rate, out_rate) }, total))
 }
 
 impl Source {
     /// Decode the next packet into stereo frames at the output rate; None at the end.
-    fn next(&mut self, out: &mut Vec<[f32; 2]>) -> Option<()> {
+    pub(crate) fn next(&mut self, out: &mut Vec<[f32; 2]>) -> Option<()> {
         use symphonia::core::audio::SampleBuffer;
         use symphonia::core::errors::Error;
         loop {
@@ -316,17 +488,15 @@ impl Source {
         }
     }
 
-    fn seek(&mut self, secs: f32) -> f32 {
+    /// Go to `secs`; returns where it really is, or None if the file does not allow it.
+    fn seek(&mut self, secs: f32) -> Option<f32> {
         use symphonia::core::formats::{SeekMode, SeekTo};
         use symphonia::core::units::Time;
         let t = Time { seconds: secs as u64, frac: secs.fract() as f64 };
         let r = self.format.seek(SeekMode::Coarse, SeekTo::Time { time: t, track_id: Some(self.track) });
         self.decoder.reset();
         self.rs = Resample::new(self.rate, self.rs.dst);
-        match r {
-            Ok(s) => s.actual_ts as f32 / self.rate as f32,
-            Err(_) => 0.0,
-        }
+        r.ok().map(|s| s.actual_ts as f32 / self.rate as f32)
     }
 }
 
@@ -367,10 +537,47 @@ impl Resample {
     }
 }
 
+/// Open a track at `secs`. The beginning is always read afresh: going back to it inside an
+/// MP3 loses its first notes.
+fn open_at(path: &Path, open: Option<Source>, secs: f32, total: f32, out_rate: u32) -> Result<(Source, f32), String> {
+    // the last moment is still inside the file, and playing it ends the track
+    let secs = if total > 0.0 { secs.min(total - 0.1) } else { secs };
+    if secs > 0.3 {
+        if let Some(mut s) = open {
+            if let Some(at) = s.seek(secs) {
+                return Ok((s, at));
+            }
+        }
+    }
+    let (mut s, _) = open_source(path, out_rate)?;
+    // a file that cannot be sought is read up to the place
+    let (mut skipped, mut buf) = (0, Vec::new());
+    while (skipped as f32) < secs * out_rate as f32 {
+        buf.clear();
+        if s.next(&mut buf).is_none() {
+            break;
+        }
+        skipped += buf.len();
+    }
+    Ok((s, skipped as f32 / out_rate as f32))
+}
+
 fn worker(rx: Receiver<Cmd>, sh: Arc<Shared>, out_rate: u32, error: Arc<Mutex<Option<String>>>) {
     let mut src: Option<Source> = None;
-    let ahead = (AHEAD_S * out_rate as f32) as usize;
-    let mut buf = Vec::new();
+    let mut path = PathBuf::new();
+    // sound has come out of the file since it was opened
+    let mut heard = false;
+    // the load it came from; if there was another since, nobody wants to know
+    let mut file = 0;
+    let fail = |file: u64, e: String| {
+        let mut x = error.lock().unwrap_or_else(|e| e.into_inner());
+        if sh.file.load(Ordering::Acquire) == file {
+            sh.failed.store(file, Ordering::Release);
+            *x = Some(e);
+        }
+    };
+    // decoded, and how much of it is already in the queue
+    let (mut buf, mut sent) = (Vec::new(), 0);
     loop {
         // commands first
         let cmd = if src.is_some() && !sh.ended.load(Ordering::Relaxed) {
@@ -385,68 +592,70 @@ fn worker(rx: Receiver<Cmd>, sh: Arc<Shared>, out_rate: u32, error: Arc<Mutex<Op
                 Err(_) => return,
             }
         };
+        if cmd.is_some() {
+            buf.clear();
+            sent = 0;
+        }
         match cmd {
-            Some(Cmd::Load(p)) => {
-                if let Ok(mut q) = sh.queue.lock() {
-                    q.clear();
-                }
-                sh.played.store(0, Ordering::Relaxed);
-                setf(&sh.base_bits, 0.0);
-                sh.ended.store(false, Ordering::Relaxed);
-                match open_source(&p, out_rate) {
+            Some(Cmd::Load(p, n)) => {
+                path = p;
+                file = n;
+                heard = false;
+                src = None;
+                match open_source(&path, out_rate) {
                     Ok((s, total)) => {
                         setf(&sh.total_bits, total);
                         src = Some(s);
-                        if let Ok(mut e) = error.lock() {
-                            *e = None;
-                        }
                     }
-                    Err(e) => {
-                        src = None;
-                        setf(&sh.total_bits, 0.0);
-                        if let Ok(mut x) = error.lock() {
-                            *x = Some(e);
-                        }
-                    }
+                    Err(e) => fail(file, e),
                 }
+                sh.begin(n, 0.0);
                 continue;
             }
-            Some(Cmd::Seek(t)) => {
-                if let Some(s) = src.as_mut() {
-                    let at = s.seek(t);
-                    if let Ok(mut q) = sh.queue.lock() {
-                        q.clear();
+            Some(Cmd::Seek(t, n)) => {
+                let mut at = 0.0;
+                if src.is_some() {
+                    match open_at(&path, src.take(), t, f(&sh.total_bits), out_rate) {
+                        Ok((s, really)) => {
+                            src = Some(s);
+                            at = really;
+                        }
+                        Err(e) => fail(file, e),
                     }
-                    sh.played.store(0, Ordering::Relaxed);
-                    setf(&sh.base_bits, at);
-                    sh.ended.store(false, Ordering::Relaxed);
                 }
+                sh.begin(n, at);
                 continue;
             }
-            Some(Cmd::Unload) => {
+            Some(Cmd::Unload(n)) => {
                 src = None;
-                if let Ok(mut q) = sh.queue.lock() {
-                    q.clear();
-                }
+                sh.begin(n, 0.0);
                 continue;
             }
             None => {}
         }
         let Some(s) = src.as_mut() else { continue };
-        let queued = sh.queue.lock().map(|q| q.len()).unwrap_or(0);
-        if queued >= ahead {
+        let room = sh.ahead.saturating_sub(sh.queued.load(Ordering::Acquire));
+        if room == 0 {
             std::thread::sleep(std::time::Duration::from_millis(20));
             continue;
         }
+        if sent < buf.len() {
+            let piece = &buf[sent..buf.len().min(sent + room.min(PIECE))];
+            let mut q = sh.queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.extend(piece);
+            sh.queued.store(q.len(), Ordering::Release);
+            sent += piece.len();
+            continue;
+        }
         buf.clear();
+        sent = 0;
         match s.next(&mut buf) {
-            Some(()) => {
-                if let Ok(mut q) = sh.queue.lock() {
-                    q.extend(buf.iter().copied());
-                }
-            }
+            Some(()) => heard |= !buf.is_empty(),
             None => {
-                sh.ended.store(true, Ordering::Relaxed);
+                if !heard {
+                    fail(file, tr("sem som no ficheiro").into());
+                }
+                sh.ended.store(true, Ordering::Release);
             }
         }
     }
@@ -502,9 +711,269 @@ mod tests {
         let peak = out.iter().map(|f| f[0].abs()).fold(0.0, f32::max);
         assert!(peak > 0.3 && peak < 0.4, "{peak}");
         // seek to the middle
-        let at = s.seek(0.5);
+        let at = s.seek(0.5).unwrap();
         assert!((at - 0.5).abs() < 0.05, "{at}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn media(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media").join(name)
+    }
+
+    fn hz(v: &[f32]) -> f32 {
+        crate::audio::analyze(&v[..4096.min(v.len())], 48_000.0).hz
+    }
+
+    /// What the speakers would get in `secs` (left side), as the sound card asks for it.
+    fn listen(m: &mut Mixer, secs: f32) -> Vec<f32> {
+        let mut out = Vec::new();
+        let mut buf = vec![0.0; 2 * 480];
+        while out.len() < (secs * 48_000.0) as usize {
+            m.fill(&mut buf);
+            out.extend(buf.chunks(2).map(|f| f[0]));
+            std::thread::sleep(std::time::Duration::from_micros(700));
+        }
+        out
+    }
+
+    fn ready(p: &Player) {
+        for _ in 0..500 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let full = p.sh.queue.lock().unwrap().len() > 24_000;
+            if full || p.sh.ended.load(Ordering::Relaxed) || p.error.lock().unwrap().is_some() {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+
+    #[test]
+    fn every_format_plays_at_its_pitch_and_can_be_sought() {
+        for name in ["tone.mp3", "tone.ogg", "tone.flac", "tone.m4a"] {
+            let (mut p, mut m) = Player::silent(48_000);
+            p.load(&media(name));
+            p.set_gain(1.0);
+            ready(&p);
+            assert!((p.position().1 - 3.0).abs() < 0.1, "{name}: {:?}", p.position());
+            for (t, want) in [(0.2, 500.0), (1.3, 800.0), (2.4, 1100.0), (0.0, 500.0)] {
+                p.seek(t);
+                ready(&p);
+                assert!((p.position().0 - t).abs() < 0.15, "{name}: {t} -> {:?}", p.position());
+                p.set_playing(true);
+                let heard = listen(&mut m, 0.4);
+                p.set_playing(false);
+                listen(&mut m, 0.05);
+                assert!((hz(&heard[12_000..]) - want).abs() < 3.0, "{name} at {t}: {} Hz", hz(&heard[12_000..]));
+                let quiet = heard.iter().position(|v| v.abs() > 0.1).unwrap();
+                assert!(t > 0.0 || quiet < 1500, "{name}: the start is cut, {quiet} silent samples");
+            }
+        }
+    }
+
+    #[test]
+    fn a_seek_to_the_very_end_ends_the_track() {
+        for name in ["tone.mp3", "tone.ogg", "tone.flac", "tone.m4a"] {
+            let (mut p, mut m) = Player::silent(48_000);
+            p.load(&media(name));
+            ready(&p);
+            p.set_playing(true);
+            p.seek(p.position().1);
+            ready(&p);
+            assert!(p.position().0 > 2.5, "{name}: {:?}", p.position());
+            listen(&mut m, 0.5);
+            assert!(!p.playing(), "{name}");
+            // and play starts it again
+            p.set_playing(true);
+            ready(&p);
+            let heard = listen(&mut m, 0.5);
+            assert!((hz(&heard[12_000..]) - 500.0).abs() < 3.0, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_end_stops_and_a_pause_near_it_does_not_start_over() {
+        let (mut p, mut m) = Player::silent(48_000);
+        p.load(&media("tone.flac"));
+        ready(&p);
+        p.set_playing(true);
+        listen(&mut m, 2.3);
+        p.set_playing(false);
+        listen(&mut m, 0.1);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        p.set_playing(true);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let heard = listen(&mut m, 0.2);
+        assert!((hz(&heard) - 1100.0).abs() < 5.0, "goes on where it was, {} Hz", hz(&heard));
+        listen(&mut m, 1.0);
+        assert!(!p.playing(), "the button goes back to play");
+        assert!((p.position().0 - 3.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn another_song_never_starts_with_the_last_one() {
+        let dir = std::env::temp_dir().join(format!("palco-next-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let next = dir.join("next.wav");
+        wav(&next, 48_000, 2.0, 300.0);
+        let (mut p, mut m) = Player::silent(48_000);
+        p.load(&media("tone.flac"));
+        ready(&p);
+        p.set_playing(true);
+        listen(&mut m, 0.2);
+        p.load(&next);
+        p.set_playing(true);
+        assert!(p.position().0 < 0.05, "{:?}", p.position());
+        let heard = listen(&mut m, 0.6);
+        // (the last one may fade out for a few milliseconds)
+        let from = 480 + heard[480..].iter().position(|v| v.abs() > 0.05).unwrap();
+        assert!((hz(&heard[from..]) - 300.0).abs() < 3.0, "{} Hz", hz(&heard[from..]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pause_play_and_seek_make_no_click() {
+        let (mut p, mut m) = Player::silent(48_000);
+        p.set_gain(1.0);
+        p.load(&media("tone.flac"));
+        ready(&p);
+        p.set_playing(true);
+        let mut heard = listen(&mut m, 0.111);
+        for _ in 0..4 {
+            p.set_playing(false);
+            heard.extend(listen(&mut m, 0.053));
+            p.set_playing(true);
+            heard.extend(listen(&mut m, 0.057));
+        }
+        p.seek(0.5);
+        heard.extend(listen(&mut m, 0.3));
+        // the tone itself moves 0.4·2π·500/48000 = 0.026 a sample
+        let jump = heard.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        assert!(jump < 0.035, "{jump}");
+    }
+
+    #[test]
+    fn the_decoder_at_work_does_not_make_a_hole() {
+        let (mut p, mut m) = Player::silent(48_000);
+        p.load(&media("tone.flac"));
+        ready(&p);
+        p.set_playing(true);
+        listen(&mut m, 0.1);
+        let sh = p.sh.clone();
+        let (tx, rx) = channel();
+        let busy = std::thread::spawn(move || {
+            let _q = sh.queue.lock().unwrap();
+            tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        });
+        rx.recv().unwrap();
+        let mut buf = vec![0.0; 960];
+        m.fill(&mut buf);
+        busy.join().unwrap();
+        assert!(buf.iter().any(|v| v.abs() > 0.1), "10 ms of silence");
+    }
+
+    #[test]
+    fn the_screen_never_waits_for_the_queue_and_it_never_grows() {
+        let dir = std::env::temp_dir().join(format!("palco-room-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // from 8 kHz each packet becomes six times longer
+        let slow = dir.join("slow.wav");
+        wav(&slow, 8_000, 6.0, 300.0);
+        let (mut p, mut m) = Player::silent(48_000);
+        let room = p.sh.queue.lock().unwrap().capacity();
+        for path in [slow, media("tone.flac"), media("tone.mp3")] {
+            p.load(&path);
+            ready(&p);
+            p.set_playing(true);
+            for _ in 0..50 {
+                listen(&mut m, 0.03);
+                let q = p.sh.queue.lock().unwrap();
+                assert!(q.capacity() == room && q.len() <= p.sh.ahead, "{path:?}: {} of {room}", q.len());
+            }
+        }
+        listen(&mut m, 3.0);
+        let sh = p.sh.clone();
+        let (tx, rx) = channel();
+        let busy = std::thread::spawn(move || {
+            let _q = sh.queue.lock().unwrap();
+            tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        });
+        rx.recv().unwrap();
+        let t = std::time::Instant::now();
+        assert!(p.ended() && t.elapsed().as_millis() < 250, "it waited {:?}", t.elapsed());
+        busy.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_late_failure_does_not_stop_the_next_track() {
+        let dir = std::env::temp_dir().join(format!("palco-late-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let junk = dir.join("junk.mp3");
+        std::fs::write(&junk, vec![7u8; 400_000]).unwrap();
+        for _ in 0..10 {
+            let (mut p, mut m) = Player::silent(48_000);
+            p.load(&junk);
+            p.load(&media("tone.flac"));
+            p.set_playing(true);
+            ready(&p);
+            listen(&mut m, 0.1);
+            assert!(p.playing() && !p.failed() && p.error.lock().unwrap().is_none());
+            // but its own failure, with the place changed since, is said
+            p.load(&junk);
+            p.seek(1.0);
+            p.set_playing(true);
+            for _ in 0..500 {
+                if p.failed() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(!p.playing() && p.error.lock().unwrap().is_some());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_damaged_or_unknown_file_says_so_and_does_not_look_like_playing() {
+        let dir = std::env::temp_dir().join(format!("palco-bad-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("junk.mp3"), vec![7u8; 40_000]).unwrap();
+        std::fs::write(dir.join("empty.wav"), b"").unwrap();
+        std::fs::write(dir.join("nothing.wav"), crate::audio::wav_header(44_100, 0)).unwrap();
+        for path in [dir.join("gone.mp3"), dir.join("junk.mp3"), dir.join("empty.wav"), dir.join("nothing.wav"), media("lossless.m4a")] {
+            let (mut p, mut m) = Player::silent(48_000);
+            p.load(&path);
+            p.set_playing(true);
+            ready(&p);
+            listen(&mut m, 0.1);
+            assert!(p.error.lock().unwrap().is_some(), "{path:?}");
+            assert!(!p.playing(), "{path:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pad_and_drums_sound_right_and_never_clip() {
+        for rate in [44_100u32, 48_000] {
+            let (p, mut m) = Player::silent(rate);
+            let (root, minor) = pad_root("Am").unwrap();
+            p.pad(true, root, minor, 1.0);
+            let mut buf = vec![0.0; 2 * rate as usize * 4];
+            m.fill(&mut buf);
+            let left: Vec<f32> = buf.chunks(2).map(|f| f[0]).collect();
+            let peak = left.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+            assert!(peak > 0.3 && peak < 0.99, "pad {peak}");
+            assert!(left[..200].iter().all(|v| v.abs() < 0.01), "it comes in slowly");
+            p.pad(false, root, minor, 1.0);
+            for (style, s) in crate::drums::STYLES.iter().enumerate() {
+                p.drums(true, 120.0, style, 1.0);
+                m.fill(&mut buf);
+                let clipped = buf.iter().filter(|v| v.abs() >= 1.0).count();
+                assert_eq!(clipped, 0, "{} clips", s.name);
+            }
+        }
     }
 
     #[test]

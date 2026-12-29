@@ -1,11 +1,13 @@
 //! The song library, sets and preferences, saved as one JSON file.
 
+use crate::concert::fold;
 use crate::i18n::tr;
 use crate::song::{self, ChordStyle, Enharmonic, Song};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[serde(default)]
 pub struct SongSet {
     /// The same on every device (see `crate::sync`).
     #[serde(default)]
@@ -45,17 +47,6 @@ impl SongSet {
     pub fn new_folder(name: impl Into<String>) -> Self {
         SongSet { folder: true, ..SongSet::new(name) }
     }
-}
-
-/// Artists, keys, tags and star counts of the library (the "Grupos" tab).
-#[derive(Default, Debug)]
-pub struct Groups {
-    pub artists: Vec<(String, usize)>,
-    pub keys: Vec<(String, usize)>,
-    pub tags: Vec<(String, usize)>,
-    pub untagged: usize,
-    /// songs with at least n stars, n = 1..=5 (index 0 unused)
-    pub stars: [usize; 6],
 }
 
 /// How "Ordenar" reorders a set or folder.
@@ -136,11 +127,15 @@ pub struct Settings {
     pub set_show_numbers: bool,
     // Messages
     pub flash_per_word: f32,
+    // Song editor: chords on their own line above the words (no brackets)
+    pub editor_chords_above: bool,
     // Song order: follow the song's "Flow:" line
     pub follow_flow: bool,
     // Chord diagrams: 0 guitar, 1 ukulele, 2 piano, 3 cavaquinho, 4 mandolin (OpenSong instrument list)
     pub diagram_instrument: usize,
     pub show_diagrams_bar: bool,
+    // Tablature in the charts (hidden, only its chords are shown)
+    pub show_tabs: bool,
     // Tuner / tone generator reference A4
     pub reference_hz: f32,
     // Bottom bar with set position and section shortcuts (always shown while a set plays)
@@ -161,6 +156,8 @@ pub struct Settings {
     pub metronome_timeout: u32,
     // save a copy of the library every week (SongbookPro "Auto backup")
     pub auto_backup: bool,
+    // open on the last song instead of the home screen
+    pub start_in_song: bool,
     // reopen the set that was playing (MobileSheets "Resume Viewing Song or Setlist at Startup")
     pub resume_set: bool,
     // show the next song of the set at the bottom (SongbookPro "Next song (Compact)")
@@ -182,6 +179,9 @@ pub struct Settings {
     pub midi_prev: Option<u8>,
     // MIDI channel 1-16 for messages sent when a song opens
     pub midi_channel: u8,
+    // send them, and also those of the system: only this device's person decides (`copy_lan`)
+    pub midi_songs: bool,
+    pub midi_sysex: bool,
     // WebDAV: folder address, user and password, sync at start
     pub cloud_url: String,
     pub cloud_user: String,
@@ -203,10 +203,20 @@ pub struct Settings {
     pub stage_mode: bool,
     // interface language: 0 English (default), 1 Portuguese, 2 French, 3 Spanish (crate::i18n::LANGUAGES)
     pub language: usize,
+    /// The language was picked on the first start (a library from before has it)
+    #[serde(default = "yes")]
+    pub language_chosen: bool,
     // metronome sound: 0 click, 1 wood, 2 bell, 3 hi-hat, 4 digital (OpenSong metronome sounds)
     pub metronome_sound: usize,
+    pub levels: crate::player::Levels,
     // tuner instrument (index into audio::TUNINGS; 0 chromatic)
     pub tuner_instrument: usize,
+    // computer and tablet: this device's permanent code, the code others must type to
+    // sync with it, whether it answers them, and the last computer used
+    pub lan_device: String,
+    pub lan_code: String,
+    pub lan_serve: bool,
+    pub lan_last: String,
 }
 
 impl Default for Settings {
@@ -243,9 +253,11 @@ impl Default for Settings {
             sort_by: SortBy::Title,
             set_show_numbers: true,
             flash_per_word: 0.3,
+            editor_chords_above: true,
             follow_flow: true,
             diagram_instrument: 0,
             show_diagrams_bar: false,
+            show_tabs: true,
             reference_hz: 440.0,
             show_live_bar: false,
             accent_bar: true,
@@ -256,6 +268,7 @@ impl Default for Settings {
             left_handed: false,
             metronome_timeout: 0,
             auto_backup: true,
+            start_in_song: false,
             resume_set: true,
             show_next_song: true,
             sheet_two_pages: true,
@@ -267,6 +280,8 @@ impl Default for Settings {
             midi_next: None,
             midi_prev: None,
             midi_channel: 1,
+            midi_songs: false,
+            midi_sysex: false,
             cloud_url: String::new(),
             cloud_user: String::new(),
             cloud_pass: String::new(),
@@ -279,8 +294,14 @@ impl Default for Settings {
             show_clock: false,
             stage_mode: false,
             language: 0,
+            language_chosen: false,
             metronome_sound: 0,
+            levels: Default::default(),
             tuner_instrument: 0,
+            lan_device: String::new(),
+            lan_code: String::new(),
+            lan_serve: false,
+            lan_last: String::new(),
         }
     }
 }
@@ -303,6 +324,10 @@ pub struct HistoryEntry {
     pub set: Option<String>,
 }
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
 #[serde(default)]
 pub struct Library {
@@ -312,6 +337,8 @@ pub struct Library {
     pub next_id: u64,
     pub last_song: Option<u64>,
     pub trash: Vec<TrashItem>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<crate::concert::Revision>,
     pub history: Vec<HistoryEntry>,
     /// Set playing when the app was closed, and the position in it.
     pub last_set: Option<(String, usize)>,
@@ -321,29 +348,34 @@ pub struct Library {
     pub profiles: Vec<(String, Settings)>,
     /// Deleted songs and sets, so that syncing does not bring them back.
     pub deleted: Vec<crate::sync::Tombstone>,
+    /// What songs known by two identities are called now (see `names`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub renamed: crate::names::Renamed,
     /// The cloud folder that every `synced` speaks of.
     pub synced_with: String,
+    /// What was last seen in other cloud folders, by address: a mistyped one, and back.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seen_elsewhere: crate::sync::SeenElsewhere,
+    /// Songs brought in from files, by the fingerprint of the text they came with: one
+    /// changed since is not brought in again from the import folder.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub brought: std::collections::BTreeMap<u64, String>,
+    /// Only a matching no_backup record may grant device permissions.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub device_generation: String,
+    /// What was last seen in each computer this device syncs with (by its code).
+    pub lan_bases: std::collections::BTreeMap<String, crate::lan::Base>,
 }
 
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Unix seconds -> (year, month, day, hour, minute) in UTC.
+/// Unix seconds -> (year, month, day, hour, minute) on the person's clock.
 pub fn civil(t: u64) -> (i64, u32, u32, u32, u32) {
-    let days = (t / 86_400) as i64;
-    let secs = t % 86_400;
-    // Howard Hinnant's days-to-civil
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    (y, m, d, (secs / 3600) as u32, ((secs % 3600) / 60) as u32)
+    use chrono::{Datelike, TimeZone, Timelike};
+    let d = chrono::Local.timestamp_opt(t as i64, 0).earliest().unwrap_or_default();
+    (d.year() as i64, d.month(), d.day(), d.hour(), d.minute())
 }
 
 pub fn format_date(t: u64) -> String {
@@ -373,13 +405,11 @@ impl Library {
     }
 
     /// About to sync with the folder at `url`. What was last seen in another one says
-    /// nothing about this one.
+    /// nothing about this one, and is kept for when that one comes back.
     pub fn use_server(&mut self, url: &str) {
         let server = crate::login::url_without_login(url.trim()).trim_end_matches('/').to_string();
         if !self.synced_with.is_empty() && self.synced_with != server {
-            for synced in self.songs.iter_mut().map(|s| &mut s.synced).chain(self.sets.iter_mut().map(|s| &mut s.synced)) {
-                *synced = None;
-            }
+            crate::sync::change_folder(self, &server);
         }
         self.synced_with = server;
     }
@@ -394,12 +424,15 @@ impl Library {
     /// undoing it. Attached files are looked for in `files_dir`, whatever the backup says.
     pub fn restore_from(&mut self, mut backup: Library, files_dir: &Path) {
         backup.upgrade();
+        crate::names::align(self, &mut backup, false);
         for f in backup.songs.iter_mut().chain(backup.trash.iter_mut().map(|t| &mut t.song)).flat_map(|s| &mut s.files) {
             // older versions gave longer names than `file_name` does: one that is here stays
             let here = Path::new(&f.path).file_name().map(|n| files_dir.join(n)).filter(|p| p.is_file());
             f.path = here.unwrap_or_else(|| files_dir.join(crate::sync::file_name(&f.path))).to_string_lossy().into_owned();
         }
         backup.settings.copy_login(&self.settings);
+        backup.settings.copy_lan(&self.settings);
+        backup.lan_bases = std::mem::take(&mut self.lan_bases);
         let gone: std::collections::HashSet<String> = self.deleted.iter().map(|t| t.uid.clone()).collect();
         // the cloud's version that this device had seen
         let seen: std::collections::HashMap<String, Option<u64>> =
@@ -410,6 +443,7 @@ impl Library {
                 *uid = crate::sync::new_uid();
             }
         }
+        backup.take_local_history(self);
         backup.deleted = std::mem::take(&mut self.deleted);
         backup.synced_with = std::mem::take(&mut self.synced_with);
         backup.next_id = backup.next_id.max(self.next_id);
@@ -422,6 +456,7 @@ impl Library {
     /// gone is added again. Returns the song's id.
     pub fn save_edit(&mut self, id: u64, uid: &str, base: &str, text: String) -> u64 {
         // the same song may have another id by now, and the id another song
+        let uid = crate::names::current(&self.renamed, uid);
         let found = self.songs.iter().position(|s| s.uid == uid).or_else(|| self.songs.iter().position(|s| s.id == id && s.text == base));
         let Some(i) = found else { return self.add_song(text) };
         if self.songs[i].text != base && self.songs[i].text != text {
@@ -429,6 +464,7 @@ impl Library {
             other.id = self.new_id();
             self.trash.insert(0, TrashItem { song: other, deleted: unix_now() });
         }
+        if self.songs[i].text != text { self.remember_edit(i); }
         self.songs[i].text = text;
         self.songs[i].id
     }
@@ -437,6 +473,7 @@ impl Library {
     /// then, by the person or by a sync, stay as they are.
     pub fn undo_replace(&mut self, changes: Vec<(String, String, String)>) {
         for (uid, before, after) in changes {
+            let uid = crate::names::current(&self.renamed, &uid);
             if let Some(s) = self.songs.iter_mut().find(|s| s.uid == uid && s.text == after) {
                 s.text = before;
             }
@@ -466,11 +503,13 @@ impl Library {
     pub fn delete_song(&mut self, id: u64) {
         if let Some(pos) = self.songs.iter().position(|s| s.id == id) {
             let song = self.songs.remove(pos);
+            self.revisions.retain(|v| v.uid != song.uid);
             crate::sync::bury_song(&mut self.deleted, &song);
             self.trash.insert(0, TrashItem { song, deleted: unix_now() });
         }
         for set in &mut self.sets {
             set.songs.retain(|s| *s != id);
+            set.keys.remove(&id);
         }
     }
 
@@ -520,8 +559,12 @@ impl Library {
             let m = self.song(*id).map(|s| song::parse(&s.text).meta).unwrap_or_default();
             let t = self.sort_title(&m.title);
             match how {
-                SetSort::Artist => (m.artist.to_lowercase(), t),
-                SetSort::Key => (m.key.unwrap_or_default().to_lowercase(), t),
+                SetSort::Artist => (fold(&m.artist), t),
+                // the key it has in this set, as the list shows it
+                SetSort::Key => {
+                    let shift = self.sets[index].keys.get(id).copied().unwrap_or_else(|| self.song(*id).map_or(0, |s| s.transpose));
+                    (m.key.map(|k| song::transpose_key(&k, shift, self.settings.enharmonic).to_lowercase()).unwrap_or_default(), t)
+                }
                 _ => (t, String::new()),
             }
         };
@@ -545,6 +588,14 @@ impl Library {
         }
         self.sets[index].songs = v;
         Some(old)
+    }
+
+    /// Put a set back in an earlier order, keeping what was added or taken out since.
+    pub fn undo_sort(&mut self, index: usize, old: Vec<u64>) {
+        let Some(set) = self.sets.get_mut(index) else { return };
+        let mut left = std::mem::take(&mut set.songs);
+        set.songs = old.into_iter().filter(|id| left.iter().position(|x| x == id).map(|p| left.remove(p)).is_some()).collect();
+        set.songs.append(&mut left);
     }
 
     /// Add a "still to get" song to a set (MobileSheets "Add Placeholder"):
@@ -573,91 +624,18 @@ impl Library {
         (total, missing)
     }
 
-    /// Artists, keys, tags and stars with how many songs each
-    /// (MobileSheets library tabs, SongbookPro tags).
-    pub fn groups(&self) -> Groups {
-        let mut artists: std::collections::BTreeMap<String, (String, usize)> = Default::default();
-        let mut keys: std::collections::BTreeMap<String, usize> = Default::default();
-        let mut tags: std::collections::BTreeMap<String, (String, usize)> = Default::default();
-        let mut g = Groups::default();
-        for s in &self.songs {
-            let m = song::parse(&s.text).meta;
-            let a = m.artist.trim();
-            if !a.is_empty() && a != PLACEHOLDER_ARTIST {
-                artists.entry(a.to_lowercase()).or_insert_with(|| (a.to_string(), 0)).1 += 1;
-            }
-            if let Some(k) = m.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-                *keys.entry(k.to_string()).or_default() += 1;
-            }
-            if m.tags.is_empty() {
-                g.untagged += 1;
-            }
-            for t in &m.tags {
-                tags.entry(t.to_lowercase()).or_insert_with(|| (t.clone(), 0)).1 += 1;
-            }
-            for n in 1..=5u8 {
-                if s.rating >= n {
-                    g.stars[n as usize] += 1;
-                }
-            }
-        }
-        g.artists = artists.into_values().collect();
-        g.keys = keys.into_iter().collect();
-        g.tags = tags.into_values().collect();
-        g
-    }
-
-    /// Copy a file into the app's folder and attach it to a song
-    /// (MobileSheets/SongbookPro "Files", "Import backing tracks").
-    pub fn attach(&mut self, id: u64, src: &Path, dir: &Path) -> Result<crate::sheet::FileKind, String> {
-        let kind = crate::sheet::kind_of(src);
-        if kind == crate::sheet::FileKind::Other {
-            return Err(tr("tipo de ficheiro não suportado (PDF, imagem ou áudio)").into());
-        }
-        let raw = src.file_name().and_then(|n| n.to_str()).unwrap_or("ficheiro");
-        // our temporary copy of a file picked on a computer
-        let raw = raw.strip_prefix("palco-in-").unwrap_or(raw).to_string();
-        // files picked on Android arrive as "<millis>-<name>"
-        let name = match raw.split_once('-') {
-            Some((n, rest)) if n.len() >= 12 && n.chars().all(|c| c.is_ascii_digit()) => rest.to_string(),
-            _ => raw.clone(),
-        };
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        // keep the extension: it tells what the file is
-        let p = Path::new(&name);
-        let stem = safe_file_name(p.file_stem().and_then(|s| s.to_str()).unwrap_or("ficheiro"));
-        let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).unwrap_or_default();
-        // never used before on any device: the cloud keeps all files in one folder, and a
-        // corrected file must not be taken for the old one
-        let unique = crate::sync::new_uid();
-        let dest = dir.join(crate::sync::file_name(&format!("{}-{stem}.{ext}", &unique[..16])));
-        if std::fs::rename(src, &dest).is_err() {
-            std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
-        }
-        let song = self.song_mut(id).ok_or(tr("música não encontrada"))?;
-        song.files.push(song::Attachment { name, path: dest.to_string_lossy().into_owned(), kind });
-        if matches!(kind, crate::sheet::FileKind::Pdf | crate::sheet::FileKind::Image) {
-            // first sheet on a song without a chart of its own: show it
-            let p = song::parse(&song.text);
-            if p.blocks.iter().all(|b| !matches!(b, song::Block::Line(_))) {
-                song.sheet = true;
-            }
-        }
-        Ok(kind)
-    }
-
-    /// Rewrite a song's chords and key in its text by its transposition. The keys sets
-    /// gave it are relative to the old text, so they move the other way: each set still
-    /// plays the song in the same key.
-    pub fn write_transpose(&mut self, id: u64, pref: song::Enharmonic) {
-        let Some(s) = self.songs.iter_mut().find(|s| s.id == id) else { return };
-        let t = s.transpose;
-        if t == 0 {
-            return;
-        }
+    /// Rewrite a song's chords and key in its text, `t` semitones away: from then on that is
+    /// the song's own key. The keys sets gave it are relative to the old text, so they move
+    /// the other way, and a set that went by the song's own key keeps that one: each set
+    /// still plays the song in the same key.
+    pub fn write_transpose(&mut self, id: u64, t: i32, pref: song::Enharmonic) {
+        let Some(s) = self.songs.iter_mut().find(|s| s.id == id).filter(|_| t != 0) else { return };
         s.text = song::transpose_text(&s.text, t, pref);
-        s.transpose = 0;
+        let own = std::mem::take(&mut s.transpose);
         for set in &mut self.sets {
+            if own != t && set.songs.contains(&id) {
+                set.keys.entry(id).or_insert(own);
+            }
             if let Some(k) = set.keys.get_mut(&id) {
                 // same pitch, from the new text: -6..=5 semitones
                 *k = (*k - t + 6).rem_euclid(12) - 6;
@@ -667,10 +645,10 @@ impl Library {
 
     /// `name`, or "name (2)"… if another set (other than `except`) has it.
     pub(crate) fn free_set_name(&self, base: &str, except: Option<usize>) -> String {
-        let taken = |n: &str| self.sets.iter().enumerate().any(|(i, s)| Some(i) != except && s.name == n);
+        let taken: std::collections::HashSet<&str> = self.sets.iter().enumerate().filter(|(i, _)| Some(*i) != except).map(|(_, s)| s.name.as_str()).collect();
         let mut name = base.to_string();
         let mut n = 1;
-        while taken(&name) {
+        while taken.contains(name.as_str()) {
             n += 1;
             name = format!("{base} ({n})");
         }
@@ -685,88 +663,11 @@ impl Library {
         self.sets.len() - 1
     }
 
-    /// Songs, sets and folders read from another app's file: songs added in order, each
-    /// as a new song; sets get a free name. Returns the new song ids and the number of sets.
-    pub fn add_imported(&mut self, imp: crate::importer::Imported) -> (Vec<u64>, usize) {
-        let ids: Vec<u64> = imp.songs.into_iter().map(|t| self.add_song(t)).collect();
-        for (i, k) in imp.shifts {
-            if let Some(s) = ids.get(i).and_then(|id| self.songs.iter_mut().find(|s| s.id == *id)) {
-                s.transpose = k;
-            }
-        }
-        for (i, n) in imp.notes {
-            if let Some(s) = ids.get(i).and_then(|id| self.songs.iter_mut().find(|s| s.id == *id)) {
-                s.notes = n;
-            }
-        }
-        let mut sets = 0;
-        let mut add_set = |lib: &mut Library, name: String, folder: bool, songs: Vec<u64>| -> Option<usize> {
-            if songs.is_empty() && name.trim().is_empty() {
-                return None;
-            }
-            sets += 1;
-            Some(lib.push_set(&name, folder, songs))
-        };
-        let mut made: Vec<Option<usize>> = Vec::new();
-        for (name, folder, members) in imp.sets {
-            let songs = members.into_iter().filter_map(|i| ids.get(i).copied()).collect();
-            made.push(add_set(self, name, folder, songs));
-        }
-        // a song played in another key in a set
-        for (si, i, k) in imp.set_keys {
-            if let (Some(Some(li)), Some(id)) = (made.get(si), ids.get(i)) {
-                self.sets[*li].keys.insert(*id, k);
-            }
-        }
-        for (name, titles) in imp.sets_by_title {
-            let norm = |t: &str| t.trim().to_lowercase();
-            let songs = titles
-                .iter()
-                .filter_map(|t| {
-                    let want = norm(t);
-                    // the songs just brought in first, then any song with that title
-                    let found = |id: &u64| self.song(*id).map(|s| norm(&song::parse(&s.text).meta.title) == want).unwrap_or(false);
-                    ids.iter().copied().find(|id| found(id)).or_else(|| self.songs.iter().map(|s| s.id).find(|id| found(id)))
-                })
-                .collect();
-            add_set(self, name, false, songs);
-        }
-        (ids, sets)
-    }
-
-    /// New song named after a file, with the file attached (PDF/image shown as the song).
-    pub fn song_from_file(&mut self, src: &Path, dir: &Path) -> Result<u64, String> {
-        let stem = src.file_stem().and_then(|n| n.to_str()).unwrap_or(tr("Partitura"));
-        let stem = stem.strip_prefix("palco-in-").unwrap_or(stem);
-        let stem = match stem.split_once('-') {
-            Some((n, rest)) if n.len() >= 12 && n.chars().all(|c| c.is_ascii_digit()) => rest,
-            _ => stem,
-        };
-        let title: String = stem.replace(['_', '-'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
-        let id = self.add_song(format!("{}\n", if title.is_empty() { tr("Partitura") } else { &title }));
-        match self.attach(id, src, dir) {
-            Ok(_) => {
-                if let Some(s) = self.song_mut(id) {
-                    s.sheet = s.files.iter().any(|f| matches!(f.kind, crate::sheet::FileKind::Pdf | crate::sheet::FileKind::Image));
-                }
-                Ok(id)
-            }
-            Err(e) => {
-                self.songs.retain(|s| s.id != id);
-                Err(e)
-            }
-        }
-    }
-
     /// Copy of a song with " (cópia)" after its title (SongbookPro "Duplicate Song").
     pub fn duplicate_song(&mut self, id: u64) -> Option<u64> {
         let src = self.song(id)?.clone();
         let title = song::parse(&src.text).meta.title;
-        let text = if title.is_empty() {
-            src.text.clone()
-        } else {
-            src.text.replacen(&title, &crate::tf!("{title} (cópia)"), 1)
-        };
+        let text = song::retitle(&src.text, &title, &crate::tf!("{title} (cópia)"));
         let nid = self.add_song(text);
         if let Some(n) = self.song_mut(nid) {
             n.notes = src.notes;
@@ -778,6 +679,7 @@ impl Library {
             n.bookmarks = src.bookmarks;
             n.urls = src.urls;
             n.links = src.links;
+            n.zoom = src.zoom;
         }
         Some(nid)
     }
@@ -785,13 +687,18 @@ impl Library {
     /// Copy of a set or folder (MobileSheets group "Copy").
     pub fn duplicate_set(&mut self, index: usize) -> Option<usize> {
         let mut s = self.sets.get(index)?.clone();
-        s.name = crate::tf!("{} (cópia)", s.name);
+        s.name = self.free_set_name(&crate::tf!("{} (cópia)", s.name), None);
         s.pinned = false;
         s.uid = crate::sync::new_uid();
         s.synced = None;
         // added at the end so the other sets keep their places
         self.sets.push(s);
         Some(self.sets.len() - 1)
+    }
+
+    /// Semitones a set shows a song moved by.
+    pub fn set_shift(&self, set: &SongSet, song: &Song) -> i32 {
+        if self.settings.perform_transposition { set.keys.get(&song.id).copied().unwrap_or(song.transpose) } else { 0 }
     }
 
     /// Plain-text overview of a set (SongbookPro "Set Overview" / "Share Set").
@@ -805,7 +712,7 @@ impl Library {
         for (i, id) in set.songs.iter().enumerate() {
             let Some(s) = self.song(*id) else { continue };
             let m = song::parse(&s.text).meta;
-            let shift = set.keys.get(id).copied().unwrap_or(s.transpose);
+            let shift = self.set_shift(set, s);
             let key = m.key.as_deref().map(|k| song::transpose_key(k, shift, self.settings.enharmonic)).unwrap_or_default();
             let mut line = format!("{}. {}", i + 1, m.title);
             if !m.artist.is_empty() && m.artist != PLACEHOLDER_ARTIST {
@@ -836,7 +743,9 @@ impl Library {
         let mut v: Vec<usize> = (0..self.sets.len()).filter(|i| self.sets[*i].folder == folders).collect();
         v.sort_by_key(|i| {
             let s = &self.sets[*i];
-            (!s.pinned, s.date.trim().is_empty(), s.date.trim().to_string(), *i)
+            // what is not a date comes after those that are
+            let day = crate::concert::day(&s.date).unwrap_or(chrono::NaiveDate::MAX);
+            (!s.pinned, s.date.trim().is_empty(), day, s.date.trim().to_string(), *i)
         });
         v
     }
@@ -850,11 +759,10 @@ impl Library {
         // a new song to the other devices, which were told that the old one is gone
         item.song.uid = crate::sync::new_uid();
         item.song.synced = None;
-        let id = item.song.id;
-        if self.song(id).is_some() {
-            let text = item.song.text.clone();
-            return Some(self.add_song(text));
+        if self.song(item.song.id).is_some() {
+            item.song.id = self.new_id();
         }
+        let id = item.song.id;
         self.songs.push(item.song);
         Some(id)
     }
@@ -882,6 +790,7 @@ impl Library {
         }
         let mut st = self.settings.clone();
         st.clear_login();
+        st.clear_lan();
         match self.profiles.iter_mut().find(|p| p.0 == name) {
             Some(p) => p.1 = st,
             None => self.profiles.push((name, st)),
@@ -897,18 +806,20 @@ impl Library {
             midi_next: keep.midi_next,
             midi_prev: keep.midi_prev,
             language: keep.language,
+            language_chosen: keep.language_chosen,
             ..p
         };
         self.settings.copy_login(&keep);
+        self.settings.copy_lan(&keep);
     }
 
     /// Songs played since `since` (unix s), most played first: (id, title, CCLI number,
     /// days played, last time). A song counts once per day (CCLI reports count uses).
     pub fn usage_report(&self, since: u64) -> Vec<(u64, String, String, usize, u64)> {
-        let mut map: std::collections::BTreeMap<u64, (std::collections::BTreeSet<u64>, u64, String)> = Default::default();
+        let mut map: std::collections::BTreeMap<u64, (std::collections::BTreeSet<String>, u64, String)> = Default::default();
         for h in self.history.iter().filter(|h| h.at >= since) {
             let e = map.entry(h.song).or_insert_with(|| (Default::default(), 0, h.title.clone()));
-            e.0.insert(h.at / 86_400);
+            e.0.insert(format_date(h.at));
             e.1 = e.1.max(h.at);
         }
         let mut out: Vec<(u64, String, String, usize, u64)> = map
@@ -929,14 +840,12 @@ impl Library {
         out
     }
 
-    /// Sort key: title without a leading "The " (stripTitleThe).
+    /// Sort key: title without accents or a leading "The " (stripTitleThe).
     pub fn sort_title(&self, title: &str) -> String {
-        let t = title.trim();
-        let lower = t.to_lowercase();
-        if self.settings.strip_the && lower.starts_with("the ") {
-            lower[4..].to_string()
-        } else {
-            lower
+        let t = fold(title.trim());
+        match t.strip_prefix("the ") {
+            Some(rest) if self.settings.strip_the => rest.to_string(),
+            _ => t,
         }
     }
 }
@@ -1013,7 +922,7 @@ mod tests {
         lib.sets[a].keys.insert(id, 2); // D in one set
         lib.sets[b].keys.insert(id, -3); // A in the other
         lib.song_mut(id).unwrap().transpose = 5; // F elsewhere
-        lib.write_transpose(id, song::Enharmonic::Auto);
+        lib.write_transpose(id, 5, song::Enharmonic::Auto);
         let s = lib.song(id).unwrap();
         assert_eq!(s.transpose, 0);
         assert!(s.text.contains("Key: F") && s.text.contains("[F]"), "{}", s.text);
@@ -1078,8 +987,10 @@ mod tests {
 
     #[test]
     fn dates() {
-        assert_eq!(civil(0), (1970, 1, 1, 0, 0));
-        assert_eq!(format_date_time(1_766_150_000), "19/12/2025 13:13");
+        use chrono::TimeZone;
+        let t = chrono::Local.with_ymd_and_hms(2025, 12, 19, 13, 13, 20).unwrap().timestamp() as u64;
+        assert_eq!(civil(t), (2025, 12, 19, 13, 13));
+        assert_eq!(format_date_time(t), "19/12/2025 13:13");
     }
 
     #[test]
@@ -1205,5 +1116,20 @@ mod tests {
         let json = serde_json::to_string(&lib).unwrap();
         let back: Library = serde_json::from_str(&json).unwrap();
         assert_eq!(back.sets[0].keys.get(&a), Some(&2));
+    }
+
+    #[test]
+    fn attaching_a_copy_leaves_the_original_and_takes_any_title() {
+        let d = std::env::temp_dir().join(format!("palco-test-copy-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&d).unwrap();
+        let take = d.join("take.wav");
+        std::fs::write(&take, "som").unwrap();
+        let mut lib = Library::default();
+        let id = lib.add_song("Uma".into());
+        lib.attach_copy(id, &take, &format!("AC/DC (ao vivo){}", " x".repeat(200)), &d.join("anexos")).unwrap();
+        assert!(lib.songs[0].files[0].name.starts_with("AC_DC (ao vivo)"));
+        assert!(take.exists());
+        assert_eq!(std::fs::read(&lib.songs[0].files[0].path).unwrap(), b"som");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

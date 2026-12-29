@@ -1,5 +1,7 @@
 //! Small drawing helpers and dark-menu widgets shared by the screens.
 
+use crate::anim;
+use crate::i18n::tr;
 use crate::theme::*;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Order, Pos2, Rect,
@@ -27,6 +29,11 @@ pub enum Icon {
     ViewSheet,
     /// magnifier: text size
     Zoom,
+    ZoomOut,
+    Undo,
+    Redo,
+    /// a wrench: edit the song
+    Edit,
 }
 
 #[derive(Clone)]
@@ -39,6 +46,15 @@ pub enum Op {
 impl Op {
     pub fn text(pos: Pos2, t: &str, font: FontId, color: Color32) -> Op {
         Op::Text { pos, text: t.to_string(), font, color, bold: false, italic: false }
+    }
+
+    /// Top and bottom (generous for text), to skip what is off the screen.
+    pub fn span(&self) -> (f32, f32) {
+        match self {
+            Op::Text { pos, font, .. } => (pos.y, pos.y + font.size * 2.0),
+            Op::Galley { pos, galley, .. } => (pos.y, pos.y + galley.size().y),
+            Op::Rect { rect, .. } => (rect.top(), rect.bottom()),
+        }
     }
 
     pub fn paint(self, painter: &egui::Painter, off: egui::Vec2) {
@@ -92,7 +108,7 @@ pub fn split_words(t: &str) -> Vec<String> {
 pub fn abbreviate_section(name: &str) -> String {
     let lower = name.to_lowercase();
     let num: String = name.chars().filter(|c| c.is_ascii_digit()).collect();
-    let base = if lower.starts_with("verse") || lower.starts_with("verso") || lower.starts_with("couplet") || lower.starts_with("estrofa") {
+    let base = if lower.starts_with("verse") || lower.starts_with("verso") || lower.starts_with("couplet") || lower.starts_with("estrof") {
         "V"
     } else if lower.starts_with("pre") || lower.starts_with("pré") {
         "PR"
@@ -199,6 +215,20 @@ pub fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, col: Color32) {
             p.line_segment([pos2(c.x, c.y - 5.0), pos2(c.x, c.y + 6.0)], st);
         }
         Icon::Star => draw_star(p, c, 10.5, col, false),
+        Icon::Edit => {
+            // a wrench: a handle, and an open ring at its top-right end
+            p.line_segment([pos2(c.x - 8.5, c.y + 8.5), pos2(c.x + 1.5, c.y - 1.5)], Stroke::new(4.2_f32, col));
+            p.circle_filled(pos2(c.x - 8.5, c.y + 8.5), 2.1, col);
+            let head = pos2(c.x + 4.5, c.y - 4.5);
+            let gap = -std::f32::consts::FRAC_PI_4; // the jaw opens towards the top-right
+            let pts: Vec<Pos2> = (0..=24)
+                .map(|k| {
+                    let a = gap + 0.55 + k as f32 / 24.0 * (std::f32::consts::TAU - 1.1);
+                    pos2(head.x + 5.2 * a.cos(), head.y + 5.2 * a.sin())
+                })
+                .collect();
+            p.add(Shape::line(pts, Stroke::new(3.4_f32, col)));
+        }
         Icon::Message => {
             p.rect_stroke(Rect::from_center_size(pos2(c.x, c.y - 2.0), vec2(20.0, 14.0)), CornerRadius::same(5), st, egui::StrokeKind::Middle);
             p.add(Shape::convex_polygon(vec![pos2(c.x - 5.0, c.y + 4.0), pos2(c.x + 1.0, c.y + 4.0), pos2(c.x - 6.0, c.y + 10.0)], col, Stroke::NONE));
@@ -243,6 +273,28 @@ pub fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, col: Color32) {
             p.line_segment([pos2(c.x + 3.0, c.y + 3.0), pos2(c.x + 9.5, c.y + 9.5)], Stroke::new(3.0_f32, col));
             p.line_segment([pos2(o.x - 3.5, o.y), pos2(o.x + 3.5, o.y)], Stroke::new(1.6_f32, col));
             p.line_segment([pos2(o.x, o.y - 3.5), pos2(o.x, o.y + 3.5)], Stroke::new(1.6_f32, col));
+        }
+        Icon::Undo | Icon::Redo => {
+            // a curved arrow: over the top and back down, the head at the end
+            // (left for undo, right for redo)
+            let dir = if matches!(icon, Icon::Undo) { 1.0 } else { -1.0 };
+            let o = pos2(c.x, c.y + 3.0);
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|k| {
+                    let a = std::f32::consts::PI * (k as f32 / 16.0);
+                    pos2(o.x + dir * 7.0 * a.cos(), o.y - 7.0 * a.sin())
+                })
+                .collect();
+            let end = *pts.last().unwrap_or(&o);
+            p.add(egui::Shape::line(pts, Stroke::new(2.0_f32, col)));
+            p.add(egui::Shape::convex_polygon(vec![pos2(end.x - 4.5, end.y - 1.0), pos2(end.x + 4.5, end.y - 1.0), pos2(end.x, end.y + 5.5)], col, Stroke::NONE));
+        }
+        Icon::ZoomOut => {
+            // a magnifying glass with a minus
+            let o = pos2(c.x - 2.5, c.y - 2.5);
+            p.circle_stroke(o, 7.5, Stroke::new(2.0_f32, col));
+            p.line_segment([pos2(c.x + 3.0, c.y + 3.0), pos2(c.x + 9.5, c.y + 9.5)], Stroke::new(3.0_f32, col));
+            p.line_segment([pos2(o.x - 3.5, o.y), pos2(o.x + 3.5, o.y)], Stroke::new(1.6_f32, col));
         }
     }
 }
@@ -337,10 +389,14 @@ pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize, width: f32
     // the light slides to the option chosen
     let at = crate::motion::follow(ui.ctx(), track.id, *selected as f32);
     ui.painter().rect_filled(seg(at), CornerRadius::same(8), PRESSED);
+    // one size for all, so that the longest one fits its own part
+    let size = if seg_w < 80.0 { 13.0 } else { 14.0 };
+    let widest = options.iter().map(|o| ui.painter().layout_no_wrap(o.to_string(), bold(size), Color32::WHITE).size().x).fold(1.0, f32::max);
+    let size = (size * ((seg_w - 12.0) / widest).min(1.0)).max(9.0);
     for (i, opt) in options.iter().enumerate() {
         let r = seg(i as f32);
         let resp = ui.interact(r, ui.id().with(("seg", opt, i)), Sense::click());
-        let size = if seg_w < 80.0 { 13.0 } else { 14.0 };
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, *selected == i, *opt));
         if *selected == i {
             bold_text(ui.painter(), r.center(), Align2::CENTER_CENTER, opt, size, Color32::WHITE);
         } else {
@@ -353,9 +409,26 @@ pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize, width: f32
     }
 }
 
+/// A button for what cannot be undone: the first touch asks, with `sure` in the place of the
+/// label, and another within five seconds does it. `draw` makes the button with that text.
+pub fn asks_first(ui: &mut Ui, id: Id, label: &str, sure: &str, draw: impl FnOnce(&mut Ui, &str) -> egui::Response) -> bool {
+    let now = ui.input(|i| i.time);
+    let left = ui.data(|d| d.get_temp::<f64>(id)).map_or(0.0, |t| t + 5.0 - now);
+    let clicked = draw(ui, if left > 0.0 { sure } else { label }).clicked();
+    if left > 0.0 {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+    if clicked {
+        ui.data_mut(|d| if left > 0.0 { d.remove::<f64>(id) } else { d.insert_temp(id, now) });
+    }
+    clicked && left > 0.0
+}
+
 /// A song row: its key on a lit tile, title, artist, and a star for favourites.
 pub fn song_row(ui: &mut Ui, title: &str, sub: &str, key: Option<&str>, fav: bool, selected: bool, number: Option<usize>) -> egui::Response {
     let w = ui.available_width();
+    // kept in the song's text the same in every language
+    let sub = if sub == crate::library::PLACEHOLDER_ARTIST { tr("(por arranjar)") } else { sub };
     let h = 56.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     let p = ui.painter();
@@ -446,10 +519,12 @@ pub fn reorder_list(ui: &mut Ui, id: Id, rows: &[Row]) -> (Vec<egui::Response>, 
             ui.painter().circle_filled(pos2(x0 + 4.0, y), 5.0, APP_COLOR);
             // scroll when the finger nears the top or bottom edge
             let clip = ui.clip_rect();
-            if p.y < clip.top() + 40.0 {
-                ui.scroll_with_delta(vec2(0.0, 10.0));
-            } else if p.y > clip.bottom() - 40.0 {
-                ui.scroll_with_delta(vec2(0.0, -10.0));
+            // (faster the closer it is, the same on any screen's frame rate)
+            let step = 900.0 * ui.input(|i| i.stable_dt).min(0.05);
+            let up = ((clip.top() + 40.0 - p.y) / 40.0).clamp(0.0, 1.0);
+            let dn = ((p.y - clip.bottom() + 40.0) / 40.0).clamp(0.0, 1.0);
+            if up > 0.0 || dn > 0.0 {
+                ui.scroll_with_delta(vec2(0.0, step * (up - dn)));
             }
             if !down {
                 let dest = if to > f { to - 1 } else { to };
@@ -513,6 +588,7 @@ pub fn menu_row(ui: &mut Ui, label: &str, value: &str) -> egui::Response {
     // a long label takes a second line
     let g = ui.painter().layout(label.to_string(), FontId::proportional(16.0), MENUBAR_FG, (w - vg.size().x - 34.0).max(w * 0.4));
     let (r, resp) = ui.allocate_exact_size(vec2(w, (g.size().y + 16.0).max(44.0)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     button_light(ui, r, &resp, false);
     let p = ui.painter();
     p.galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, MENUBAR_FG);
@@ -531,6 +607,7 @@ pub fn toggle_row(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
     // a long label takes a second line
     let g = ui.painter().layout(label.to_string(), FontId::proportional(16.0), MENUBAR_FG, w - 76.0);
     let (r, resp) = ui.allocate_exact_size(vec2(w, (g.size().y + 16.0).max(44.0)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *value, label));
     let on = crate::motion::follow(ui.ctx(), resp.id.with("knob"), if *value { 1.0 } else { 0.0 });
     let p = ui.painter();
     p.galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, MENUBAR_FG);
@@ -592,15 +669,16 @@ pub fn modal_frame(ctx: &egui::Context, title: &str, content: impl FnOnce(&mut U
     let mut done = false;
     if wide {
         let shade = crate::motion::enter(ctx, Id::new("modal_shade"), 0, 0, crate::motion::PANEL).0;
-        egui::Area::new(Id::new("modal_backdrop")).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+        let back = egui::Area::new(Id::new("modal_backdrop")).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha((shade * 165.0) as u8));
             if resp.clicked() {
                 done = true;
             }
         });
+        anim::pop(ctx, back.response.layer_id, egui::Vec2::ZERO);
     }
-    egui::Area::new(Id::new("modal")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+    let sheet = egui::Area::new(Id::new("modal")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(rect);
         ui.set_opacity(t);
         let cr = if wide { 18 } else { 0 };
@@ -618,11 +696,17 @@ pub fn modal_frame(ctx: &egui::Context, title: &str, content: impl FnOnce(&mut U
         let mut child = ui.new_child(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
         ScrollArea::vertical().id_salt(("modal_scroll", title)).auto_shrink([false, false]).show(&mut child, |ui| {
             ui.set_width(body.width() - 8.0);
+            // a slider leaves room for its value and its name
+            ui.spacing_mut().slider_width = (body.width() * 0.4).min(200.0);
             content(ui);
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(Id::new("modal_over"), ui.min_rect().right() - body.right()));
             ui.add_space(30.0);
         });
         ui.allocate_rect(rect, Sense::hover());
     });
+    // (it comes in above; this is only for the way out)
+    anim::pop(ctx, sheet.response.layer_id, egui::Vec2::ZERO);
     done
 }
 

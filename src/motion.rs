@@ -2,17 +2,25 @@
 //! for less. Times and curves follow Kites Motion's "motion foundations".
 
 use eframe::egui::{Context, Id};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
 
-/// Settings ▸ "Reduce motion": everything jumps to its place.
-static REDUCED: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// Settings ▸ "Reduce motion": everything jumps to its place. (All the drawing is done
+    /// in one thread.)
+    static REDUCED: Cell<bool> = const { Cell::new(false) };
+}
 
 pub const CONTROL: f32 = 0.14;
 pub const PAGE: f32 = 0.24;
 pub const PANEL: f32 = 0.28;
 
 pub fn set_reduced(on: bool) {
-    REDUCED.store(on, Ordering::Relaxed);
+    REDUCED.set(on);
+}
+
+/// The person asked for less movement.
+pub fn reduced() -> bool {
+    REDUCED.get()
 }
 
 /// Fast start, soft landing.
@@ -22,7 +30,7 @@ pub fn ease_out(t: f32) -> f32 {
 
 /// Move towards `target` (a switch's knob, the selected tab).
 pub fn follow(ctx: &Context, id: Id, target: f32) -> f32 {
-    ctx.animate_value_with_time(id, target, if REDUCED.load(Ordering::Relaxed) { 0.0 } else { CONTROL })
+    ctx.animate_value_with_time(id, target, if reduced() { 0.0 } else { CONTROL })
 }
 
 #[derive(Clone, Copy)]
@@ -46,7 +54,7 @@ pub fn enter(ctx: &Context, id: Id, key: u64, place: i64, seconds: f32) -> (f32,
         _ => Seen { key, place, way: 0.0, start: now, pass },
     };
     ctx.data_mut(|d| d.insert_temp(id, seen));
-    let t = if REDUCED.load(Ordering::Relaxed) { 1.0 } else { ((now - seen.start) as f32 / seconds).clamp(0.0, 1.0) };
+    let t = if reduced() { 1.0 } else { ((now - seen.start) as f32 / seconds).clamp(0.0, 1.0) };
     if t < 1.0 {
         ctx.request_repaint();
     }

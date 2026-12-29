@@ -10,18 +10,82 @@ screens and grows into a two-pane style on tablets and desktops.
 
 Also: sheet music (PDF and images) with half-page turns and repeat links, backing tracks, pad,
 drum machine, rehearsal recorder, band link over WiFi (leader and followers), MIDI pedals,
-WebDAV cloud sync, a lyrics projector for a TV or second screen, stage mode (one section at a
+WebDAV cloud sync, computer–tablet sync over WiFi or a USB cable, an AI Studio on the computer (recording → chord chart), a lyrics projector for a TV or second screen, stage mode (one section at a
 time, with the projector following along), find and replace, CCLI usage report and settings profiles.
 
 | Song | Library | Stage mode | Settings (French) |
 |---|---|---|---|
 | ![song](screenshots/song.png) | ![library](screenshots/library.png) | ![stage](screenshots/stage-mode.png) | ![settings](screenshots/settings-french.png) |
 
-Download the Android app (APK) from the Releases page.
+## Palco 0.7.3 beta
+
+This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/86311da).
+[Beta downloads](https://github.com/tmalaca/palco/releases) · [Site source](site/index.html)
+
+### New in the 0.7.3 beta
+
+These come from the original Palco 0.6.0 to 0.7.3, fitted to this edition.
+
+- **Tablature** inside a chart is shown as it was written, with the chords above it and cut to the width of the screen. Style can hide it.
+- **Lyrics**: add a song with only its words, or search for them online by title and artist (LRCLIB and 15 lyrics sites). The AI Studio uses the same search.
+- **Import from the internet** with one tap on a result. When a site refuses the app, open the page, copy the chart and paste it in the same panel. On Windows the page is read in a small browser window.
+- **Pages follow the finger**, scrolling is eased and autoscroll also turns pages. "Reduce motion" turns the movement off.
+- **On the computer**: the window comes back where it was, on Windows a chart opened with Palco goes to the window already open, and F11 fills the screen. The screen stays on while a song is open.
+- **On Android** the Back button closes one thing at a time, and asks before leaving the stage.
+- **Computer and tablet over the USB cable**, for places without Wi-Fi. Recordings now stay on the computer: they are no longer copied to a tablet or phone, by sync or by the cloud.
+- **AI Studio**: name your own parts, and add, change or remove chords before the song is created. Words fall on the syllables sung.
+
+The original's Spotify search is not here: it downloads programs on its own (see [ADR 0005](docs/agents/adr/0005-what-comes-from-the-original-0-7.md)).
+
+### New in the 0.5.9 beta
+
+These come from the original Palco 0.5.8 and 0.5.9.
+
+- **Edit with the chords above the words**: the song editor shows each chord on its own line, over its syllable. Chords typed there leave the others over their letters, and only the lines you change are read again. "Chords in [ ]" goes back to the brackets.
+- **Choose which sets to import**: when a SongbookPro, OnSong or OpenSong backup has several sets, keep all, some or none. Each keeps its order, and every song stays in the library.
+
+### New in the 0.5.7 beta
+
+These come from the original Palco 0.5.6 and 0.5.7.
+
+- **Touch the key in the song's header** to change it: − and +, and the twelve keys. It does nothing on stage, in rehearsal or while drawing.
+- **Undo and redo** in the song editor, in the AI Studio's parts and in its chord check: the arrows, or Ctrl+Z and Ctrl+Y (⌘ on a Mac).
+- **AI Studio timeline**: drag a part or its edge and the ones beside it follow, delete a part, zoom with the wheel or the magnifiers. Marking a chorus changes only that stretch, and the places where it seems to come back are offered.
+- **Chord check with the recording**: click the wave to play from there, with the sung word lit. Touching a chord plays from just before it, and the space bar plays and pauses.
+- **Tidier charts**: chord rounds that repeat exactly are written once with their count (`[Am] [F] [Dm] [G] x4`), and chords between sung lines keep a line of their own.
+
+### New in the 0.5.5 beta
+
+These come from [the original Palco 0.4.0 to 0.5.5](https://github.com/cp1975-byte/palco), fitted to this edition.
+
+- **Computer and tablet** (Utilities): the same songs, sets and attachments on both over the Wi-Fi, without a cloud. On the computer turn on "Let other devices sync with this one", which is off at first, and type its 6-digit code on the tablet. A song changed on both sides keeps the computer's version, and the other goes to the recycle bin. The connection is not encrypted: use a network you trust. Both devices need this edition.
+- **AI Studio** (Mac and Windows): turns an MP3 or WAV into a chord chart, on the computer itself. Before the song is created, drag each chord to its syllable. The first use downloads three models, some 650 MB. A link works only if yt-dlp is installed on the computer; Palco does not download programs.
+- **Backups in one file** for Google Drive, Dropbox or any folder: songs, sets, sheets and tracks, without passwords. Restore ▸ "from a file" brings it back.
+- **OnSong backups** (`.backup`) bring their sets and books too.
+- **Move chords by dragging them** in the song editor, with the mouse or a finger: tap a letter to put a chord there, or a chord to change or delete it.
+- **Sets**: pick songs folder by folder, and use a song's menu (hold it, or right-click) to edit it, mark it as favourite or add it to other sets and folders. A wrench in the top bar, where there is room for it, edits the open song.
+- **Send to Cifra Club** (Share): copies the chart with the chords above the lyrics and opens the site's page, to paste it there.
+- **Sharps or flats**: keep the chords as written, or show them all with flats or all with sharps.
+- **Choose the language** the first time the app opens.
+
+### Home, rehearsal and concert
+
+| Home | Rehearsal | Concert |
+|---|---|---|
+| ![Home](screenshots/home.png) | ![Rehearsal](screenshots/rehearsal.png) | ![Concert](screenshots/concert.png) |
+
+- Home shows the next dated set or a selected set. Prepare checks keys, durations and local attachment availability. Tap the amber mark in the reader to return. You can also start on your last song.
+- Go on stage hides editing controls. Use the arrows or pedals to move through sections. Tap On stage and confirm Exit to leave. This view shows words and chords only: drawings and sticky notes stay in the normal view.
+- Rehearse holds the selected section and repeats a metronome cycle for a chosen number of bars. Adjust the click in 5 BPM steps. This does not stretch an audio recording.
+- Search combines accent-insensitive terms with a key (`#G`) or chord (`[Am]`). The editor keeps up to ten text revisions per song on this device. They are left out of cloud sync and exports, but Android's own backup of the app includes them. Select a version before typing, review it and save to restore.
+- On a trusted Wi-Fi network, scan the leader's QR with an Android camera that supports custom links. Start with Palco closed, then confirm Follow. You can also paste the link in the address field. Band traffic is neither authenticated nor encrypted.
+- The Android beta is ARM64 only. The beta uses separate data. Export before reinstalling, especially on Android where test keys can change. Mac builds are ad hoc signed and not notarized. Windows builds are unsigned portable archives.
+
+For a headless Mac without Metal access, set `PALCO_CPU=1` when running the checks. The CPU test renderer uses the same clipped triangles and font atlas as the app. CI also runs WGPU on Linux. See [the workflow](.github/workflows/check.yml) for packaging and prerelease drafts.
 
 ## What's new
 
-### Unreleased
+### Also in the 0.4.0 beta
 
 - **New look, lit like a stage**: a dark page with amber chords, bold titles and a soft light in the colour of the song's key. Keys that are neighbours on the circle of fifths get neighbouring colours, also on the key tiles of the song list. The light page is still in Style ▸ Display (turn "Low light mode" off); new installations start dark, existing ones keep their choice.
 - **Nothing covers the words**: the four round buttons moved into the bottom bar, or into a small pill with its own strip of the page.
@@ -96,7 +160,7 @@ it reads common file formats (ChordPro, `.onsong` text, OpenSong songs) so libra
     PALCO_SHOTS=/tmp/shots cargo test --test smoke         # the same screens as PNG files
     git config core.hooksPath .githooks                    # run the fast part before each commit
 
-Rules for changes are in `CODING_STANDARDS.md`, known traps in `docs/TRAPS.md` and decisions in `docs/agents/adr/`.
+Rules for changes are in `CODING_STANDARDS.md`, known traps in `docs/TRAPS.md`, what was checked in 0.7.3-beta.1 in `docs/audit-0.7.3-beta.1.md` and decisions in `docs/agents/adr/`.
 
 ## Desktop
 
@@ -112,35 +176,34 @@ Rules for changes are in `CODING_STANDARDS.md`, known traps in `docs/TRAPS.md` a
                                                  # with --screenshot also: page2, fitpage, sheet, sheethalf
                                                  # (sheet/sheethalf print the current song to PDF and show it as sheet music)
 
-Songs are stored in the user data folder (`Palco/library.json`); exports go to `Documents/Palco`.
+Songs are stored under `com.tmalaca.palco/library.json` in the user data directory. Desktop exports go to `Documents/Palco Beta`.
 
 ## Android
 
-The same crate builds as an Android library (`android_main` in `src/lib.rs`, eframe with
-`android-native-activity`). A ready APK (Android 8+; 64-bit ARM, 32-bit ARM and x86_64 inside) is attached to each GitHub release,
-signed with a test key: copy it to the phone and allow "install unknown apps".
+Build the Rust library using the Android NDK, then run `scripts/apk.sh arm64-v8a` with Android SDK 36. The packaging script bundles the native library with the beta manifest and verifies the APK signature and alignment. The default key is temporary and for testing only. Supply PALCO_KEYSTORE and PALCO_KEY_PASS from a secure environment for repeatable test updates.
 
-Rebuild (tools installed on this machine in the user folder: SDK/NDK in `~/Android/Sdk`,
-Java for signing in `~/.local/palco-tools/jre`):
-
-    export ANDROID_HOME=~/Android/Sdk ANDROID_NDK_ROOT=~/Android/Sdk/ndk/27.3
-    export PATH=~/.local/palco-tools/jre/bin:$PATH
-    export CARGO_APK_RELEASE_KEYSTORE=~/.android/debug.keystore CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
-    cargo apk build --lib --release        # -> target/release/apk/palco.apk
-
-Android draws with wgpu (Vulkan / OpenGL ES). Tested on an Android 13 tablet emulator (1280×800):
-opens, draws, keeps clear of the taskbar, taps work. A crash on start is logged to `adb logcat -s Palco`
-and to `last-error.txt` in the app's private folder.
-
-Typing: the system keyboard is routed through a tiny Java helper (`android/Ime.java`) so
-letters like ç, ã and é work. `android/Web.java` opens pages that refuse apps (Cifra Club) in a
-hidden browser with ads blocked. `android/Files.java` opens the system file picker, "save as",
-share sheet and print dialog; `android/Midi.java` talks to USB and Bluetooth MIDI devices. Their compiled form `android/palco-ime.dex` is checked in; after
-changing a Java file run `android/build-dex.sh` (needs Java and the Eclipse compiler jar in
-`~/.local/palco-tools/ecj`).
+The Java helpers are under `android/java/org/palco/app`. The app loads `android/palco-ime.dex` in memory. Rebuild that file with `android/build-dex.sh` after changing those helpers.
 
 The tuner needs the microphone permission (declared in the manifest; allow it in the
 phone's app settings if it is not asked for).
+
+## Computer: AI Studio and sync
+
+The AI Studio is in the Mac and Windows packages. To build it, add `--features studio`: it needs cmake,
+a C++ compiler and libclang (`LIBCLANG_PATH`). On first use it downloads three models (about 650 MB), checked by
+SHA-256, into `modelos` in the app's data folder: MDX-Net "Voc_FT" (voice separation) and ChordMini BTC (chords), both
+run with ONNX Runtime, and Whisper large-v3-turbo (words, run with whisper.cpp). Everything then works offline, on the processor.
+`PALCO_TIMES=1` prints how long each stage takes. Links are fetched with
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), if it is installed on the computer (YouTube also needs Deno or Node).
+Palco downloads no programs. Only use recordings you have the right to use.
+
+    ./target/release/palco --analyse song.mp3 [models folder] [language]   # chart without the window, once the models are there
+
+`--features gpu` runs the Studio on the graphics card (Vulkan and WebGPU). It needs the Vulkan SDK, and is
+neither tested here nor in the packages.
+
+Sync between devices: when the person turns it on, the computer listens on TCP port 48735 and announces itself on
+UDP 48730 (the same beacon port as the band link). The rules are in [ADR 0004](docs/agents/adr/0004-devices-join-by-the-cloud-rules.md).
 
 ## Linux sound
 
@@ -157,5 +220,7 @@ Live check of the internet import (needs network): `cargo test --lib live_ -- --
 
 ## Credits
 
+- AI Studio: [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) with OpenAI Whisper weights (MIT); [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT); the MDX-Net vocal model from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT); the chord model from [ChordMini](https://github.com/ptnghia-j/ChordMini) (MIT).
+- Backups from other apps are read with [SQLite](https://sqlite.org) (public domain) through [rusqlite](https://github.com/rusqlite/rusqlite) (MIT).
 - [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).
 - [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) typeface by The Bricolage Grotesque Project Authors, under the SIL Open Font License 1.1 (`assets/fonts/BricolageGrotesque-LICENSE.txt`).

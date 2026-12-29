@@ -21,11 +21,48 @@ pub struct Tombstone {
     pub versions: Vec<u64>,
 }
 
+/// For each cloud folder, the version of each song and set last seen in it. The folder left
+/// last is at the end.
+pub type SeenElsewhere = Vec<(String, BTreeMap<String, u64>)>;
+
+/// The library turns to the cloud folder `to`: what was seen in the one before is kept
+/// apart, and what had been seen in this one comes back.
+pub fn change_folder(lib: &mut Library, to: &str) {
+    let known = lib.seen_elsewhere.iter().position(|f| f.0 == to);
+    let had = known.map(|i| lib.seen_elsewhere.remove(i).1).unwrap_or_default();
+    // songs known by two identities may have changed name meanwhile
+    let had: HashMap<String, u64> = had.into_iter().map(|(uid, v)| (crate::names::current(&lib.renamed, &uid).to_string(), v)).collect();
+    // what was deleted meanwhile is also deleted there, if it is still what was seen there
+    for t in &mut lib.deleted {
+        if let Some(v) = had.get(&t.uid).filter(|v| !t.versions.contains(v)) {
+            t.versions.push(*v);
+        }
+    }
+    let mut seen = BTreeMap::new();
+    for (uid, synced) in lib.songs.iter_mut().map(|s| (&s.uid, &mut s.synced)).chain(lib.sets.iter_mut().map(|s| (&s.uid, &mut s.synced))) {
+        if let Some(v) = std::mem::replace(synced, had.get(uid).copied()) {
+            seen.insert(uid.clone(), v);
+        }
+    }
+    // a few addresses are enough
+    if lib.seen_elsewhere.len() >= 4 {
+        lib.seen_elsewhere.remove(0);
+    }
+    lib.seen_elsewhere.push((lib.synced_with.clone(), seen));
+}
+
 /// Fingerprints by uid of what a library holds.
 #[derive(Clone, Default, Debug)]
 pub struct Versions {
     songs: HashMap<String, u64>,
     sets: HashMap<String, u64>,
+}
+
+impl Versions {
+    /// Songs and sets, each by uid.
+    pub fn into_maps(self) -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
+        (self.songs.into_iter().collect(), self.sets.into_iter().collect())
+    }
 }
 
 /// What joining changed on this device.
@@ -35,7 +72,7 @@ pub struct Outcome {
     pub updated: usize,
     pub removed: usize,
     pub conflicts: usize,
-    /// songs here that turned out to be the cloud's and took its identity
+    /// songs that both had under two identities
     pub recognized: usize,
 }
 
@@ -58,7 +95,7 @@ pub fn new_uid() -> String {
 }
 
 /// FNV-1a: the same on every device and version (std's hashers do not promise that).
-fn fnv(text: &str) -> u64 {
+pub(crate) fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
@@ -79,7 +116,16 @@ pub fn file_name(path: &str) -> String {
     }
 }
 
-fn is_uid(s: &str) -> bool {
+/// Recordings stay on the computer: a tablet or phone gets the songs, the sets, the sheets
+/// and the images, but not the audio (it fills it up).
+pub const KEEPS_AUDIO: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+
+/// Is this file a recording?
+pub fn is_audio(name: &str) -> bool {
+    crate::sheet::kind_of(Path::new(name)) == crate::sheet::FileKind::Audio
+}
+
+pub(crate) fn is_uid(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
@@ -98,18 +144,18 @@ pub fn song_version(s: &Song) -> u64 {
     fnv(&serde_json::to_string(&c).unwrap_or_default())
 }
 
-fn file_names(s: &Song) -> Vec<String> {
+pub(crate) fn file_names(s: &Song) -> Vec<String> {
     let mut v: Vec<String> = s.files.iter().map(|f| file_name(&f.path)).collect();
     v.sort();
     v
 }
 
-fn uids(lib: &Library) -> HashMap<u64, &str> {
+pub(crate) fn uids(lib: &Library) -> HashMap<u64, &str> {
     lib.songs.iter().map(|s| (s.id, s.uid.as_str())).collect()
 }
 
 /// Fingerprint of a set, with its songs named by uid.
-fn set_version(s: &SongSet, uids: &HashMap<u64, &str>) -> u64 {
+pub(crate) fn set_version(s: &SongSet, uids: &HashMap<u64, &str>) -> u64 {
     let songs: Vec<&str> = s.songs.iter().filter_map(|id| uids.get(id).copied()).collect();
     let keys: BTreeMap<&str, i32> = s.keys.iter().filter_map(|(id, k)| uids.get(id).map(|u| (*u, *k))).collect();
     fnv(&serde_json::to_string(&(&s.name, s.folder, &s.parent, s.pinned, &s.date, &s.notes, songs, keys)).unwrap_or_default())
@@ -218,7 +264,7 @@ pub fn learn_deletions(lib: &mut Library, other: &Library) {
         });
         let mine = &mut lib.deleted[i].versions;
         // a song has a handful of versions; more than this is not ours
-        for v in t.versions.iter().take(32) {
+        for v in t.versions.iter().take(MAX_VERSIONS) {
             if !mine.contains(v) {
                 mine.push(*v);
             }
@@ -226,6 +272,9 @@ pub fn learn_deletions(lib: &mut Library, other: &Library) {
     }
     forget_living(lib);
 }
+
+/// Versions taken from another device's deletion.
+pub(crate) const MAX_VERSIONS: usize = 32;
 
 enum Change {
     Same,
@@ -250,9 +299,7 @@ fn compare(synced: Option<u64>, ours: u64, theirs: u64, based_on: Option<u64>) -
 /// Bring the cloud's changes into `local`. Files of new songs are expected in `files_dir`.
 pub fn merge(local: &mut Library, cloud: &Library, files_dir: &Path) -> Outcome {
     let mut cloud = cloud.clone();
-    ensure_identities(&mut cloud);
-    ensure_identities(local);
-    let mut out = Outcome::default();
+    let mut out = Outcome { recognized: crate::names::align(local, &mut cloud, true).recognized, ..Default::default() };
     // before songs come and go, so that alone does not count as a change to a set
     let sets_before = versions(local).sets;
     let ids = merge_songs(local, &cloud, files_dir, &mut out);
@@ -284,27 +331,16 @@ fn merge_songs(local: &mut Library, cloud: &Library, files_dir: &Path, out: &mut
     let mut ids = HashMap::new();
     let cloud_uids: HashSet<&str> = cloud.songs.iter().map(|s| s.uid.as_str()).collect();
     let mut by_uid: HashMap<String, usize> = local.songs.iter().enumerate().map(|(i, s)| (s.uid.clone(), i)).collect();
-    // songs the cloud does not know by uid may still be the same song, brought in on both devices
-    let mut by_text: HashMap<String, usize> =
-        local.songs.iter().enumerate().filter(|(_, s)| !cloud_uids.contains(s.uid.as_str())).map(|(i, s)| (s.text.clone(), i)).collect();
     let deleted = std::mem::take(&mut local.deleted);
     let mine_buried: Buried = deleted.iter().map(|t| (t.uid.as_str(), t)).collect();
     for theirs in &cloud.songs {
         let version = song_version(theirs);
-        let found = by_uid.get(&theirs.uid).copied().or_else(|| {
-            // the same words with other files (two scans called "scan") are two songs
-            let i = by_text.get(&theirs.text).copied().filter(|i| file_names(&local.songs[*i]) == file_names(theirs))?;
-            by_text.remove(&theirs.text);
-            local.songs[i].uid = theirs.uid.clone();
-            out.recognized += 1;
-            Some(i)
-        });
         let mut new = theirs.clone();
         new.synced = Some(version);
         for f in &mut new.files {
             f.path = files_dir.join(file_name(&f.path)).to_string_lossy().into_owned();
         }
-        let Some(i) = found else {
+        let Some(i) = by_uid.get(&theirs.uid).copied() else {
             if mine_buried.get(theirs.uid.as_str()).is_some_and(|t| t.versions.contains(&version)) {
                 continue;
             }
@@ -328,8 +364,11 @@ fn merge_songs(local: &mut Library, cloud: &Library, files_dir: &Path, out: &mut
             }
             Change::Both => {
                 mine.synced = Some(version);
-                new.id = local.new_id();
-                local.trash.insert(0, TrashItem { song: new, deleted: unix_now() });
+                // a sync cut in the middle meets the same conflict again
+                if !local.trash.iter().any(|t| t.song.uid == new.uid && song_version(&t.song) == version) {
+                    new.id = local.new_id();
+                    local.trash.insert(0, TrashItem { song: new, deleted: unix_now() });
+                }
                 out.conflicts += 1;
             }
         }
@@ -352,6 +391,8 @@ fn merge_songs(local: &mut Library, cloud: &Library, files_dir: &Path, out: &mut
 
 fn merge_sets(local: &mut Library, cloud: &Library, ids: &HashMap<u64, u64>, before: &HashMap<String, u64>, out: &mut Outcome) {
     let cloud_songs = uids(cloud);
+    let names: Vec<(u64, String)> = local.songs.iter().map(|s| (s.id, s.uid.clone())).collect();
+    let u: HashMap<u64, &str> = names.iter().map(|(id, n)| (*id, n.as_str())).collect();
     let deleted = std::mem::take(&mut local.deleted);
     let mine_buried: Buried = deleted.iter().map(|t| (t.uid.as_str(), t)).collect();
     for theirs in &cloud.sets {
@@ -369,10 +410,7 @@ fn merge_sets(local: &mut Library, cloud: &Library, ids: &HashMap<u64, u64>, bef
             }
             continue;
         };
-        let (now, incoming) = {
-            let u = uids(local);
-            (set_version(&local.sets[i], &u), set_version(&new, &u))
-        };
+        let (now, incoming) = (set_version(&local.sets[i], &u), set_version(&new, &u));
         if now == incoming {
             local.sets[i].synced = Some(version);
             continue;
@@ -386,10 +424,13 @@ fn merge_sets(local: &mut Library, cloud: &Library, ids: &HashMap<u64, u64>, bef
             }
             Change::Both => {
                 local.sets[i].synced = Some(version);
-                new.uid = new_uid();
-                new.synced = None;
-                new.name = local.free_set_name(&new.name, None);
-                local.sets.push(new);
+                // named after what it is: the same conflict met again adds no other copy
+                new.uid = format!("s{:016x}", fnv(&format!("{}\n{version}", theirs.uid)));
+                if !local.sets.iter().chain(&cloud.sets).any(|s| s.uid == new.uid) {
+                    new.synced = None;
+                    new.name = local.free_set_name(&new.name, None);
+                    local.sets.push(new);
+                }
                 out.conflicts += 1;
             }
         }
@@ -514,8 +555,35 @@ mod tests {
         sync(&mut a, &mut two);
         a.use_server("https://um.pt/");
         sync(&mut a, &mut one);
-        assert_eq!(texts(&a), ["Um\nnova\n"]);
-        assert_eq!(a.trash[0].song.text, "Um\n");
+        // the version in the first folder is the one seen there: nothing to keep apart
+        assert_eq!((texts(&a), a.trash.len()), (vec!["Um\nnova\n"], 0));
+        assert!(a.without_secrets().seen_elsewhere.is_empty());
+    }
+
+    #[test]
+    fn what_is_deleted_while_on_another_folder_does_not_come_back() {
+        let (mut a, mut one, mut wrong) = (Library::default(), Library::default(), Library::default());
+        a.add_song("Um\n".into());
+        a.use_server("https://um.pt/");
+        sync(&mut a, &mut one);
+        a.use_server("https://um.pt/engano");
+        edit(&mut a, "Um", "Um\nnova\n");
+        sync(&mut a, &mut wrong);
+        a.delete_song(a.songs[0].id);
+        sync(&mut a, &mut wrong);
+        a.use_server("https://um.pt/");
+        sync(&mut a, &mut one);
+        assert!(a.songs.is_empty() && one.songs.is_empty(), "{:?}", texts(&a));
+    }
+
+    #[test]
+    fn the_folder_left_long_ago_is_the_one_forgotten() {
+        let mut a = Library::default();
+        for f in ["z", "a", "b", "z", "c", "d", "e"] {
+            a.use_server(&format!("https://um.pt/{f}"));
+        }
+        let kept: Vec<&str> = a.seen_elsewhere.iter().map(|f| &f.0[14..]).collect();
+        assert_eq!(kept, ["b", "z", "c", "d"]);
     }
 
     #[test]

@@ -142,7 +142,6 @@ Ordenado	Sorted	Trié	Ordenado
 Toque nas músicas da pasta "{p}" pela ordem que quer. Toque outra vez para tirar.	Tap the songs of the folder "{p}" in the order you want. Tap again to remove.	Touchez les chansons du dossier « {p} » dans l'ordre voulu. Touchez à nouveau pour retirer.	Toque las canciones de la carpeta «{p}» en el orden que quiera. Toque otra vez para quitar.
 Toque nas músicas pela ordem que quer. Toque outra vez para tirar.	Tap the songs in the order you want. Tap again to remove.	Touchez les chansons dans l'ordre voulu. Touchez à nouveau pour retirer.	Toque las canciones en el orden que quiera. Toque otra vez para quitar.
  · {} (+{m} sem duração)	 · {} (+{m} without duration)	 · {} (+{m} sans durée)	 · {} (+{m} sin duración)
-{} músicas{time} · arraste as riscas à direita para mudar a ordem · toque sem largar para mais opções	{} songs{time} · drag the lines on the right to reorder · touch and hold for more options	{} chansons{time} · faites glisser les traits à droite pour réordonner · appui long pour plus d'options	{} canciones{time} · arrastre las rayas de la derecha para reordenar · mantenga pulsado para más opciones
 Pesquisar em "{p}"	Search in "{p}"	Rechercher dans « {p} »	Buscar en «{p}»
 Pesquisar na biblioteca	Search the library	Rechercher dans la bibliothèque	Buscar en la biblioteca
 Pesquisar nesta pasta	Search this folder	Rechercher dans ce dossier	Buscar en esta carpeta
@@ -263,7 +262,7 @@ Tem a certeza? Apagar	Are you sure? Delete	Vous êtes sûr ? Supprimer	¿Seguro?
 Limpar histórico	Clear history	Effacer l'historique	Borrar historial
 Esta música já não está na biblioteca	This song is no longer in the library	Cette chanson n'est plus dans la bibliothèque	Esta canción ya no está en la biblioteca
 Abra uma música para definir a ordem das secções.	Open a song to set the order of its sections.	Ouvrez une chanson pour définir l'ordre des sections.	Abra una canción para definir el orden de las secciones.
-Seguir a ordem definida	Follow the set order	Suivre l'ordre défini	Seguir el orden definido
+Seguir a ordem definida	Follow this order	Suivre l'ordre défini	Seguir el orden definido
 Toque nas secções pela ordem em que são tocadas (pode repetir). A página mostra-as nessa ordem; as que não entram ficam escondidas.	Tap the sections in the order they are played (repeats allowed). The page shows them in that order; the ones left out are hidden.	Touchez les sections dans l'ordre où elles sont jouées (répétitions possibles). La page les affiche dans cet ordre ; les autres sont masquées.	Toque las secciones en el orden en que se tocan (puede repetir). La página las muestra en ese orden; las que no entran quedan ocultas.
 Secções da música	Song sections	Sections de la chanson	Secciones de la canción
 Esta música não tem secções (linhas como "Refrão:").	This song has no sections (lines like "Chorus:").	Cette chanson n'a pas de sections (lignes comme « Refrain: »).	Esta canción no tiene secciones (líneas como «Estribillo:»).
@@ -290,7 +289,8 @@ Importar ficheiros da pasta	Import files from the folder	Importer les fichiers d
 Nenhum ficheiro encontrado na pasta	No files found in the folder	Aucun fichier trouvé dans le dossier	No se encontró ningún archivo en la carpeta
 {n} música(s) importada(s)	{n} song(s) imported	{n} chanson(s) importée(s)	{n} canción(es) importada(s)
 Nenhum resultado.	No results.	Aucun résultat.	Ningún resultado.
-{} resultado(s). Toque num para ver.	{} result(s). Tap one to view it.	{} résultat(s). Touchez-en un pour le voir.	{} resultado(s). Toque uno para verlo.
+{} resultado(s). Toque num para o guardar.	{} result(s). Tap one to save it.	{} résultat(s). Touchez-en un pour l'enregistrer.	{} resultado(s). Toque uno para guardarlo.
+Esta música já estava na biblioteca	This song was already in the library	Cette chanson était déjà dans la bibliothèque	Esta canción ya estaba en la biblioteca
 Não foi possível pesquisar: {e}	Could not search: {e}	Recherche impossible : {e}	No se pudo buscar: {e}
 Confira o resultado e carregue em Adicionar.	Check the result and press Add.	Vérifiez le résultat et appuyez sur Ajouter.	Revise el resultado y pulse Añadir.
 Não foi possível importar: {e}	Could not import: {e}	Importation impossible : {e}	No se pudo importar: {e}
@@ -468,12 +468,13 @@ Som	Sound	Son	Sonido
 Esquerda / direita	Left / right	Gauche / droite	Izquierda / derecha
 Guardar BPM e compasso na música	Save BPM and time signature to the song	Enregistrer BPM et mesure dans la chanson	Guardar BPM y compás en la canción
 Guardado na música	Saved to the song	Enregistré dans la chanson	Guardado en la canción
-O metrónomo pisca na barra de menus e na barra inferior: verde-água no 1.º tempo, cinzento nos outros.	The metronome flashes in the menu bar and the bottom bar: teal on beat 1, grey on the others.	Le métronome clignote dans la barre de menus et la barre du bas : turquoise au 1er temps, gris aux autres.	El metrónomo parpadea en la barra de menús y en la barra inferior: verde agua en el 1.er tiempo, gris en los demás.
+O metrónomo pisca na barra de menus e na barra inferior: mais forte no 1.º tempo.	The metronome flashes in the menu bar and the bottom bar: stronger on beat 1.	Le métronome clignote dans la barre de menus et la barre du bas : plus fort au 1er temps.	El metrónomo parpadea en la barra de menús y en la barra inferior: más fuerte en el 1.er tiempo.
 Duração	Duration	Durée	Duración
 Voltar ao início	Back to the start	Revenir au début	Volver al inicio
 Guardar duração na música	Save duration to the song	Enregistrer la durée dans la chanson	Guardar duración en la canción
 Rolar sempre ao abrir	Always scroll on open	Toujours défiler à l'ouverture	Desplazar siempre al abrir
 A página desce de forma contínua ao longo da duração da música (padrão {} quando a música não tem duração nem faixa).	The page scrolls down steadily over the song's duration (default {} when the song has no duration or track).	La page défile en continu sur la durée de la chanson ({} par défaut si la chanson n'a ni durée ni piste).	La página baja de forma continua durante la duración de la canción ({} por defecto si la canción no tiene duración ni pista).
+Nos modos Páginas e Palco, as páginas viram sozinhas nesse mesmo tempo.	In Pages and Stage modes, the pages turn by themselves over that same time.	Dans les modes Pages et Scène, les pages se tournent toutes seules sur cette même durée.	En los modos Páginas y Escenario, las páginas pasan solas en ese mismo tiempo.
 Sem duração: usar a duração da faixa de acompanhamento	No duration: use the backing track's length	Sans durée : utiliser la durée de la piste d'accompagnement	Sin duración: usar la duración de la pista de acompañamiento
 Pedais Bluetooth e teclados funcionam como teclas. Ligue o pedal ao telemóvel e use:	Bluetooth pedals and keyboards work as keys. Connect the pedal to the phone and use:	Les pédales Bluetooth et claviers fonctionnent comme des touches. Connectez la pédale au téléphone et utilisez :	Los pedales Bluetooth y teclados funcionan como teclas. Conecte el pedal al teléfono y use:
 Page Down · Espaço · ↓	Page Down · Space · ↓	Page Down · Espace · ↓	Page Down · Espacio · ↓
@@ -525,6 +526,8 @@ Letra e acordes	Lyrics and chords	Paroles et accords	Letra y acordes
 Só a letra	Lyrics only	Paroles seules	Solo la letra
 Só os acordes	Chords only	Accords seuls	Solo los acordes
 Cor de fundo no refrão, ponte e pré-refrão	Background colour on chorus, bridge and pre-chorus	Couleur de fond sur refrain, pont et pré-refrain	Color de fondo en estribillo, puente y pre-estribillo
+Mostrar tablaturas	Show tablature	Afficher les tablatures	Mostrar tablaturas
+Tablatura no tom original	Tablature in the original key	Tablature dans la tonalité d'origine	Tablatura en el tono original
 Posição dos acordes	Chord position	Position des accords	Posición de los acordes
 Por cima	Above	Au-dessus	Encima
 Na linha	Inline	Dans la ligne	En la línea
@@ -627,6 +630,11 @@ Ponte:	Bridge:	Pont:	Puente:
 Converter acordes por cima	Convert chords above	Convertir les accords au-dessus	Convertir acordes de encima
 Passa acordes escritos na linha de cima para dentro da letra	Moves chords written on the line above into the lyrics	Place dans les paroles les accords écrits sur la ligne du dessus	Pasa los acordes escritos en la línea de encima a la letra
 1.ª linha: título · 2.ª linha: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · secções terminam com ":" · acordes entre [ ] · * negrito, / itálico, &red: cor, >yellow: realce	1st line: title · 2nd line: artist · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · sections end with ":" · chords in [ ] · * bold, / italic, &red: colour, >yellow: highlight	1re ligne : titre · 2e ligne : artiste · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · les sections finissent par « : » · accords entre [ ] · * gras, / italique, &red: couleur, >yellow: surlignage	1.ª línea: título · 2.ª línea: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · las secciones terminan con ":" · acordes entre [ ] · * negrita, / cursiva, &red: color, >yellow: resaltado
+1.ª linha: título · 2.ª linha: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · secções terminam com ":" · acordes na linha de cima, cada um por cima da sua sílaba · * negrito, / itálico, &red: cor, >yellow: realce	1st line: title · 2nd line: artist · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · sections end with ":" · chords on the line above, each over its syllable · * bold, / italic, &red: colour, >yellow: highlight	1re ligne : titre · 2e ligne : artiste · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · les sections finissent par « : » · accords sur la ligne du dessus, chacun sur sa syllabe · * gras, / italique, &red: couleur, >yellow: surlignage	1.ª línea: título · 2.ª línea: artista · "Key: G", "Tempo: 90", "Time: 4/4", "Capo: 2", "Duration: 3:30" · las secciones terminan con ":" · acordes en la línea de arriba, cada uno sobre su sílaba · * negrita, / cursiva, &red: color, >yellow: resaltado
+Acordes entre [ ]	Chords in [ ]	Accords entre [ ]	Acordes entre [ ]
+Escrever os acordes dentro da letra, entre parênteses retos	Write the chords inside the lyrics, in square brackets	Écrire les accords dans les paroles, entre crochets	Escribir los acordes dentro de la letra, entre corchetes
+Acordes por cima	Chords above	Accords au-dessus	Acordes encima
+Escrever os acordes na linha de cima, como numa cifra	Write the chords on the line above, like a usual chart	Écrire les accords sur la ligne du dessus, comme une grille habituelle	Escribir los acordes en la línea de arriba, como en un cifrado
 Guardar	Save	Enregistrer	Guardar
 Cancelar	Cancel	Annuler	Cancelar
 Música guardada	Song saved	Chanson enregistrée	Canción guardada
@@ -649,7 +657,6 @@ Afinada	In tune	Juste	Afinada
 Toque uma nota	Play a note	Jouez une note	Toque una nota
 Nomes	Names	Noms	Nombres
 Deteta notas entre 30 e 1500 Hz. A agulha mostra a distância à nota mais próxima, até 50 cents.	Detects notes between 30 and 1500 Hz. The needle shows the distance to the nearest note, up to 50 cents.	Détecte les notes entre 30 et 1500 Hz. L'aiguille montre l'écart avec la note la plus proche, jusqu'à 50 cents.	Detecta notas entre 30 y 1500 Hz. La aguja muestra la distancia a la nota más cercana, hasta 50 cents.
-Não foi possível abrir a porta {PRESENT_PORT}: {e}	Could not open port {PRESENT_PORT}: {e}	Impossible d'ouvrir le port {PRESENT_PORT} : {e}	No se pudo abrir el puerto {PRESENT_PORT}: {e}
 Palco — projetor	Palco — projector	Palco — projecteur	Palco — proyector
 Ecrã preto	Black screen	Écran noir	Pantalla negra
 Só o título	Title only	Titre seul	Solo el título
@@ -797,3 +804,302 @@ Para sincronizar ao abrir, carregue primeiro uma vez em "Sincronizar", nas defin
 O endereço mudou de servidor: escreva outra vez a palavra-passe.	The address is now another server: type the password again.	L'adresse correspond à un autre serveur : saisissez à nouveau le mot de passe.	La dirección es ahora de otro servidor: escriba otra vez la contraseña.
 a sincronização parou a meio	the sync stopped halfway	la synchronisation s'est arrêtée en cours	la sincronización se detuvo a medias
 Escreva o utilizador e a palavra-passe nos campos próprios, e não dentro do endereço.	Type the user and password in their own fields, not inside the address.	Saisissez l'utilisateur et le mot de passe dans leurs champs, pas dans l'adresse.	Escriba el usuario y la contraseña en sus campos, no dentro de la dirección.
+Início	Home	Accueil	Inicio
+Música em falta	Missing song	Chanson manquante	Canción ausente
+Sem letra	No lyrics	Sans paroles	Sin letra
+Sem tom	No key	Tonalité inconnue	Sin tonalidad
+Sem duração	No duration	Durée inconnue	Sin duración
+Ficheiros em falta	Missing files	Fichiers manquants	Faltan archivos
+Ficheiros disponíveis	Files available	Fichiers disponibles	Archivos disponibles
+Banda	Band	Groupe	Banda
+Entrar em palco	Go on stage	Sur scène	Al escenario
+Preparar	Prepare	Préparer	Preparar
+Mudar alinhamento	Change set	Changer de setlist	Cambiar repertorio
+Antes do concerto	Before the show	Avant le concert	Antes del concierto
+Fechar	Close	Fermer	Cerrar
+Continuar	Resume	Reprendre	Continuar
+Ensaiar	Rehearse	Répéter	Ensayar
+Versões	Versions	Versions	Versiones
+Abrir	Open	Ouvrir	Abrir
+Sem favoritos	No favorites yet	Aucun favori	Sin favoritos
+Abrir na última música	Start on the last song	Ouvrir la dernière chanson	Abrir la última canción
+Parar	Stop	Arrêter	Parar
+Iniciar	Start	Démarrer	Iniciar
+Repetir secção	Repeat section	Répéter la section	Repetir sección
+compassos	bars	mesures	compases
+Sair	Exit	Quitter	Salir
+Fim	End	Fin	Fin
+Em palco	On stage	En scène	En escena
+Título, letra, [Am], #G…	Title, lyrics, [Am], #G…	Titre, paroles, [Am], #G…	Título, letra, [Am], #G…
+Leia o QR com a câmara e confirme em Seguir.	Scan with your camera, then confirm with Follow.	Scannez avec la caméra puis confirmez avec Suivre.	Escanea con la cámara y confirma con Seguir.
+A escrever a letra…	Writing down the lyrics…	Écriture des paroles…	Escribiendo la letra…
+A ler o ficheiro…	Reading the file…	Lecture du fichier…	Leyendo el archivo…
+A procurar os acordes, o tempo e o refrão…	Finding the chords, the tempo and the chorus…	Recherche des accords, du tempo et du refrain…	Buscando los acordes, el tempo y el estribillo…
+A separar a voz…	Separating the voice…	Séparation de la voix…	Separando la voz…
+A preparar…	Getting ready…	Préparation…	Preparando…
+Acho que o refrão é a parte a laranja ({t}). Está certo?	I think the chorus is the orange part ({t}). Is that right?	Je pense que le refrain est la partie orange ({t}). C'est bien ça ?	Creo que el estribillo es la parte naranja ({t}). ¿Es correcto?
+Analisar a gravação	Analyse the recording	Analyser l'enregistrement	Analizar la grabación
+Analisar outra gravação	Analyse another recording	Analyser un autre enregistrement	Analizar otra grabación
+Arraste com o rato sobre a onda para escolher um trecho e diga que parte é. Clique numa parte (na faixa colorida) para a escolher inteira.	Drag over the waveform with the mouse to choose a stretch, then say which part it is. Click a part (on the coloured strip) to choose all of it.	Faites glisser la souris sur l'onde pour choisir un passage, puis dites quelle partie c'est. Cliquez sur une partie (bande colorée) pour la choisir en entier.	Arrastre con el ratón sobre la onda para elegir un fragmento y diga qué parte es. Haga clic en una parte (franja de color) para elegirla entera.
+Arraste com o rato sobre a onda, no sítio do refrão, e carregue em «Refrão».	Drag with the mouse over the waveform where the chorus is, then press “Chorus”.	Faites glisser la souris sur l'onde à l'endroit du refrain, puis appuyez sur « Refrain ».	Arrastre con el ratón sobre la onda donde está el estribillo y pulse «Estribillo».
+Cancelado	Cancelled	Annulé	Cancelado
+Clique na onda para ouvir a partir daí.	Click the waveform to listen from there.	Cliquez sur l'onde pour écouter à partir de là.	Haga clic en la onda para escuchar desde ahí.
+Clique para escolher outro ficheiro	Click to choose another file	Cliquez pour choisir un autre fichier	Haga clic para elegir otro archivo
+Criar a música	Create the song	Créer le morceau	Crear la canción
+Depois pode corrigir a letra e os acordes no editor, como em qualquer música.	You can then fix the lyrics and chords in the editor, like any song.	Vous pourrez ensuite corriger les paroles et les accords dans l'éditeur, comme pour tout morceau.	Después puede corregir la letra y los acordes en el editor, como en cualquier canción.
+Descarregar modelos ({mb} MB)	Download models ({mb} MB)	Télécharger les modèles ({mb} Mo)	Descargar modelos ({mb} MB)
+Detetar	Detect	Détecter	Detectar
+Espanhol	Spanish	Espagnol	Español
+Estúdio IA	AI Studio	Studio IA	Estudio IA
+Estúdio IA: criar a partir de uma gravação (MP3, WAV)	AI Studio: create from a recording (MP3, WAV)	Studio IA : créer à partir d'un enregistrement (MP3, WAV)	Estudio IA: crear a partir de una grabación (MP3, WAV)
+Falta cerca de {t}	About {t} left	Environ {t} restant	Faltan unos {t}
+A usar a placa gráfica: {name}	Using the graphics card: {name}	Carte graphique utilisée : {name}	Usando la tarjeta gráfica: {name}
+A usar o processador (sem placa gráfica demora mais)	Using the processor (slower without a graphics card)	Processeur utilisé (plus lent sans carte graphique)	Usando el procesador (sin tarjeta gráfica tarda más)
+Francês	French	Français	Francés
+Guardar também a gravação sem a voz (para acompanhamento)	Also keep the recording without the voice (as a backing track)	Garder aussi l'enregistrement sans la voix (comme accompagnement)	Guardar también la grabación sin la voz (como acompañamiento)
+Inglês	English	Anglais	Inglés
+Instrumental	Instrumental	Instrumental	Instrumental
+Intro	Intro	Intro	Intro
+Largue aqui um MP3 ou WAV	Drop an MP3 or WAV here	Déposez un MP3 ou WAV ici	Suelte aquí un MP3 o WAV
+Língua da letra	Language of the lyrics	Langue des paroles	Idioma de la letra
+Marquei também as outras {n} vezes em que esta parte volta. Se não estiver certo, marque por cima.	I also marked the other {n} times this part comes back. If that's wrong, mark over it.	J'ai aussi marqué les {n} autres fois où cette partie revient. Si c'est faux, marquez par-dessus.	También marqué las otras {n} veces que vuelve esta parte. Si no es correcto, marque encima.
+Música criada a partir da gravação	Song created from the recording	Morceau créé à partir de l'enregistrement	Canción creada a partir de la grabación
+Não correu bem: {e}	That didn't work: {e}	Cela n'a pas marché : {e}	No ha salido bien: {e}
+Não encontrei um refrão que se repita. Se houver, arraste com o rato sobre a onda nesse sítio e carregue em «Refrão».	I didn't find a chorus that repeats. If there is one, drag over the waveform there and press “Chorus”.	Je n'ai pas trouvé de refrain qui se répète. S'il y en a un, faites glisser la souris sur l'onde à cet endroit et appuyez sur « Refrain ».	No encontré un estribillo que se repita. Si lo hay, arrastre con el ratón sobre la onda en ese lugar y pulse «Estribillo».
+Não foi possível descarregar: {e}	Could not download: {e}	Téléchargement impossible : {e}	No se pudo descargar: {e}
+Não, vou marcá-lo eu	No, I'll mark it myself	Non, je le marque moi-même	No, lo marco yo
+O que acontece: a voz é separada dos instrumentos, a letra é escrita a partir da voz, e o tempo, o tom e os acordes saem dos instrumentos. Depois mostro-lhe as partes que encontrei e pergunto-lhe pelo refrão; com o rato marca as partes que faltarem.	What happens: the voice is separated from the instruments, the lyrics are written from the voice, and the tempo, key and chords come from the instruments. Then I show you the parts I found and ask about the chorus; with the mouse you mark any parts still missing.	Ce qui se passe : la voix est séparée des instruments, les paroles sont écrites à partir de la voix, et le tempo, la tonalité et les accords viennent des instruments. Ensuite je vous montre les parties trouvées et je vous demande le refrain ; avec la souris vous marquez les parties manquantes.	Qué ocurre: la voz se separa de los instrumentos, la letra se escribe a partir de la voz, y el tempo, el tono y los acordes salen de los instrumentos. Después le muestro las partes que encontré y le pregunto por el estribillo; con el ratón marca las partes que falten.
+Ouvir	Listen	Écouter	Escuchar
+Ouvir o trecho	Play the stretch	Écouter le passage	Escuchar el fragmento
+Ponte	Bridge	Pont	Puente
+Português	Portuguese	Portugais	Portugués
+Primeiro é preciso descarregar os modelos de IA	First the AI models need to be downloaded	Il faut d'abord télécharger les modèles d'IA	Primero hay que descargar los modelos de IA
+Pré-Refrão	Pre-Chorus	Pré-refrain	Pre-estribillo
+Refrão	Chorus	Refrain	Estribillo
+Sim, é o refrão	Yes, that's the chorus	Oui, c'est le refrain	Sí, es el estribillo
+Solo	Solo	Solo	Solo
+Tom {k}  ·  {t} BPM  ·  {m}/4	Key {k}  ·  {t} BPM  ·  {m}/4	Tonalité {k}  ·  {t} BPM  ·  {m}/4	Tono {k}  ·  {t} BPM  ·  {m}/4
+Trecho {a}–{b}: é	Stretch {a}–{b} is	Passage {a}–{b} :	Fragmento {a}–{b}: es
+Um separa a voz dos instrumentos e o outro escreve a letra. São cerca de {mb} MB, só uma vez; depois tudo funciona sem internet, neste computador.	One separates the voice from the instruments and the other writes the lyrics. About {mb} MB, only once; after that everything works offline, on this computer.	L'un sépare la voix des instruments et l'autre écrit les paroles. Environ {mb} Mo, une seule fois ; ensuite tout fonctionne sans internet, sur cet ordinateur.	Uno separa la voz de los instrumentos y el otro escribe la letra. Son unos {mb} MB, solo una vez; después todo funciona sin internet, en este ordenador.
+Verso	Verse	Couplet	Verso
+de uma gravação a uma música com letra e acordes	from a recording to a song with lyrics and chords	d'un enregistrement à un morceau avec paroles et accords	de una grabación a una canción con letra y acordes
+modelo da voz: {e}	voice model: {e}	modèle de voix : {e}	modelo de voz: {e}
+ou clique para escolher um ficheiro	or click to choose a file	ou cliquez pour choisir un fichier	o haga clic para elegir un archivo
+sem voz	no vocals	sans voix	sin voz
+⏸ Pausa	⏸ Pause	⏸ Pause	⏸ Pausa
+▶ Ouvir	▶ Listen	▶ Écouter	▶ Escuchar
+a ligação caiu	the connection dropped	la connexion a été coupée	la conexión se cortó
+as duas apps têm versões diferentes; atualize as duas	the two apps are different versions; update both	les deux apps ont des versions différentes ; mettez-les à jour	las dos apps tienen versiones distintas; actualice las dos
+A sincronizar com {addr}…	Syncing with {addr}…	Synchronisation avec {addr}…	Sincronizando con {addr}…
+Código do computador	Computer's code	Code de l'ordinateur	Código del ordenador
+O ficheiro desta partitura não está neste aparelho	This sheet music's file is not on this device	Le fichier de cette partition n'est pas sur cet appareil	El archivo de esta partitura no está en este dispositivo
+código errado	wrong code	code incorrect	código incorrecto
+Computador	Computer	Ordinateur	Ordenador
+Controlar	Control	Contrôler	Controlar
+Controlar os outros a partir deste	Control the others from this one	Contrôler les autres depuis celui-ci	Controlar los demás desde este
+Deixar os outros aparelhos sincronizar com este (use no computador)	Let other devices sync with this one (use on the computer)	Laisser les autres appareils se synchroniser avec celui-ci (sur l'ordinateur)	Dejar que otros dispositivos se sincronicen con este (en el ordenador)
+Este aparelho manda — {n} a seguir	This device leads — {n} following	Cet appareil dirige — {n} le suivent	Este dispositivo manda — {n} siguiendo
+Este aparelho recebe os outros	This device receives the others	Cet appareil reçoit les autres	Este dispositivo recibe a los demás
+não foi possível ligar a {target}	could not connect to {target}	impossible de se connecter à {target}	no se pudo conectar a {target}
+Não sincronizou: {e}	Not synced: {e}	Pas synchronisé : {e}	No se sincronizó: {e}
+No tablet: Utilitários › Computador e tablet, escolha este aparelho e escreva o código.	On the tablet: Utilities › Computer and tablet, choose this device and type the code.	Sur la tablette : Utilitaires › Ordinateur et tablette, choisissez cet appareil et saisissez le code.	En la tableta: Utilidades › Ordenador y tableta, elija este dispositivo y escriba el código.
+O computador e o tablet ficam com as mesmas músicas, alinhamentos e anexos, pela rede WiFi ou pelo cabo USB (sem nuvem). O que muda de um lado passa para o outro; o que se apaga vai para a reciclagem. As gravações de áudio ficam só no computador.	The computer and the tablet keep the same songs, sets and attachments over the WiFi or the USB cable (no cloud). What changes on one side goes to the other; what is deleted goes to the recycle bin. Audio recordings stay on the computer only.	L'ordinateur et la tablette gardent les mêmes chansons, listes et pièces jointes via le WiFi ou le câble USB (sans cloud). Ce qui change d'un côté passe de l'autre ; ce qui est supprimé va à la corbeille. Les enregistrements audio restent uniquement sur l'ordinateur.	El ordenador y la tableta tienen las mismas canciones, listas y adjuntos por WiFi o por cable USB (sin nube). Lo que cambia en un lado pasa al otro; lo que se borra va a la papelera. Las grabaciones de audio se quedan solo en el ordenador.
+(fica só no computador)	(stays on the computer)	(reste sur l'ordinateur)	(se queda en el ordenador)
+o tablet	the tablet	la tablette	la tableta
+ou o endereço (ex.: 192.168.1.20)	or the address (e.g. 192.168.1.20)	ou l'adresse (ex. : 192.168.1.20)	o la dirección (p. ej.: 192.168.1.20)
+Parar de controlar	Stop controlling	Arrêter de contrôler	Dejar de controlar
+Sincronizado com {who} — {when}	Synced with {who} — {when}	Synchronisé avec {who} — {when}	Sincronizado con {who} — {when}
+Sincronizar	Sync	Synchroniser	Sincronizar
+Sincronizar agora ({last})	Sync now ({last})	Synchroniser maintenant ({last})	Sincronizar ahora ({last})
+Sincronizar com um computador	Sync with a computer	Synchroniser avec un ordinateur	Sincronizar con un ordenador
+Tablet	Tablet	Tablette	Tableta
+Um aparelho manda e o outro mostra a mesma música, página e posição — por exemplo, mudar de música no computador e o tablet acompanha.	One device leads and the other shows the same song, page and position — for example, change song on the computer and the tablet follows.	Un appareil dirige et l'autre affiche la même chanson, page et position — par exemple, changez de chanson sur l'ordinateur et la tablette suit.	Un dispositivo manda y el otro muestra la misma canción, página y posición — por ejemplo, cambie de canción en el ordenador y la tableta le sigue.
+Computador e tablet	Computer and tablet	Ordinateur et tablette	Ordenador y tableta
+Computador e tablet (sincronizar e controlar)	Computer and tablet (sync and control)	Ordinateur et tablette (synchroniser et contrôler)	Ordenador y tableta (sincronizar y controlar)
+ou cole um link (YouTube ou outro site)	or paste a link (YouTube or another site)	ou collez un lien (YouTube ou un autre site)	o pegue un enlace (YouTube u otro sitio)
+Buscar o áudio	Get the audio	Récupérer l'audio	Obtener el audio
+Use só gravações que tem o direito de usar (as regras do YouTube não permitem descarregar sem autorização).	Only use recordings you have the right to use (YouTube's rules don't allow downloading without permission).	N'utilisez que des enregistrements que vous avez le droit d'utiliser (les règles de YouTube interdisent le téléchargement sans autorisation).	Use solo grabaciones que tenga derecho a usar (las reglas de YouTube no permiten descargar sin autorización).
+A buscar o áudio…	Getting the audio…	Récupération de l'audio…	Obteniendo el audio…
+isto não parece um endereço da internet	this doesn't look like a web address	ceci ne ressemble pas à une adresse web	esto no parece una dirección web
+não foi possível buscar o áudio deste endereço	couldn't get the audio from this address	impossible de récupérer l'audio de cette adresse	no se pudo obtener el audio de esta dirección
+a escrita da letra falhou ({e})	writing down the words failed ({e})	l'écriture des paroles a échoué ({e})	la escritura de la letra falló ({e})
+Letra (opcional)	Lyrics (optional)	Paroles (facultatif)	Letra (opcional)
+Se tiver a letra certa, cole-a aqui: uma linha por verso e uma linha em branco entre as partes. A app encaixa-a na gravação e põe os acordes por cima.	If you have the right lyrics, paste them here: one line per sung line and a blank line between parts. The app fits them to the recording and puts the chords above.	Si vous avez les bonnes paroles, collez-les ici : une ligne par vers et une ligne vide entre les parties. L'app les cale sur l'enregistrement et place les accords au-dessus.	Si tiene la letra correcta, péguela aquí: una línea por verso y una línea en blanco entre las partes. La app la ajusta a la grabación y pone los acordes encima.
+Letra (a sua)	Lyrics (yours)	Paroles (les vôtres)	Letra (la suya)
+Tem a letra certa? Cole-a aqui ou procure-a online	Have the right lyrics? Paste them here or search online	Vous avez les bonnes paroles ? Collez-les ici ou cherchez-les en ligne	¿Tiene la letra correcta? Péguela aquí o búsquela en línea
+Uma linha por verso e uma linha em branco entre as partes (pode escrever o nome da parte por cima, ex.: «Refrão:»). Cada palavra é encaixada no sítio onde foi cantada.	One line per sung line and a blank line between parts (you can write the part's name above it, e.g. "Chorus:"). Each word is placed where it was sung.	Une ligne par vers et une ligne vide entre les parties (vous pouvez écrire le nom de la partie au-dessus, ex. « Refrain : »). Chaque mot est placé là où il a été chanté.	Una línea por verso y una línea en blanco entre las partes (puede escribir el nombre de la parte encima, p. ej. «Estribillo:»). Cada palabra se coloca donde se cantó.
+Usar esta letra	Use these lyrics	Utiliser ces paroles	Usar esta letra
+Voltar à letra que ouvi	Back to the lyrics I heard	Revenir aux paroles entendues	Volver a la letra que oí
+Encontrei a letra na descrição do vídeo. Confira-a; se não estiver certa, apague-a e a app escreve a letra de ouvido.	I found the lyrics in the video's description. Check them; if they're wrong, delete them and the app writes the lyrics by ear.	J'ai trouvé les paroles dans la description de la vidéo. Vérifiez-les ; si elles sont fausses, effacez-les et l'app écrira les paroles à l'oreille.	Encontré la letra en la descripción del vídeo. Revísela; si no es correcta, bórrela y la app escribe la letra de oído.
+Letra (da descrição do vídeo)	Lyrics (from the video's description)	Paroles (de la description de la vidéo)	Letra (de la descripción del vídeo)
+Sustenidos e bemóis	Sharps and flats	Dièses et bémols	Sostenidos y bemoles
+Como na cifra	As written	Comme écrit	Como está escrito
+Só bemóis (b)	Flats only (b)	Bémols seulement (b)	Solo bemoles (b)
+Só sustenidos (#)	Sharps only (#)	Dièses seulement (#)	Solo sostenidos (#)
+Os acordes ficam como foram escritos; ao transpor, seguem o tom da música.	Chords stay as written; when transposed, they follow the song's key.	Les accords restent tels qu'écrits ; transposés, ils suivent la tonalité.	Los acordes quedan como están escritos; al transponer, siguen el tono.
+D# (Ré#) passa a Eb (Mib), C#m a Dbm, F#/A# a Gb/Bb.	D# becomes Eb, C#m becomes Dbm, F#/A# becomes Gb/Bb.	Ré# devient Mib, Do#m devient Rébm, F#/A# devient Gb/Bb.	Re# pasa a Mib, Do#m a Rebm, F#/A# a Gb/Bb.
+Eb (Mib) passa a D# (Ré#), Bbm a A#m, Gb/Bb a F#/A#.	Eb becomes D#, Bbm becomes A#m, Gb/Bb becomes F#/A#.	Mib devient Ré#, Sibm devient La#m, Gb/Bb devient F#/A#.	Mib pasa a Re#, Sibm a La#m, Gb/Bb a F#/A#.
+O ficheiro original ficou guardado em {}.	The original file was kept as {}.	Le fichier d'origine a été gardé dans {}.	El archivo original se guardó en {}.
+Não foi possível ler a biblioteca ({err}). Foi recuperada a cópia mais recente ({}), com {} músicas. {kept_txt}	The library could not be read ({err}). The newest copy ({}) was recovered, with {} songs. {kept_txt}	La bibliothèque n'a pas pu être lue ({err}). La copie la plus récente ({}) a été récupérée, avec {} morceaux. {kept_txt}	No se pudo leer la biblioteca ({err}). Se recuperó la copia más reciente ({}), con {} canciones. {kept_txt}
+Não foi possível ler a biblioteca ({err}) e não há cópia de segurança. Nada foi apagado: a app mostra as músicas de exemplo e não escreve por cima até mudar alguma coisa. {kept_txt}	The library could not be read ({err}) and there is no backup. Nothing was deleted: the app shows the example songs and writes nothing over it until you change something. {kept_txt}	La bibliothèque n'a pas pu être lue ({err}) et il n'y a pas de sauvegarde. Rien n'a été effacé : l'app montre les morceaux d'exemple et n'écrit rien par-dessus tant que vous ne changez rien. {kept_txt}	No se pudo leer la biblioteca ({err}) y no hay copia de seguridad. No se borró nada: la app muestra las canciones de ejemplo y no escribe encima hasta que cambie algo. {kept_txt}
+Guardar cópia no Google Drive, Dropbox…	Save a backup to Google Drive, Dropbox…	Enregistrer une sauvegarde sur Google Drive, Dropbox…	Guardar copia en Google Drive, Dropbox…
+Uma cópia completa (músicas, alinhamentos, partituras e faixas) num só ficheiro, guardada onde escolher: Google Drive, Dropbox, OneDrive ou outra app instalada. Para a trazer de volta: Restaurar › de um ficheiro.	A full backup (songs, sets, sheets and tracks) in one file, saved where you choose: Google Drive, Dropbox, OneDrive or another installed app. To bring it back: Restore › from a file.	Une sauvegarde complète (morceaux, setlists, partitions et pistes) dans un seul fichier, enregistrée où vous voulez : Google Drive, Dropbox, OneDrive ou une autre app installée. Pour la récupérer : Restaurer › depuis un fichier.	Una copia completa (canciones, repertorios, partituras y pistas) en un solo archivo, guardada donde elija: Google Drive, Dropbox, OneDrive u otra app instalada. Para recuperarla: Restaurar › desde un archivo.
+Restaurar de um ficheiro (Google Drive, Dropbox…)	Restore from a file (Google Drive, Dropbox…)	Restaurer depuis un fichier (Google Drive, Dropbox…)	Restaurar desde un archivo (Google Drive, Dropbox…)
+Guardar cópia de segurança	Save backup	Enregistrer la sauvegarde	Guardar copia de seguridad
+Não foi possível ler a cópia	The backup could not be read	La sauvegarde n'a pas pu être lue	No se pudo leer la copia
+A ligação não é cifrada: use uma rede Wi-Fi de confiança.	The connection is not encrypted: use a Wi-Fi network you trust.	La connexion n'est pas chiffrée : utilisez un réseau Wi-Fi de confiance.	La conexión no está cifrada: use una red Wi-Fi de confianza.
+Código: {code}	Code: {code}	Code : {code}	Código: {code}
+Demasiados códigos errados: a sincronização foi desligada e o código mudou.	Too many wrong codes: syncing was turned off and the code changed.	Trop de codes erronés : la synchronisation a été désactivée et le code a changé.	Demasiados códigos erróneos: la sincronización se desactivó y el código cambió.
+Para usar links, instale primeiro o yt-dlp neste computador, ou escolha um ficheiro de som.	To use links, first install yt-dlp on this computer, or choose an audio file.	Pour utiliser des liens, installez d'abord yt-dlp sur cet ordinateur, ou choisissez un fichier audio.	Para usar enlaces, instale primero yt-dlp en este ordenador, o elija un archivo de audio.
+Sincronizado com {who}: {} nova(s), {} atualizada(s), {} apagada(s)	Synced with {who}: {} new, {} updated, {} deleted	Synchronisé avec {who} : {} nouveau(x), {} mis à jour, {} supprimé(s)	Sincronizado con {who}: {} nueva(s), {} actualizada(s), {} eliminada(s)
+resposta inválida	invalid answer	réponse invalide	respuesta no válida
+À procura de computadores na rede… (no computador, ligue a opção de cima)	Looking for computers on the network… (on the computer, turn on the option above)	Recherche d'ordinateurs sur le réseau… (sur l'ordinateur, activez l'option ci-dessus)	Buscando ordenadores en la red… (en el ordenador, active la opción de arriba)
+o ficheiro descarregado não é o esperado	the downloaded file is not the expected one	le fichier téléchargé n'est pas celui attendu	el archivo descargado no es el esperado
+Faltam {missing} ficheiros na cópia: não foi possível lê-los	{missing} files are missing from the backup: they could not be read	Il manque {missing} fichiers dans la sauvegarde : impossible de les lire	Faltan {missing} archivos en la copia: no se pudieron leer
+Mudar o código	Change the code	Changer le code	Cambiar el código
+Quem tiver o código pode ler, mudar e apagar músicas. Continua ligado quando voltar a abrir a app: desligue noutras redes.	Whoever has the code can read, change and delete songs. It stays on when you open the app again: turn it off on other networks.	Qui a le code peut lire, modifier et supprimer des chansons. Cela reste activé à la prochaine ouverture : désactivez-le sur d'autres réseaux.	Quien tenga el código puede leer, cambiar y borrar canciones. Sigue activado al volver a abrir la app: desactívelo en otras redes.
+{} músicas{time} · arraste as riscas à direita para mudar a ordem	{} songs{time} · drag the lines on the right to reorder	{} chansons{time} · faites glisser les traits à droite pour réordonner	{} canciones{time} · arrastre las rayas de la derecha para reordenar
+Confira onde ficou cada acorde: arraste-o com o rato para a sílaba onde muda. Pode ouvir a gravação enquanto acerta.	Check where each chord landed: drag it with the mouse to the syllable where it changes. You can listen to the recording while you fix them.	Vérifiez où chaque accord est tombé : faites-le glisser à la souris sur la syllabe où il change. Vous pouvez écouter l'enregistrement pendant ce temps.	Compruebe dónde quedó cada acorde: arrástrelo con el ratón a la sílaba donde cambia. Puede escuchar la grabación mientras lo corrige.
+Confira os acordes: arraste-os para a sílaba onde mudam, clique por cima de uma sílaba para adicionar um e no × para remover. Pode ouvir a gravação enquanto acerta.	Check the chords: drag them to the syllable where they change, click above a syllable to add one and on the × to remove one. You can listen to the recording while you fix them.	Vérifiez les accords : faites-les glisser sur la syllabe où ils changent, cliquez au-dessus d'une syllabe pour en ajouter un et sur le × pour en supprimer un. Vous pouvez écouter l'enregistrement pendant ce temps.	Compruebe los acordes: arrástrelos a la sílaba donde cambian, haga clic encima de una sílaba para añadir uno y en la × para quitarlo. Puede escuchar la grabación mientras los corrige.
+Está certo, criar a música	It's right, create the song	C'est bon, créer la chanson	Está bien, crear la canción
+Voltar	Back	Retour	Volver
+Adicionar: toque por cima da sílaba onde quer o acorde.	Add: tap above the syllable where you want the chord.	Ajouter : touchez au-dessus de la syllabe où vous voulez l'accord.	Añadir: toque encima de la sílaba donde quiere el acorde.
+Remover: toque no acorde e depois no ×.	Remove: tap the chord, then the ×.	Supprimer : touchez l'accord, puis le ×.	Quitar: toque el acorde y luego la ×.
+Acorde {c}:	Chord {c}:	Accord {c} :	Acorde {c}:
+ou trocar por:	or change to:	ou changer pour :	o cambiar por:
+Pôr um acorde aqui:	Put a chord here:	Mettre un accord ici :	Poner un acorde aquí:
+outro, ex.: Bm7	another, e.g. Bm7	autre, ex. : Bm7	otro, ej.: Bm7
+Escrever o texto	Edit the text	Modifier le texte	Editar el texto
+Mover acordes com o dedo	Move chords with your finger	Déplacer les accords du doigt	Mover acordes con el dedo
+Arraste cada acorde para a sílaba certa	Drag each chord to the right syllable	Faites glisser chaque accord sur la bonne syllabe	Arrastre cada acorde a la sílaba correcta
+Adicionar: clique por cima da sílaba onde quer o acorde.	Add: click above the syllable where you want the chord.	Ajouter : cliquez au-dessus de la syllabe où vous voulez l'accord.	Añadir: haga clic encima de la sílaba donde quiere el acorde.
+Remover: passe o rato no acorde e clique no ×.	Remove: point at the chord and click the ×.	Supprimer : passez la souris sur l'accord et cliquez sur le ×.	Quitar: pase el ratón por el acorde y haga clic en la ×.
+Mudar de sítio: arraste o acorde.	Move: drag the chord.	Déplacer : faites glisser l'accord.	Mover: arrastre el acorde.
+Mover acordes com o rato	Move chords with the mouse	Déplacer les accords à la souris	Mover acordes con el ratón
+Pasta:	Folder:	Dossier :	Carpeta:
+Já está em "{name}"	Already in "{name}"	Déjà dans « {name} »	Ya está en "{name}"
+Adicionada a "{name}" como n.º {n}	Added to "{name}" as no. {n}	Ajoutée à « {name} » en n° {n}	Añadida a "{name}" como n.º {n}
+Mantenha o dedo numa música para mais opções (editar, favorita, pasta, alinhamento…).	Hold your finger on a song for more options (edit, favourite, folder, set…).	Gardez le doigt sur une chanson pour plus d'options (modifier, favori, dossier, liste…).	Mantenga el dedo en una canción para más opciones (editar, favorita, carpeta, lista…).
+Clique com o botão direito numa música para mais opções (editar, favorita, pasta, alinhamento…).	Right-click a song for more options (edit, favourite, folder, set…).	Clic droit sur une chanson pour plus d'options (modifier, favori, dossier, liste…).	Haga clic derecho en una canción para más opciones (editar, favorita, carpeta, lista…).
+Enviar para o Cifra Club	Send to Cifra Club	Envoyer à Cifra Club	Enviar a Cifra Club
+Copia a cifra com os acordes por cima da letra e abre a página do Cifra Club onde se enviam cifras: cole-a lá.	Copies the chart with the chords above the lyrics and opens Cifra Club's page for sending charts: paste it there.	Copie la grille avec les accords au-dessus des paroles et ouvre la page de Cifra Club pour envoyer des grilles : collez-la là.	Copia el cifrado con los acordes sobre la letra y abre la página de Cifra Club para enviar cifrados: péguelo allí.
+Cifra copiada. No Cifra Club, entre na sua conta e cole-a no campo da cifra.	Chart copied. On Cifra Club, sign in and paste it in the chart box.	Grille copiée. Sur Cifra Club, connectez-vous et collez-la dans la case de la grille.	Cifrado copiado. En Cifra Club, inicie sesión y péguelo en el campo del cifrado.
+Um separa a voz dos instrumentos, outro escreve a letra e outro reconhece os acordes. São cerca de {mb} MB, só uma vez; depois tudo funciona sem internet, neste computador.	One separates the voice from the instruments, another writes the lyrics and another recognises the chords. About {mb} MB, only once; after that everything works offline, on this computer.	L'un sépare la voix des instruments, un autre écrit les paroles et un autre reconnaît les accords. Environ {mb} Mo, une seule fois ; ensuite tout fonctionne sans internet, sur cet ordinateur.	Uno separa la voz de los instrumentos, otro escribe la letra y otro reconoce los acordes. Unos {mb} MB, solo una vez; después todo funciona sin internet, en este ordenador.
+Versão {v}	Version {v}	Version {v}	Versión {v}
+Na faixa colorida, arraste uma parte ou a sua borda para a mudar de sítio ou de tamanho: as do lado encolhem ou crescem com ela. Clique numa parte para a escolher inteira, ou arraste sobre a onda para escolher um trecho e dizer que parte é.	In the coloured band, drag a part or its edge to move it or change its length: the parts next to it shrink or grow with it. Click a part to choose all of it, or drag over the wave to choose a stretch and say which part it is.	Dans la bande colorée, faites glisser une partie ou son bord pour la déplacer ou changer sa durée : les parties voisines rétrécissent ou s'allongent avec elle. Cliquez sur une partie pour la choisir en entier, ou faites glisser sur l'onde pour choisir un passage et dire quelle partie c'est.	En la franja de colores, arrastre una parte o su borde para moverla o cambiar su duración: las de al lado se encogen o crecen con ella. Haga clic en una parte para elegirla entera, o arrastre sobre la onda para elegir un tramo y decir qué parte es.
+Pode continuar a arrastar as partes e as bordas; as do lado acompanham.	You can keep dragging the parts and their edges; the ones next to them follow.	Vous pouvez continuer à faire glisser les parties et leurs bords ; les voisines suivent.	Puede seguir arrastrando las partes y sus bordes; las de al lado acompañan.
+Apagar esta parte	Delete this part	Supprimer cette partie	Borrar esta parte
+Parte apagada: a parte do lado ocupou o lugar dela.	Part deleted: the part next to it took its place.	Partie supprimée : la partie voisine a pris sa place.	Parte borrada: la parte de al lado ocupó su lugar.
+Afastar	Zoom out	Dézoomer	Alejar
+Aproximar	Zoom in	Zoomer	Acercar
+Ver a música toda	Show the whole song	Voir toute la chanson	Ver toda la canción
+Roda do rato sobre a onda: aproximar ou afastar.	Mouse wheel over the wave: zoom in or out.	Molette de la souris sur l'onde : zoomer ou dézoomer.	Rueda del ratón sobre la onda: acercar o alejar.
+Clique na onda para ouvir a partir daí; a palavra cantada fica marcada a amarelo.	Click the wave to play from there; the word being sung is lit in yellow.	Cliquez sur l'onde pour écouter à partir de là ; le mot chanté est surligné en jaune.	Haga clic en la onda para escuchar desde ahí; la palabra cantada se marca en amarillo.
+Anular ({k})	Undo ({k})	Annuler ({k})	Deshacer ({k})
+Refazer ({k})	Redo ({k})	Rétablir ({k})	Rehacer ({k})
+Parece voltar em {t}.	It seems to come back at {t}.	Elle semble revenir à {t}.	Parece volver en {t}.
+Marcar também como {p}	Mark them as {p} too	Les marquer aussi comme {p}	Marcarlas también como {p}
+As opções estão junto ao acorde ou à letra escolhida.	The options are next to the chord or letter you picked.	Les options sont à côté de l'accord ou de la lettre choisie.	Las opciones están junto al acorde o la letra elegida.
+Mudar o tom	Change the key	Changer la tonalité	Cambiar el tono
+Alinhamentos do ficheiro	Sets in the file	Setlists du fichier	Repertorios del archivo
+Este ficheiro tem {n} alinhamentos. Quer importá-los todos?	This file has {n} sets. Import them all?	Ce fichier contient {n} setlists. Les importer toutes ?	Este archivo tiene {n} repertorios. ¿Importarlos todos?
+Cada um fica com as músicas pela ordem que tinha. As músicas ficam todas na biblioteca, mesmo as dos alinhamentos que não quiser.	Each keeps its songs in the order they had. All the songs stay in the library, even those of the sets you leave out.	Chacune garde ses morceaux dans leur ordre. Tous les morceaux restent dans la bibliothèque, même ceux des setlists écartées.	Cada uno conserva sus canciones en el orden que tenían. Todas las canciones quedan en la biblioteca, incluso las de los repertorios que no quiera.
+Marcar todos	Tick all	Tout cocher	Marcar todos
+Desmarcar todos	Untick all	Tout décocher	Desmarcar todos
+{name} · {n} música(s)	{name} · {n} song(s)	{name} · {n} morceau(x)	{name} · {n} canción(es)
+Importar todos	Import all	Tout importer	Importar todos
+Só os {k} escolhidos	Only the {k} ticked	Seulement les {k} cochées	Solo los {k} marcados
+{k} alinhamento(s) importado(s)	{k} set(s) imported	{k} setlist(s) importée(s)	{k} repertorio(s) importado(s)
+Nenhum alinhamento	No sets	Aucune setlist	Ningún repertorio
+Outra parte	Other part	Autre partie	Otra parte
+Outra parte…	Other part…	Autre partie…	Otra parte…
+Marcar com este nome	Mark with this name	Marquer avec ce nom	Marcar con este nombre
++ Nova parte	+ New part	+ Nouvelle partie	+ Nueva parte
+Escolhe dois compassos a partir de onde a música vai; diga que parte é (ou dê-lhe um nome) e depois arraste as bordas	Picks two bars from where the song is; say which part it is (or give it a name), then drag its edges	Choisit deux mesures à partir de l'endroit où en est la chanson ; dites quelle partie c'est (ou donnez-lui un nom), puis faites glisser ses bords	Elige dos compases desde donde va la canción; diga qué parte es (o dele un nombre) y luego arrastre los bordes
+Escolhido um trecho de dois compassos: diga em baixo que parte é. Também pode arrastar sobre a onda para escolher outro trecho.	Two bars chosen: say below which part it is. You can also drag over the wave to choose another stretch.	Deux mesures choisies : dites en dessous quelle partie c'est. Vous pouvez aussi glisser sur l'onde pour choisir un autre passage.	Elegidos dos compases: diga abajo qué parte es. También puede arrastrar sobre la onda para elegir otro tramo.
+Pode abrir a página no navegador, copiar a cifra e colá-la aqui:	You can open the page in the browser, copy the chart and paste it here:	Vous pouvez ouvrir la page dans le navigateur, copier la grille et la coller ici :	Puede abrir la página en el navegador, copiar los acordes y pegarlos aquí:
+Palco — a ler a cifra (esta janela fecha sozinha)	Palco — reading the chart (this window closes by itself)	Palco — lecture de la grille (cette fenêtre se ferme toute seule)	Palco — leyendo los acordes (esta ventana se cierra sola)
+Abrir a página	Open the page	Ouvrir la page	Abrir la página
+Cole aqui a cifra copiada	Paste the copied chart here	Collez ici la grille copiée	Pegue aquí los acordes copiados
+Ver a música	See the song	Voir le morceau	Ver la canción
+Todos os ficheiros	All files	Tous les fichiers	Todos los archivos
+PDF e imagens	PDF and images	PDF et images	PDF e imágenes
+Músicas, PDF e imagens	Songs, PDF and images	Morceaux, PDF et images	Canciones, PDF e imágenes
+Ecrã inteiro	Full screen	Plein écran	Pantalla completa
+O PDF abriu noutro programa: imprima a partir daí	The PDF opened in another program: print it from there	Le PDF s'est ouvert dans un autre programme : imprimez-le de là	El PDF se abrió en otro programa: imprímalo desde ahí
+Por cabo USB: ligue o tablet ao computador e, no mesmo ecrã do tablet, toque em «Ligar o cabo USB».	Over a USB cable: connect the tablet to the computer and, on the same tablet screen, tap «Turn on the USB cable».	Par câble USB : reliez la tablette à l'ordinateur et, sur le même écran de la tablette, touchez «Activer le câble USB».	Por cable USB: conecte la tableta al ordenador y, en la misma pantalla de la tableta, toque «Activar el cable USB».
+Cabo USB ligado: escolha o computador marcado «cabo USB».	USB cable on: choose the computer marked «USB cable».	Câble USB actif : choisissez l'ordinateur marqué «câble USB».	Cable USB activo: elija el ordenador marcado «cable USB».
+Sem WiFi? Ligue o cabo USB ao computador, toque no botão e active «Ligação USB» (ou «Tethering USB»). Depois volte aqui.	No WiFi? Plug the USB cable into the computer, tap the button and turn on «USB tethering». Then come back here.	Pas de WiFi ? Branchez le câble USB à l'ordinateur, touchez le bouton et activez «Partage de connexion USB». Puis revenez ici.	¿Sin WiFi? Conecte el cable USB al ordenador, toque el botón y active «Compartir por USB». Después vuelva aquí.
+Ligar o cabo USB	Turn on the USB cable	Activer le câble USB	Activar el cable USB
+cabo USB	USB cable	câble USB	cable USB
+Só a letra (sem acordes)	Lyrics only (no chords)	Paroles seules (sans accords)	Solo la letra (sin acordes)
+Nova música só com a letra (sem acordes)	New song with lyrics only (no chords)	Nouvelle chanson avec les paroles seules (sans accords)	Nueva canción solo con la letra (sin acordes)
+Artista (opcional)	Artist (optional)	Artiste (facultatif)	Artista (opcional)
+Procurar letra online	Search lyrics online	Chercher les paroles en ligne	Buscar la letra en línea
+A procurar a letra na internet…	Searching for the lyrics online…	Recherche des paroles sur Internet…	Buscando la letra en internet…
+Não encontrei a letra desta música na internet. Corrija o título e o artista e procure outra vez, ou cole a letra.	I couldn't find this song's lyrics online. Correct the title and artist and search again, or paste the lyrics.	Je n'ai pas trouvé les paroles de cette chanson sur Internet. Corrigez le titre et l'artiste et cherchez à nouveau, ou collez les paroles.	No encontré la letra de esta canción en internet. Corrija el título y el artista y busque otra vez, o pegue la letra.
+Escolha a música certa para usar a letra dela:	Choose the right song to use its lyrics:	Choisissez la bonne chanson pour utiliser ses paroles :	Elija la canción correcta para usar su letra:
+Outras letras encontradas:	Other lyrics found:	Autres paroles trouvées :	Otras letras encontradas:
+Não foi possível procurar a letra: {e}	Could not search for the lyrics: {e}	Impossible de chercher les paroles : {e}	No se pudo buscar la letra: {e}
+escreva primeiro o título da música	write the song title first	écrivez d'abord le titre de la chanson	escriba primero el título de la canción
+Escreva ou cole só as palavras, sem acordes: uma linha por verso e uma linha em branco entre as partes. Pode pôr o nome da parte por cima, ex.: «Refrão:».	Write or paste just the words, without chords: one line per verse line and a blank line between parts. You can put the part's name above it, e.g. "Chorus:".	Écrivez ou collez seulement les paroles, sans accords : une ligne par vers et une ligne vide entre les parties. Vous pouvez mettre le nom de la partie au-dessus, ex. : « Refrain : ».	Escriba o pegue solo las palabras, sin acordes: una línea por verso y una línea en blanco entre las partes. Puede poner el nombre de la parte encima, ej.: «Estribillo:».
+Escreva o título da música	Write the song title	Écrivez le titre de la chanson	Escriba el título de la canción
+Escreva ou cole a letra	Write or paste the lyrics	Écrivez ou collez les paroles	Escriba o pegue la letra
+Encontrei a letra na internet. Confira-a; se não estiver certa, apague-a e a app escreve a letra de ouvido.	I found the lyrics online. Check them; if they're wrong, delete them and the app writes the lyrics by ear.	J'ai trouvé les paroles sur Internet. Vérifiez-les ; si elles sont fausses, effacez-les et l'app écrira les paroles à l'oreille.	Encontré la letra en internet. Revísela; si no es correcta, bórrela y la app escribe la letra de oído.
+Letra (encontrada na internet)	Lyrics (found online)	Paroles (trouvées sur Internet)	Letra (encontrada en internet)
+O ficheiro abre quando fechar o Estúdio. Crie antes a música, se a quiser guardar.	The file opens when you close the Studio. Create the song first if you want to keep it.	Le fichier s'ouvrira à la fermeture du Studio. Créez d'abord la chanson si vous voulez la garder.	El archivo se abre al cerrar el Estudio. Cree antes la canción si quiere conservarla.
+Não consegui guardar a biblioteca: {e}. Se fechar agora, perde as últimas alterações. Para sair mesmo assim, feche outra vez.	Could not save the library: {e}. If you close now, the latest changes are lost. To leave anyway, close again.	Impossible d'enregistrer la bibliothèque : {e}. Si vous fermez maintenant, les dernières modifications sont perdues. Pour quitter quand même, fermez à nouveau.	No se pudo guardar la biblioteca: {e}. Si cierra ahora, se pierden los últimos cambios. Para salir de todos modos, cierre otra vez.
+(por arranjar)	(still to get)	(à trouver)	(pendiente)
+A app fechou enquanto escrevia "{title}". O que estava escrito foi guardado.	The app closed while you were writing "{title}". What was written has been saved.	L'app s'est fermée pendant que vous écriviez « {title} ». Ce qui était écrit a été enregistré.	La app se cerró mientras escribía «{title}». Lo que estaba escrito se guardó.
+Apagar?	Delete?	Supprimer ?	¿Borrar?
+Também pode tocar no lado esquerdo ou direito da página para recuar ou avançar, e no meio para ecrã inteiro.	You can also tap the left or right side of the page to go back or forward, and the middle for full screen.	Vous pouvez aussi toucher le côté gauche ou droit de la page pour reculer ou avancer, et le milieu pour le plein écran.	También puede tocar el lado izquierdo o derecho de la página para retroceder o avanzar, y el centro para pantalla completa.
+Precisa de um ecrã mais largo do que este. No modo Palco, a seguinte aparece sempre em baixo.	It needs a wider screen than this one. In Stage mode, the next one always shows at the bottom.	Il faut un écran plus large que celui-ci. En mode Scène, la suivante s'affiche toujours en bas.	Necesita una pantalla más ancha que esta. En el modo Escenario, la siguiente aparece siempre abajo.
+Esta música tem o seu próprio tamanho ({own}%): mude-o na lupa da barra de cima.	This song has its own size ({own}%): change it with the magnifier in the top bar.	Cette chanson a sa propre taille ({own} %) : changez-la avec la loupe de la barre du haut.	Esta canción tiene su propio tamaño ({own}%): cámbielo con la lupa de la barra superior.
+Dó	Do	Do	Do
+Ré	Re	Ré	Re
+Fá	Fa	Fa	Fa
+Lá	La	La	La
+Tudo o que está na pasta já estava na biblioteca	Everything in the folder was already in the library	Tout ce qui est dans le dossier était déjà dans la bibliothèque	Todo lo que hay en la carpeta ya estaba en la biblioteca
+O desenho fica na cifra, não na partitura	The drawing goes on the chord chart, not on the sheet music	Le dessin se fait sur la grille d'accords, pas sur la partition	El dibujo queda en el cifrado, no en la partitura
+a saída de som desligou-se	the sound output was disconnected	la sortie audio s'est déconnectée	la salida de sonido se desconectó
+A gravação parou ({e}); guardei {} nos ficheiros da música	The recording stopped ({e}); {} were saved in the song's files	L'enregistrement s'est arrêté ({e}) ; {} gardées dans les fichiers de la chanson	La grabación se detuvo ({e}); {} quedaron guardados en los archivos de la canción
+O microfone não dá som nenhum: autorize o Palco nas definições de privacidade do sistema	The microphone gives no sound at all: allow Palco in the system's privacy settings	Le micro ne donne aucun son : autorisez Palco dans les réglages de confidentialité du système	El micrófono no da ningún sonido: autorice a Palco en los ajustes de privacidad del sistema
+o servidor não respondeu: confirme a rede e o endereço ({e})	the server did not answer: check the network and the address ({e})	le serveur n'a pas répondu : vérifiez le réseau et l'adresse ({e})	el servidor no respondió: compruebe la red y la dirección ({e})
+o servidor mudou de endereço para {}: escreva esse	the server has moved to {}: type that address	le serveur a changé d'adresse pour {} : écrivez celle-ci	el servidor cambió de dirección a {}: escriba esa
+o utilizador ou a palavra-passe não estão certos	the user name or the password is not right	le nom d'utilisateur ou le mot de passe est incorrect	el usuario o la contraseña no son correctos
+sem permissão para escrever ou ler nesta pasta	no permission to write or read in this folder	pas la permission d'écrire ou de lire dans ce dossier	sin permiso para escribir o leer en esta carpeta
+a pasta não existe no servidor: confirme o endereço	the folder is not on the server: check the address	le dossier n'existe pas sur le serveur : vérifiez l'adresse	la carpeta no existe en el servidor: compruebe la dirección
+este endereço não é uma pasta WebDAV	this address is not a WebDAV folder	cette adresse n'est pas un dossier WebDAV	esta dirección no es una carpeta WebDAV
+não há espaço no servidor	there is no space on the server	il n'y a plus de place sur le serveur	no hay espacio en el servidor
+o servidor está com problemas ({code}): tente mais tarde	the server has a problem ({code}): try later	le serveur a un problème ({code}) : réessayez plus tard	el servidor tiene un problema ({code}): inténtelo más tarde
+o servidor recusou ({code})	the server refused ({code})	le serveur a refusé ({code})	el servidor lo rechazó ({code})
+o endereço não é válido: deve começar por https://	the address is not valid: it should start with https://	l'adresse n'est pas valide : elle doit commencer par https://	la dirección no es válida: debe empezar por https://
+A pasta não existia no servidor e foi criada.	The folder was not on the server and was created.	Le dossier n'existait pas sur le serveur et a été créé.	La carpeta no existía en el servidor y se creó.
+O líder deixou de responder. A ligar outra vez a {}…	The leader stopped answering. Connecting again to {}…	Le meneur ne répond plus. Nouvelle connexion à {}…	El líder dejó de responder. Conectando otra vez a {}…
+Toque ou clique para ecrã inteiro	Tap or click for full screen	Touchez ou cliquez pour le plein écran	Toque o haga clic para pantalla completa
+a gravação é curta demais: são precisos pelo menos {} segundos	the recording is too short: at least {} seconds are needed	l'enregistrement est trop court : il faut au moins {} secondes	la grabación es demasiado corta: hacen falta al menos {} segundos
+Este ficheiro está cortado: tem {has} dos {all} que devia ter. Só essa parte foi analisada.	This file is cut short: it has {has} of the {all} it should have. Only that part was analysed.	Ce fichier est coupé : il contient {has} sur les {all} prévues. Seule cette partie a été analysée.	Este archivo está cortado: tiene {has} de los {all} que debería tener. Solo se analizó esa parte.
+Notas novas em {n} música(s)	New notes in {n} song(s)	Nouvelles notes dans {n} chanson(s)	Notas nuevas en {n} canción(es)
+{name} é uma cópia de segurança do Palco. Para a trazer de volta: Restaurar › de um ficheiro.	{name} is a Palco backup. To bring it back: Restore › from a file.	{name} est une sauvegarde de Palco. Pour la récupérer : Restaurer › depuis un fichier.	{name} es una copia de seguridad de Palco. Para recuperarla: Restaurar › desde un archivo.
+Enviar as mensagens MIDI das músicas	Send the songs' MIDI messages	Envoyer les messages MIDI des chansons	Enviar los mensajes MIDI de las canciones
+Incluir mensagens de sistema (SysEx)	Include system messages (SysEx)	Inclure les messages système (SysEx)	Incluir mensajes de sistema (SysEx)
+Esta música tem mensagens MIDI. Para as enviar, ligue-as em Utilitários › MIDI.	This song has MIDI messages. To send them, turn them on in Utilities › MIDI.	Cette chanson a des messages MIDI. Pour les envoyer, activez-les dans Utilitaires › MIDI.	Esta canción tiene mensajes MIDI. Para enviarlos, actívelos en Utilidades › MIDI.
+O PDF ficou incompleto.	The PDF is incomplete.	Le PDF est incomplet.	El PDF quedó incompleto.
+Ficheiros de partitura em falta ou ilegíveis: {}	Sheet music files missing or unreadable: {}	Fichiers de partition manquants ou illisibles : {}	Archivos de partitura que faltan o no se pueden leer: {}
+Páginas que não foi possível desenhar: {}	Pages that could not be drawn: {}	Pages impossibles à dessiner : {}	Páginas que no se pudieron dibujar: {}
+Páginas a mais: {} (o máximo são {} páginas de partitura)	Pages too many: {} (the most is {} pages of sheet music)	Pages en trop : {} (le maximum est de {} pages de partition)	Páginas de más: {} (el máximo son {} páginas de partitura)
+{n} ficheiro(s) do pacote ficaram por ler: são demasiado grandes	{n} file(s) of the package were not read: they are too large	{n} fichier(s) du paquet n'ont pas été lus : ils sont trop volumineux	{n} archivo(s) del paquete quedaron sin leer: son demasiado grandes
+são {n} páginas e uma imagem leva até {most}: use o PDF	there are {n} pages and a picture takes up to {most}: use the PDF	il y a {n} pages et une image en contient {most} au plus : utilisez le PDF	son {n} páginas y una imagen admite hasta {most}: use el PDF
+a gravação é longa demais: no máximo {} minutos	the recording is too long: at most {} minutes	l'enregistrement est trop long : {} minutes au maximum	la grabación es demasiado larga: {} minutos como máximo
+o servidor manda para outro ({}): só o use se o conhece	the server sends to another one ({}): use it only if you know it	le serveur renvoie vers un autre ({}) : ne l'utilisez que si vous le connaissez	el servidor envía a otro ({}): úselo solo si lo conoce
+o servidor mudou a pasta de sítio: confirme o endereço na página dele	the server has moved the folder: check the address on its page	le serveur a déplacé le dossier : vérifiez l'adresse sur sa page	el servidor movió la carpeta: compruebe la dirección en su página
+O ficheiro não foi lido até ao fim: confirme as músicas e os alinhamentos	The file was not read to its end: check the songs and the sets	Le fichier n'a pas été lu jusqu'au bout : vérifiez les chansons et les listes	El archivo no se leyó hasta el final: compruebe las canciones y los repertorios
+Não consegui guardar o rascunho: {e}	Could not save the draft: {e}	Impossible d’enregistrer le brouillon : {e}	No se pudo guardar el borrador: {e}
+Não consegui guardar as permissões e o acesso à nuvem: {e}	Could not save permissions and cloud access: {e}	Impossible d’enregistrer les autorisations et l’accès au cloud : {e}	No se pudieron guardar los permisos y el acceso a la nube: {e}
+Não consegui remover o rascunho: {e}	Could not remove the draft: {e}	Impossible de supprimer le brouillon : {e}	No se pudo eliminar el borrador: {e}
+A música está vazia. Para sair sem guardar, toque em "Cancelar".	The song is empty. To leave without saving, tap "Cancel".	La chanson est vide. Pour quitter sans enregistrer, touchez « Annuler ».	La canción está vacía. Para salir sin guardar, toque «Cancelar».
+Não consegui guardar no disco: {e}. O texto ainda está na app, que volta a tentar. Liberte espaço antes de a fechar.	Could not save to the disk: {e}. The text is still in the app, which will try again. Free some space before closing it.	Impossible d’enregistrer sur le disque : {e}. Le texte est encore dans l’application, qui va réessayer. Libérez de l’espace avant de la fermer.	No se pudo guardar en el disco: {e}. El texto sigue en la app, que lo volverá a intentar. Libere espacio antes de cerrarla.
+Não consegui confirmar que este é o único Palco aberto ({e}). Pode ver as músicas, mas nada do que fizer agora será guardado.	Could not confirm that this is the only Palco open ({e}). You can see the songs, but nothing you do now will be saved.	Impossible de confirmer que c’est le seul Palco ouvert ({e}). Vous pouvez voir les chansons, mais rien de ce que vous faites maintenant ne sera enregistré.	No se pudo confirmar que este es el único Palco abierto ({e}). Puede ver las canciones, pero nada de lo que haga ahora se guardará.
+Nada do que fizer agora é guardado, por isso também não se sincroniza.	Nothing you do now is saved, so nothing is synced either.	Rien de ce que vous faites maintenant n’est enregistré, donc rien n’est synchronisé non plus.	Nada de lo que haga ahora se guarda, así que tampoco se sincroniza.
+A alteração só dura até fechar a app: nada está a ser guardado.	This change lasts until you close the app: nothing is being saved.	Cette modification dure jusqu’à la fermeture de l’application : rien n’est enregistré.	Este cambio dura hasta cerrar la app: no se está guardando nada.
+A gravação parou ({e}); o que há está em {}	The recording stopped ({e}); what there is was saved to {}	L’enregistrement s’est arrêté ({e}) ; ce qu’il y a est dans {}	La grabación se detuvo ({e}); lo que hay está en {}

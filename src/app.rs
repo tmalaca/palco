@@ -1,28 +1,64 @@
 //! The app's state and what every screen shares: opening songs, transposition, saving,
 //! keys and the frame loop. Each area of the screen has its own file in `app/`.
 
+mod accidentals;
+mod backup;
+mod band;
 mod bars;
+mod chordmove;
 mod connect;
+mod desk;
+mod draft;
+mod editor;
 mod extras;
+mod files;
 mod follower;
 mod glow;
-mod leader;
+mod history;
+mod importsets;
+mod keypick;
+mod keys;
 mod launch;
+mod leader;
+mod lyrics_only;
 mod media;
+mod metronome;
+mod midi;
+mod nets;
 mod panels;
+mod pcsync;
 mod present;
+mod printing;
 mod saving;
+mod setpick;
 mod songs;
 mod stage;
+#[cfg(feature = "studio")]
+mod studio;
 mod tools;
+mod turning;
 mod viewer;
 use bars::{PILL_H, PILL_W};
+use turning::Autoscroll;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_audio;
+#[cfg(test)]
+mod tests_devices;
+#[cfg(test)]
+mod tests_import;
+#[cfg(test)]
+mod tests_layout;
+#[cfg(test)]
+mod tests_library;
+#[cfg(test)]
+mod tests_reader;
 
 use crate::i18n::tr;
 use crate::library::{self, ChordPosition, Library, SongSet, SortBy};
 use crate::song::{self, Block, ChordOpts, Enharmonic, Meta, Parsed, Song};
+use crate::anim;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::Launch;
@@ -30,7 +66,7 @@ use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, Event, FontFamily, FontId, Frame, Id, Key, Layout, Margin, Order,
     Rect, RichText, ScrollArea, Sense, Shape, Stroke, Ui, UiBuilder, ViewportCommand,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Panel {
@@ -46,6 +82,8 @@ pub(crate) enum Panel {
     Messages,
     Editor,
     Import,
+    /// a new song with only its words
+    LyricsOnly,
     ConfirmDelete(u64),
     About,
     Tuner,
@@ -64,6 +102,8 @@ pub(crate) enum Panel {
     Midi,
     /// copy of the library on a WebDAV server (Nextcloud...)
     Cloud,
+    /// computer and tablet: same library over the WiFi, and control
+    Sync,
     /// find and replace in every song
     Replace,
     /// songs played, most first (CCLI report)
@@ -72,12 +112,21 @@ pub(crate) enum Panel {
     Profiles,
     /// after a file with several songs: make a set of them, in the file's order?
     PdfSet,
+    /// after a file with several sets: which to keep?
+    ImportSets,
 }
 
 pub(crate) struct Metronome {
     running: bool,
     bpm: f32,
+    /// when its bar count began, for `metro_phase`; it moves so that a new tempo goes on from the beat it is in
     start: f64,
+    /// the tempo `start` is counted in
+    paced: f32,
+    /// the frame before this one: a new tempo counts from there
+    last: f64,
+    /// when it was switched on or off
+    since: f64,
     taps: Vec<f64>,
     beats_per_bar: u32,
     epoch: u64,
@@ -120,20 +169,18 @@ impl LibFilter {
     }
 }
 
-pub(crate) struct Autoscroll {
-    running: bool,
-    start: f64,
-    from: f32,
-    duration: u32,
-    delay: f32,
-}
+/// How long (s) a silent audio output stays open after its last sound.
+pub(crate) const SOUND_TAIL: f64 = 3.0;
 
 /// The backup made every week, or by hand, in the export folder.
 pub(crate) const BACKUP_FILE: &str = "palco-copia-de-seguranca.json";
 
 pub struct PalcoApp {
+    desk: desk::Desk,
     lib: Library,
     data_file: Option<PathBuf>,
+    /// there is a library on the disk that this one may not be written to
+    look_only: bool,
     login_file: Option<PathBuf>,
     export_dir: Option<PathBuf>,
     dirty: bool,
@@ -153,9 +200,18 @@ pub struct PalcoApp {
     set_view: Option<usize>,
     new_set_name: String,
     editor_text: String,
+    /// the editor shows the chords as boxes to drag instead of the text
+    editor_drag: bool,
+    /// the editor's text with the chords above the words
+    editor_above: editor::Above,
+    /// undo and redo in the song editor
+    editor_hist: history::History<String>,
+    /// where the box of keys opened from the song's header is
+    key_pick: Option<egui::Pos2>,
     /// song in the editor: id, uid and its text when editing began (none: a new song)
     editor_song: Option<(u64, String, String)>,
     import_text: String,
+    words_new: lyrics_only::LyricsDraft,
     import_convert: bool,
     message_text: String,
     recent_messages: Vec<String>,
@@ -165,6 +221,17 @@ pub struct PalcoApp {
     auto: Autoscroll,
     scroll_offset: f32,
     set_scroll: Option<f32>,
+    /// where eased scrolling is heading
+    scroll_to: Option<f32>,
+    /// song, page and frame last drawn, to notice a page turn
+    page_shown: Option<(u64, usize, u64)>,
+    /// page turn under way: start, direction, page leaving (same song), part already done by the finger
+    page_slide: Option<(f64, f32, Option<usize>, f32)>,
+    page_dir: f32,
+    /// how far the finger is pulling the page sideways
+    drag_x: f32,
+    /// song details already read, by id, with a hash of the text they came from
+    metas: std::cell::RefCell<std::collections::HashMap<u64, (u64, Meta)>>,
     content_h: f32,
     view_h: f32,
     sections_y: Vec<(String, f32, f32)>,
@@ -176,27 +243,28 @@ pub struct PalcoApp {
     shot_requested: bool,
     /// Metronome sound (opened the first time the metronome starts).
     sound: Option<crate::audio::MetronomeOut>,
-    sound_failed: bool,
-    sound_on: bool,
-    metro_gain: f32,
-    metro_pan: f32,
+    /// when the tone generator was last sounding
+    tone_last: f64,
     tuner: Option<crate::audio::TunerIn>,
     tuner_error: Option<String>,
     tuner_smooth: crate::audio::TunerSmoother,
     tuner_last_poll: f64,
     tuner_flats: bool,
     shot_mode: bool,
+    /// first start: the language window is open
+    ask_language: bool,
     chord_lookup: String,
     tone: Option<crate::audio::ToneOut>,
     tone_on: bool,
     tone_midi: i32,
-    tone_gain: f32,
     tone_error: Option<String>,
     history_tab: usize,
-    confirm_clear_history: bool,
-    flow_song: Option<u64>,
+    draft_kept: draft::Kept,
+    flow_song: Option<(u64, String)>,
     flow_text: String,
     drawing: bool,
+    /// where in the song drawing starts: section (none: the whole song) and part of it, or points
+    draw_from: Option<(Option<usize>, f32)>,
     pen_color: usize,
     pen_width: usize,
     pen_stroke: Option<song::PenStroke>,
@@ -204,8 +272,15 @@ pub struct PalcoApp {
     web_url: String,
     web_job: Option<crate::webimport::Job>,
     web_status: String,
+    /// the page being imported (address, title, artist); kept when the import
+    /// fails, to offer the way by hand
+    web_page: Option<(String, String, String)>,
+    web_failed: bool,
+    web_paste: String,
     web_hits: Vec<crate::webimport::SearchHit>,
     web_preview: String,
+    /// the song being fetched was tapped in the results: save it at once
+    web_one_tap: bool,
     /// Where the current touch started (for left/right swipes between songs).
     swipe_origin: Option<egui::Pos2>,
     swipe_last: Option<egui::Pos2>,
@@ -219,6 +294,8 @@ pub struct PalcoApp {
     ime_on: bool,
     /// Set/folder screen: picking songs to add, and its search text.
     set_pick: bool,
+    /// While picking songs for a set: only those of this folder.
+    pick_folder: Option<String>,
     set_search: String,
     /// Order of a set before "Ordenar"/"Baralhar", so it can be undone.
     set_undo: Option<(usize, Vec<u64>)>,
@@ -228,35 +305,53 @@ pub struct PalcoApp {
     lib_filter: Option<LibFilter>,
     /// Set left for a request: (set, position) to go back to.
     paused_set: Option<(usize, usize)>,
+    /// sets just brought in from a file (uid), and whether each is kept
+    import_sets: Vec<(String, bool)>,
     pub(crate) sheet: media::SheetState,
-    picks: std::collections::HashMap<i64, media::PickFor>,
+    picks: std::collections::HashMap<i64, files::PickFor>,
+    /// a backup file picked to restore, waiting for the person's "Restore"
+    pending_restore: Option<backup::PendingRestore>,
     /// the view-mode menu under its top-bar button: open, and where the button is
     view_menu: Option<Rect>,
     /// the text-size (magnifier) menu, under its button
     zoom_menu: Option<Rect>,
     /// the typeface in use (classic or not), to change it when the setting does
     fonts_classic: Option<bool>,
+    /// Estúdio IA (computer)
+    #[cfg(feature = "studio")]
+    studio: studio::StudioState,
     next_token: i64,
-    desktop_pick: Option<media::PickFor>,
+    desktop_pick: Option<files::PickFor>,
+    /// A computer's "open file" window that is open now, and where its answer arrives.
+    picking: Option<(files::PickFor, std::sync::mpsc::Receiver<Vec<PathBuf>>)>,
+    /// computer: the "save as" window that is open (None in the answer: closed without saving)
+    saving: Option<std::sync::mpsc::Receiver<Option<Result<PathBuf, String>>>>,
+    /// a PDF or picture being made to save or print
+    printing: Option<printing::Printing>,
+    /// Files to open: double-clicked, or given to a second Palco (see single.rs).
+    to_open: Vec<PathBuf>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    handed: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    /// The screen is being kept on.
+    awake: bool,
+    /// F11 made the window fill the screen.
+    window_full: bool,
     /// songs just read from files with several songs, and the name offered for their set
     pdf_set: Option<(Vec<u64>, String)>,
     pick_path: String,
     player: Option<crate::player::Player>,
-    player_failed: bool,
-    track_gain: f32,
-    pad_gain: f32,
     /// drum groove chosen by hand (None = from the time signature)
     drum_style: Option<usize>,
-    drum_gain: f32,
-    /// microphone recording in progress, and the song it belongs to
+    /// microphone recording in progress, and the song it belongs to (its uid)
     recorder: Option<crate::audio::Recorder>,
-    rec_song: Option<u64>,
+    rec_song: Option<String>,
     link_input: String,
     battery: Option<u8>,
     battery_at: Option<std::time::Instant>,
     /// where attached files are kept
     files_dir: Option<PathBuf>,
     pub(crate) conn: connect::ConnState,
+    pub(crate) sync: pcsync::SyncState,
     pub(crate) present: present::PresentState,
     pub(crate) tools: tools::ToolsState,
     /// Tag being typed in the star (organizer) panel.
@@ -322,22 +417,12 @@ impl PalcoApp {
     /// Go back to the set left by `pause_set`.
     fn resume_set(&mut self, now: f64) {
         if let Some((si, pos)) = self.paused_set.take() {
+            // (what was the last song may have been taken out)
+            let pos = pos.min(self.lib.sets.get(si).map_or(0, |s| s.songs.len()).saturating_sub(1));
             if let Some(id) = self.lib.sets.get(si).and_then(|s| s.songs.get(pos)).copied() {
                 self.active_set = Some(si);
                 self.set_pos = pos;
                 self.open_song(id, now);
-            }
-        }
-    }
-
-    /// After a set was reordered, keep the song being played selected.
-    fn follow_set_pos(&mut self, si: usize, old: &[u64]) {
-        if self.active_set != Some(si) {
-            return;
-        }
-        if let Some(id) = old.get(self.set_pos) {
-            if let Some(p) = self.lib.sets[si].songs.iter().position(|x| x == id) {
-                self.set_pos = p;
             }
         }
     }
@@ -347,11 +432,19 @@ impl PalcoApp {
     }
 
     fn open_song(&mut self, id: u64, now: f64) {
+        if self.desk.mode == desk::Mode::Home { self.desk.mode=desk::Mode::Read; }
+        self.show_song(id, now);
+    }
+
+    /// The song of the screen, or of the one behind the home screen.
+    fn show_song(&mut self, id: u64, now: f64) {
         // coming back from the next song lands on this one's last page
         let back = self.page == usize::MAX;
         self.page = if back { usize::MAX - 1 } else { 0 };
         self.current = Some(id);
+        self.page_starts.clear();
         self.set_scroll = Some(0.0);
+        self.scroll_to = None;
         self.scroll_offset = 0.0;
         self.selected_section = None;
         self.auto.running = false;
@@ -364,10 +457,6 @@ impl PalcoApp {
         }
         if let Some(song) = self.lib.song(id) {
             let p = song::parse(&song.text);
-            if !self.metro.running {
-                self.metro.bpm = p.meta.tempo.unwrap_or(self.lib.settings.metronome_bpm);
-            }
-            self.metro.beats_per_bar = p.meta.time.map(|t| t.0).unwrap_or(4).clamp(1, 16);
             self.auto.duration = p.meta.duration.unwrap_or(self.lib.settings.default_duration);
             if p.meta.duration.is_none() && self.lib.settings.autoscroll_track {
                 if let Some(path) = song.files.iter().find(|f| f.kind == crate::sheet::FileKind::Audio).map(|f| f.path.clone()) {
@@ -383,40 +472,53 @@ impl PalcoApp {
         if auto > 0.0 && now > 0.0 {
             self.start_autoscroll(now, auto);
         }
+        if let Some(meta) = self.lib.song(id).map(|s| self.meta_of(s)) {
+            self.metronome_for(&meta, now);
+        }
         self.on_song_opened(id, now);
     }
 
-    fn start_autoscroll(&mut self, now: f64, delay: f32) {
-        if self.auto.duration == 0 {
-            return;
+    /// A song's details, read again only when its text changed.
+    fn meta_of(&self, s: &Song) -> Meta {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        s.text.hash(&mut h);
+        let h = h.finish();
+        let mut metas = self.metas.borrow_mut();
+        match metas.get(&s.id) {
+            Some((k, m)) if *k == h => m.clone(),
+            _ => {
+                let m = song::parse(&s.text).meta;
+                metas.insert(s.id, (h, m.clone()));
+                m
+            }
         }
-        self.auto.running = true;
-        self.auto.start = now;
-        self.auto.delay = delay;
-        self.auto.from = self.scroll_offset;
+    }
+
+    fn groups(&self) -> crate::groups::Groups {
+        self.lib.groups_by(|s| self.meta_of(s))
     }
 
     /// Library in menu order.
     fn sorted_ids(&self) -> Vec<(u64, Meta, bool)> {
-        let mut v: Vec<(u64, Meta, bool)> = self.lib.songs.iter().map(|s| (s.id, song::parse(&s.text).meta, s.favorite)).collect();
+        let mut v: Vec<(u64, Meta, bool)> = self.lib.songs.iter().map(|s| (s.id, self.meta_of(s), s.favorite)).collect();
         match self.s().sort_by {
-            SortBy::Title => v.sort_by_key(|a| self.lib.sort_title(&a.1.title)),
-            SortBy::Artist => v.sort_by_key(|a| (a.1.artist.to_lowercase(), self.lib.sort_title(&a.1.title))),
-            SortBy::Key => v.sort_by_key(|a| (a.1.key.clone().unwrap_or_default(), self.lib.sort_title(&a.1.title))),
+            SortBy::Title => v.sort_by_cached_key(|a| self.lib.sort_title(&a.1.title)),
+            SortBy::Artist => v.sort_by_cached_key(|a| (crate::concert::fold(&a.1.artist), self.lib.sort_title(&a.1.title))),
+            SortBy::Key => v.sort_by_cached_key(|a| (a.1.key.clone().unwrap_or_default(), self.lib.sort_title(&a.1.title))),
         }
         v
     }
 
     fn step_song(&mut self, dir: i32, now: f64) {
+        self.page_dir = if dir < 0 { -1.0 } else { 1.0 };
+        self.desk.exit = false;
         if let Some(si) = self.active_set {
             if let Some(set) = self.lib.sets.get(si) {
-                if set.songs.is_empty() {
-                    return;
-                }
-                let np = (self.set_pos as i32 + dir).clamp(0, set.songs.len() as i32 - 1) as usize;
-                if np != self.set_pos || self.current != Some(set.songs[np]) {
-                    self.set_pos = np;
-                    let id = set.songs[np];
+                // before the first song and after the last one there is nowhere to go
+                if let Some(p) = self.place_in_set(dir) {
+                    let id = set.songs[p];
+                    self.set_pos = p;
                     self.open_song(id, now);
                 }
             }
@@ -439,8 +541,8 @@ impl PalcoApp {
         self.lib.sets.get(si)?.keys.contains_key(&id).then_some(si)
     }
 
-    /// Transposition of a song as played now: the set's own key if it has
-    /// one, else the song's.
+    /// Transposition of a song as played now: the band leader's while following,
+    /// else the set's own key if it has one, else the song's.
     pub(crate) fn song_transpose(&self, song: &Song) -> i32 {
         // following the band's leader: the leader's key, without touching the song or the set
         if let Some((_, text, shift)) = self.conn.lead_key.as_ref().filter(|k| k.0 == song.id) {
@@ -473,12 +575,17 @@ impl PalcoApp {
         self.dirty = true;
     }
 
+    /// The transposition on the screen: none while it is switched off, unless the key is
+    /// the band leader's.
+    pub(crate) fn shown_transpose(&self, song: &Song) -> i32 {
+        let led = self.conn.lead_key.as_ref().is_some_and(|k| k.0 == song.id);
+        if self.s().perform_transposition || led { self.song_transpose(song) } else { 0 }
+    }
+
     /// Semitones to shift the chords on screen, and the capo in use.
     fn display_shift(&self, song: &Song, meta: &Meta) -> (i32, i32) {
         let s = self.s();
-        let led = self.conn.lead_key.as_ref().is_some_and(|k| k.0 == song.id);
-        let mut shift = if s.perform_transposition || led { self.song_transpose(song) } else { 0 };
-        shift += s.instrument;
+        let mut shift = self.shown_transpose(song) + s.instrument;
         let capo = meta.capo.unwrap_or(0);
         let mut capo_used = 0;
         if s.capo_enabled && capo > 0 {
@@ -516,41 +623,6 @@ impl PalcoApp {
         }
     }
 
-    fn metro_state(&self, now: f64) -> Option<(u32, bool)> {
-        self.metro_phase(now).map(|(beat, phase)| (beat, phase < 1.0 / self.s().blink_divisor.max(1.0)))
-    }
-
-    fn toggle_metronome(&mut self, now: f64) {
-        self.metro.running = !self.metro.running;
-        self.metro.start = now;
-        self.metro.epoch += 1;
-        if self.metro.running && self.sound.is_none() && !self.sound_failed && !self.shot_mode {
-            match crate::audio::MetronomeOut::open() {
-                Ok(o) => self.sound = Some(o),
-                Err(e) => {
-                    self.sound_failed = true;
-                    self.toast(crate::tf!("Metrónomo sem som: {e}"), now);
-                }
-            }
-        }
-        self.sync_sound();
-    }
-
-    /// Hand the current metronome settings to the audio callback.
-    fn sync_sound(&self) {
-        if let Some(o) = &self.sound {
-            o.set(crate::audio::MetroParams {
-                running: self.metro.running && self.sound_on,
-                bpm: self.metro.bpm,
-                beats_per_bar: self.metro.beats_per_bar,
-                gain: self.metro_gain,
-                pan: self.metro_pan,
-                epoch: self.metro.epoch,
-                sound: self.lib.settings.metronome_sound,
-            });
-        }
-    }
-
     // ------------------------------------------------------------ menubar
 
     /// Something about the library file, over everything until dismissed.
@@ -578,14 +650,15 @@ impl PalcoApp {
                 self.flash = None;
             } else {
                 let screen = safe_rect(ctx);
-                egui::Area::new(Id::new("flash")).order(Order::Foreground).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
+                let area = egui::Area::new(Id::new("flash")).order(Order::Foreground).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
                     let g = ui.painter().layout(msg, crate::theme::title(44.0), MENUBAR_FG, screen.width() - 80.0);
                     let r = Rect::from_center_size(screen.center(), g.size() + vec2(48.0, 32.0));
                     ui.painter().rect_filled(r, CornerRadius::same(16), RAISED_BG);
                     ui.painter().rect_stroke(r, CornerRadius::same(16), Stroke::new(2.0_f32, APP_COLOR), egui::StrokeKind::Inside);
                     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
                 });
-                ctx.request_repaint();
+                anim::pop(ctx, area.response.layer_id, egui::Vec2::ZERO);
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.0) + 0.02));
             }
         }
         if let Some((msg, until)) = self.toast.clone() {
@@ -593,116 +666,26 @@ impl PalcoApp {
                 self.toast = None;
             } else {
                 let screen = safe_rect(ctx);
-                egui::Area::new(Id::new("toast")).order(Order::Tooltip).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
+                let area = egui::Area::new(Id::new("toast")).order(Order::Tooltip).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
                     let g = ui.painter().layout(msg, FontId::proportional(14.0), Color32::WHITE, screen.width() - 60.0);
                     let r = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 40.0 - if self.live_bar_visible() { LIVEBAR_H } else { 0.0 }), g.size() + vec2(28.0, 16.0));
                     ui.painter().rect_filled(r, CornerRadius::same(18), PRESSED);
                     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
                 });
-                ctx.request_repaint();
+                anim::pop(ctx, area.response.layer_id, vec2(0.0, 14.0));
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.0) + 0.02));
             }
         }
-        if self.full_screen {
-            let screen = safe_rect(ctx);
-            egui::Area::new(Id::new("fs_exit")).order(Order::Foreground).fixed_pos(pos2(screen.right() - 52.0, screen.top() + 8.0)).show(ctx, |ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(44.0, 32.0), Sense::click());
-                ui.painter().rect_filled(r, CornerRadius::same(8), RAISED_BG);
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, "×", FontId::proportional(16.0), Color32::WHITE);
-                if resp.clicked() {
-                    self.full_screen = false;
-                }
-            });
-        }
-    }
-
-    fn keyboard(&mut self, ctx: &egui::Context, now: f64) {
-        if ctx.wants_keyboard_input() || self.panel.is_some() {
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.panel = None;
-            }
-            return;
-        }
-        let page = self.view_h * self.s().scroll_percentage;
-        let (down, up, next, prev, home, end, m, a, esc) = ctx.input(|i| {
-            (
-                i.key_pressed(Key::PageDown) || i.key_pressed(Key::Space) || i.key_pressed(Key::ArrowDown),
-                i.key_pressed(Key::PageUp) || i.key_pressed(Key::ArrowUp),
-                i.key_pressed(Key::ArrowRight),
-                i.key_pressed(Key::ArrowLeft),
-                i.key_pressed(Key::Home),
-                i.key_pressed(Key::End),
-                i.key_pressed(Key::M),
-                i.key_pressed(Key::A),
-                i.key_pressed(Key::Escape),
-            )
-        });
-        if self.page_mode_on() {
-            // pedals and keys turn pages; past the ends they change song
-            if down || next {
-                self.turn_page(1, now);
-            }
-            if up || prev {
-                self.turn_page(-1, now);
-            }
-            if home {
-                self.page = 0;
-            }
-            if end {
-                self.page = self.page_count.saturating_sub(1);
-            }
-            if m {
-                self.toggle_metronome(now);
-            }
-            if esc {
-                self.songs_open = false;
-                self.full_screen = false;
-            }
-            return;
-        }
-        if down {
-            let max = (self.content_h - self.view_h).max(0.0);
-            if self.scroll_offset >= max - 1.0 {
-                self.step_song(1, now);
-            } else {
-                self.set_scroll = Some(self.scroll_offset + page);
-            }
-        }
-        if up {
-            self.set_scroll = Some(self.scroll_offset - page);
-        }
-        if next {
-            self.step_song(1, now);
-        }
-        if prev {
-            self.step_song(-1, now);
-        }
-        if home {
-            self.set_scroll = Some(0.0);
-        }
-        if end {
-            self.set_scroll = Some(self.content_h);
-        }
-        if m {
-            self.toggle_metronome(now);
-        }
-        if a {
-            if self.auto.running {
-                self.auto.running = false;
-            } else {
-                self.start_autoscroll(now, 0.0);
-            }
-        }
-        if esc {
-            self.songs_open = false;
-            self.full_screen = false;
-        }
+        self.full_screen_exit(ctx);
     }
 
     fn handle_screenshot(&mut self, ctx: &egui::Context) {
         let Some(path) = self.screenshot.clone() else { return };
         self.frame_no += 1;
         ctx.request_repaint();
-        if self.frame_no >= 120 && !self.shot_requested {
+        // PALCO_SHOT_AT=frame: another moment, to catch a movement half way
+        let at = std::env::var("PALCO_SHOT_AT").ok().and_then(|f| f.parse().ok()).unwrap_or(120);
+        if self.frame_no >= at && !self.shot_requested {
             self.shot_requested = true;
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
         }
@@ -726,10 +709,23 @@ impl PalcoApp {
 }
 
 impl eframe::App for PalcoApp {
+    /// Only the window's size and place are remembered, not what was open or scrolled.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
+        // A frame drawn while Android resizes the surface is dropped and nobody asks for
+        // another: a still screen would stay black until touched.
+        #[cfg(target_os = "android")]
+        ctx.request_repaint_after(std::time::Duration::from_millis(500));
         crate::i18n::set_language(self.lib.settings.language);
         crate::motion::set_reduced(self.lib.settings.reduce_motion);
+        let fades = if self.lib.settings.reduce_motion { 0.0 } else { FADES };
+        if ctx.style().animation_time != fades {
+            ctx.style_mut(|s| s.animation_time = fades);
+        }
         if self.fonts_classic != Some(self.lib.settings.classic_font) {
             self.fonts_classic = Some(self.lib.settings.classic_font);
             crate::theme::set_fonts(ctx, self.lib.settings.classic_font);
@@ -740,8 +736,24 @@ impl eframe::App for PalcoApp {
             ctx.input_mut(|i| i.events.extend(typed));
         }
         self.inject_pending_text(ctx);
-        extras::LEFT_HANDED.store(self.lib.settings.left_handed, std::sync::atomic::Ordering::Relaxed);
-        self.keyboard(ctx, now);
+        extras::LEFT_HANDED.set(self.lib.settings.left_handed);
+        #[cfg(feature = "studio")]
+        let behind = self.studio.open;
+        #[cfg(not(feature = "studio"))]
+        let behind = false;
+        if (self.desk.mode!=desk::Mode::Home && !behind) || self.panel.is_some() {self.keyboard(ctx, now);}
+        while crate::ime::take_back() {
+            if !self.back(ctx, now) {
+                crate::ime::go_home();
+            }
+        }
+        self.metronome_tick(ctx, now);
+        self.sound_tick(ctx, now);
+        self.pcsync_tick(ctx, now);
+        if self.window_full && !self.full_screen {
+            self.window_full = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
         // Keep clear of the phone's/tablet's system bars.
         let screen = ctx.screen_rect();
         let safe = safe_rect(ctx);
@@ -751,29 +763,56 @@ impl eframe::App for PalcoApp {
                 panel.exact_height(h).show_separator_line(false).frame(Frame::NONE.fill(Color32::BLACK)).show(ctx, |_| {});
             }
         }
-        if !self.full_screen {
+        let mode=self.desk.mode;
+        let reading=mode==desk::Mode::Read;
+        if !self.full_screen && reading {
             self.menubar(ctx, now);
             self.view_menu_popup(ctx);
             self.zoom_menu_popup(ctx);
         }
+        self.keep_awake();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.open_files(ctx, now);
+        // Estúdio IA takes the whole window (computer)
+        #[cfg(feature = "studio")]
+        if self.studio.open {
+            self.studio_view(ctx, now);
+            self.panels(ctx, now);
+            self.overlays(ctx, now);
+            self.save_if_dirty(ctx, now);
+            self.handle_screenshot(ctx);
+            return;
+        }
+        // an audio file dropped on the window opens it in the Studio
+        #[cfg(feature = "studio")]
+        {
+            let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+            self.bring_in(&dropped, now);
+        }
         // pinch with two fingers (or Ctrl + wheel) on the song: text size
-        if self.current.is_some() && self.panel.is_none() && !self.songs_open && !self.drawing {
+        if reading && self.current.is_some() && self.panel.is_none() && !self.songs_open && !self.drawing {
             let z = ctx.input(|i| i.zoom_delta());
-            if (z - 1.0).abs() > 0.001 {
+            if z != 1.0 {
                 let now_scale = self.current_song().and_then(|s| s.zoom).unwrap_or(self.lib.settings.font_scale);
-                self.set_song_zoom(now_scale * z);
+                self.pinch_song_zoom(now_scale * z);
             }
         }
-        if self.live_bar_visible() {
+        if reading && self.live_bar_visible() {
             self.live_bar(ctx, now);
         }
-        self.poll_files(now);
+        self.poll_files(ctx, now);
         self.conn_tick(ctx, now);
         self.present_tick(ctx);
-        self.viewer(ctx, now);
-        self.floating_buttons(ctx, now);
-        self.track_bar(ctx, now);
-        self.present_bar(ctx);
+        if mode==desk::Mode::Home {
+            self.home(ctx,now);
+        } else {
+            if self.performance(){self.live_controls(ctx,now);}
+            let bottom=ctx.available_rect().bottom();
+            self.viewer(ctx, now);
+            self.track_bar(ctx, now, bottom);
+            if reading {self.floating_buttons(ctx, now);}
+        }
+        if !matches!(mode, desk::Mode::Home) { self.present_bar(ctx); }
         self.rec_bar(ctx, now);
         if self.songs_open {
             self.songs_menu(ctx, now);
@@ -792,17 +831,10 @@ impl eframe::App for PalcoApp {
         }
         self.sync_sound();
         self.tuner_tick(ctx, now);
-        self.tone_tick();
-        self.web_tick(ctx);
-        if self.metro.running {
-            // SongbookPro "Metronome timeout"
-            let limit = self.s().metronome_timeout;
-            if limit > 0 && now - self.metro.start > limit as f64 {
-                self.toggle_metronome(now);
-                self.toast(tr("Metrónomo parado (tempo limite)"), now);
-            }
-            ctx.request_repaint();
-        }
+        self.tone_tick(ctx, now);
+        self.web_tick(ctx, now);
+        self.key_popup(ctx);
+        self.language_question(ctx);
         self.save_if_dirty(ctx, now);
         self.handle_screenshot(ctx);
     }

@@ -6,9 +6,200 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.100.0 --profile minimal --component clippy && rustup default 1.100.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev mesa-vulkan-drivers
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy && rustup default 1.100.1
+      - name: Render the beta site at phone and desktop sizes
+        run: |
+          mkdir -p shots
+          for size in 390,844 1440,1080; do
+            google-chrome --headless --disable-gpu --no-first-run --hide-scrollbars --window-size="$size" --screenshot="shots/site-$size.png" "file://$PWD/site/index.html"
+          done
       - run: scripts/check.sh
+        env:
+          WGPU_BACKEND: vulkan
+          PALCO_SHOTS: shots
+      - name: Lint and test the Studio, which the plain build leaves out
+        run: |
+          sudo apt-get install -y cmake libclang-dev
+          cargo clippy --locked --all-targets --features studio -- -D warnings
+          cargo test --locked --lib --features studio studio
+          cargo test --locked --test smoke --features studio studio
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: screens
+          path: shots/*.png
+          retention-days: 7
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal; rustup default 1.100.1
+      - run: cargo build --release --locked --bin palco --features studio
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+          GGML_NATIVE: "OFF"
+      - run: Compress-Archive -Path target/release/palco.exe,LICENSE,README.md,packaging/THIRD-PARTY.txt,assets/fonts/*LICENSE* -DestinationPath Palco-Windows-x64.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows
+          path: Palco-Windows-x64.zip
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Android test image
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          # avdmanager and the emulator look in different folders unless told
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "system-images;android-34;google_apis;x86_64" "emulator"
+          echo no | avdmanager create avd --name test --device pixel_6 --package "system-images;android-34;google_apis;x86_64"
+          sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
+      - name: Build native libraries and test APKs
+        run: |
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export CC_x86_64_linux_android=x86_64-linux-android26-clang AR_x86_64_linux_android=llvm-ar
+          export CC_aarch64_linux_android=aarch64-linux-android26-clang AR_aarch64_linux_android=llvm-ar
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+          rustup target add x86_64-linux-android aarch64-linux-android
+          cargo build --locked --release --lib --target x86_64-linux-android --target aarch64-linux-android
+          scripts/apk.sh arm64-v8a
+          scripts/apk.sh x86_64
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/beta/Palco-arm64-v8a.apk | grep "native-code: 'arm64-v8a'"
+      - name: Boot Palco on an isolated emulator
+        timeout-minutes: 8
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-snapshot -no-boot-anim -memory 3072 -gpu swiftshader_indirect -no-metrics > emulator.log 2>&1 &
+          emulator=$!
+          trap 'timeout 30 adb logcat -d > logcat.txt || true; kill $emulator || true' EXIT
+          until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+            kill -0 $emulator || { cat emulator.log; exit 1; }
+            sleep 2
+          done
+          adb shell input keyevent 82
+          adb install dist/beta/Palco-x86_64.apk
+          # running is not enough: a black screen makes a picture of some 20 kB
+          drawn() {
+            for try in $(seq 15); do
+              sleep 2
+              # the system's own start screen is a picture too
+              windows=$(adb shell dumpsys window)
+              if grep -q "Splash Screen.*com.tmalaca.palco" <<< "$windows"; then continue; fi
+              if ! grep -q 'mCurrentFocus=.*com\.tmalaca\.palco/' <<< "$windows"; then continue; fi
+              adb exec-out screencap -p > "$1"
+              if [ "$(stat -c %s "$1")" -gt 60000 ]; then echo "$1 drawn on try $try"; return; fi
+            done
+            echo "$1 stayed empty"; return 1
+          }
+          adb shell am start -n com.tmalaca.palco/android.app.NativeActivity
+          adb shell cmd overlay enable com.android.internal.display.cutout.emulation.corner
+          drawn android.png
+          adb shell pidof com.tmalaca.palco
+          # A display change like the one that made the activity again, and hung its onDestroy.
+          sleep 4
+          drawn overlay.png
+          adb shell cmd overlay disable com.android.internal.display.cutout.emulation.corner
+          sleep 4
+          drawn restored.png
+          # Remove the task normally to exercise Activity destruction before a fresh launch.
+          task=$(adb shell am stack list | sed -n 's/.*taskId=\([0-9]*\).*com\.tmalaca\.palco.*/\1/p' | sed -n '1p')
+          test -n "$task"
+          adb shell am stack remove "$task"
+          sleep 4
+          adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
+          drawn reopen.png
+          # Destroyed before its first picture: the next start must not wait for that one.
+          for n in 1 2 3; do
+            adb shell am force-stop com.tmalaca.palco
+            adb shell am start -n com.tmalaca.palco/android.app.NativeActivity
+            task=$(adb shell am stack list | sed -n 's/.*taskId=\([0-9]*\).*com\.tmalaca\.palco.*/\1/p' | sed -n '1p')
+            test -n "$task"
+            adb shell am stack remove "$task"
+            adb shell am start -n com.tmalaca.palco/android.app.NativeActivity
+            drawn "early-$n.png"
+          done
+          for n in 1 2 3 4 5; do
+            adb shell am force-stop com.tmalaca.palco
+            adb shell am start -W -n com.tmalaca.palco/android.app.NativeActivity
+            drawn "restart-$n.png"
+          done
+          adb shell am force-stop com.tmalaca.palco
+          adb shell am start -W -a android.intent.action.VIEW -d palco://join/192.168.10.3 com.tmalaca.palco
+          drawn invitation.png
+          adb shell pidof com.tmalaca.palco
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: android-test
+          path: |
+            android.png
+            overlay.png
+            restored.png
+            reopen.png
+            early-*.png
+            restart-*.png
+            invitation.png
+            emulator.log
+            logcat.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android
+          path: dist/beta/Palco-arm64-v8a.apk
+          if-no-files-found: error
+
+  mac:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - run: cargo build --locked --release --bin palco --features studio && scripts/mac.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac
+          path: dist/beta/Palco-macOS-arm64.zip
+          if-no-files-found: error
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, windows, android, mac]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: '{windows,android,mac}'
+          merge-multiple: true
+      - name: Prepare a prerelease for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum Palco-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "Palco ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/$GITHUB_REF_NAME.md" Palco-* SHA256SUMS

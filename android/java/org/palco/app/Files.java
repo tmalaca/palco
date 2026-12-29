@@ -172,6 +172,22 @@ public class Files {
         });
     }
 
+    /** The system screen with the USB network switch ("USB tethering"). */
+    public static void usbSettings(final Activity a) {
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                String[] screens = {"android.settings.TETHER_SETTINGS", android.provider.Settings.ACTION_WIRELESS_SETTINGS, android.provider.Settings.ACTION_SETTINGS};
+                for (String s : screens) {
+                    try {
+                        a.startActivity(new Intent(s));
+                        return;
+                    } catch (Exception e) {
+                    }
+                }
+            }
+        });
+    }
+
     public static void shareText(final Activity a, final String subject, final String text) {
         a.runOnUiThread(new Runnable() {
             public void run() {

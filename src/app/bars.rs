@@ -19,6 +19,10 @@ impl PalcoApp {
             .show(ctx, |ui| {
                 let full = ui.max_rect();
                 let mut x = full.left() + 4.0;
+                let home=Rect::from_min_size(pos2(x,full.top()),vec2(40.,MENUBAR_H));
+                desk::mark(ui,home.shrink2(vec2(5.,6.)));
+                if ui.interact(home, Id::new("home"), Sense::click()).on_hover_text(tr("Início")).clicked(){self.go_home();}
+                x+=40.;
                 // Leading: Songs (with its label), Share, Video, Playback, Pedals
                 // room for the label in every language ("Songs", "Canciones"…)
                 let label_w = ui.fonts(|f| f.layout_no_wrap(tr("Músicas").to_string(), bold(16.0), Color32::WHITE).size().x);
@@ -69,7 +73,12 @@ impl PalcoApp {
                     }
                     x += 44.0;
                 }
+                // the clock keeps its place, before the buttons that are also in Utilities
+                let clock = |t: String, col: Color32| ui.painter().layout_no_wrap(t, FontId::proportional(if wide { 15.0 } else { 13.0 }), col);
+                let hour = chrono::Local::now().format("%H:%M").to_string();
+                let clock_w = if self.lib.settings.show_clock { clock(hour.clone(), MENUBAR_FG).size().x + 12.0 } else { 0.0 };
                 let mut leading = vec![(Icon::Share, Panel::Share), (Icon::Playback, Panel::Playback)];
+                if !wide { leading.remove(0); }
                 if wide {
                     leading.insert(1, (Icon::Video, Panel::Video));
                 }
@@ -78,12 +87,16 @@ impl PalcoApp {
                     leading.push((Icon::Pedals, Panel::Pedals));
                 }
                 for (icon, panel) in leading {
+                    if x + 96.0 + clock_w > full.right() { break; }
                     let r = Rect::from_min_size(pos2(x, full.top()), vec2(44.0, MENUBAR_H));
                     self.menubar_button(ui, r, icon, panel);
                     x += 44.0;
                 }
                 // Trailing, right to left: Settings, Style, Annotations, Attachments, Organizer, Messages
                 let mut trailing = vec![(Icon::Settings, Panel::Utilities), (Icon::Sliders, Panel::Style)];
+                if self.current.is_some() {
+                    trailing.push((Icon::Edit, Panel::Editor));
+                }
                 if wide {
                     trailing.push((Icon::Annotate, Panel::Annotations));
                     trailing.push((Icon::Attach, Panel::Attachments));
@@ -92,7 +105,7 @@ impl PalcoApp {
                 trailing.push((Icon::Message, Panel::Messages));
                 let mut rx = full.right() - 4.0;
                 for (icon, panel) in trailing {
-                    if rx - 44.0 < x {
+                    if rx - 44.0 < x + clock_w && panel != Panel::Utilities {
                         break;
                     }
                     let r = Rect::from_min_size(pos2(rx - 44.0, full.top()), vec2(44.0, MENUBAR_H));
@@ -100,18 +113,15 @@ impl PalcoApp {
                     rx -= 44.0;
                 }
                 // Clock and battery at the right of the middle (OpenSong action bar)
-                if self.lib.settings.show_clock && rx - x > 260.0 {
-                    let now_t = chrono::Local::now();
+                if self.lib.settings.show_clock {
                     if self.battery_at.is_none_or(|t| t.elapsed().as_secs() > 60) {
                         self.battery = crate::ime::battery();
                         self.battery_at = Some(std::time::Instant::now());
                     }
-                    let mut t = now_t.format("%H:%M").to_string();
-                    if let Some(b) = self.battery {
-                        t += &format!("  {b}%");
-                    }
                     let col = if self.battery.is_some_and(|b| b <= 15) { Color32::from_rgb(0xFF, 0x70, 0x60) } else { MENUBAR_FG };
-                    let g = ui.painter().layout_no_wrap(t, FontId::proportional(15.0), col);
+                    let clock = |t: String| ui.painter().layout_no_wrap(t, FontId::proportional(if wide { 15.0 } else { 13.0 }), col);
+                    let full_text = self.battery.map(|b| clock(format!("{hour}  {b}%"))).filter(|g| g.size().x + 12.0 <= rx - x);
+                    let g = full_text.unwrap_or_else(|| clock(hour));
                     let w = g.size().x;
                     ui.painter().galley(pos2(rx - 6.0 - w, full.center().y - g.size().y / 2.0), g, col);
                     rx -= w + 12.0;
@@ -182,6 +192,7 @@ impl PalcoApp {
                 }
             });
         });
+        anim::pop(ctx, area.response.layer_id, vec2(0.0, -8.0));
         if let Some(icon) = choice {
             let id = self.current;
             let sheet = |app: &mut Self, on: bool| {
@@ -241,6 +252,7 @@ impl PalcoApp {
                 ui.label(RichText::new(tr("Fica guardado só para esta música. Também pode juntar ou afastar dois dedos sobre ela.")).size(12.0).color(DARK_LABEL));
             });
         });
+        anim::pop(ctx, area.response.layer_id, vec2(0.0, -8.0));
         if scale != before {
             self.set_song_zoom(scale);
         }
@@ -260,13 +272,54 @@ impl PalcoApp {
         }
     }
 
+    /// The same, a little at a time: a slow pinch counts too.
+    pub(super) fn pinch_song_zoom(&mut self, scale: f32) {
+        if let Some(s) = self.current.and_then(|id| self.lib.song_mut(id)) {
+            s.zoom = Some(scale.clamp(0.6, 2.0));
+            self.dirty = true;
+        }
+    }
+
+    /// The middle of the page touched. On stage there is nothing more to hide.
+    pub(super) fn toggle_full_screen(&mut self) {
+        self.full_screen = !self.full_screen && !self.performance();
+    }
+
+    /// The × that leaves full screen. It goes away when nothing is touched for a while: it
+    /// stands over the song's key.
+    pub(super) fn full_screen_exit(&mut self, ctx: &egui::Context) {
+        const SHOWN: f32 = 3.0;
+        let still = ctx.input(|i| i.pointer.time_since_last_movement().min(i.pointer.time_since_last_click()));
+        if !self.full_screen || still >= SHOWN {
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(SHOWN - still));
+        let screen = safe_rect(ctx);
+        egui::Area::new(Id::new("fs_exit")).order(Order::Foreground).fixed_pos(pos2(screen.right() - 52.0, screen.top() + 8.0)).show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(vec2(44.0, 32.0), Sense::click());
+            ui.painter().rect_filled(r, CornerRadius::same(8), RAISED_BG);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, "×", FontId::proportional(16.0), Color32::WHITE);
+            if resp.clicked() {
+                self.full_screen = false;
+            }
+        });
+    }
+
     pub(super) fn menubar_button(&mut self, ui: &mut Ui, r: Rect, icon: Icon, panel: Panel) {
-        let resp = ui.interact(r, Id::new(("mb", icon as u8)), Sense::click());
+        let mut resp = ui.interact(r, Id::new(("mb", icon as u8)), Sense::click());
+        if panel == Panel::Editor {
+            resp = resp.on_hover_text(tr("Editar música"));
+        }
         let active = self.panel == Some(panel);
         button_light(ui, r.shrink2(vec2(3.0, 8.0)), &resp, active);
         draw_icon(ui.painter(), icon, r.center(), if active { APP_COLOR } else { MENUBAR_FG });
         if resp.clicked() {
-            self.panel = if active { None } else { Some(panel) };
+            if panel == Panel::Editor && !active {
+                // with the open song's text
+                self.begin_edit(self.current);
+            } else {
+                self.panel = if active { None } else { Some(panel) };
+            }
             if safe_rect(ui.ctx()).width() < WIDE {
                 self.songs_open = false;
             }
@@ -296,7 +349,7 @@ impl PalcoApp {
                         let pos = format!("{}/{}", (self.set_pos + 1).min(set.songs.len()), set.songs.len());
                         let name = set.name.clone();
                         let pg = ui.painter().layout_no_wrap(pos, FontId::proportional(14.0), DARK_LABEL);
-                        let max_w = (full.width() * 0.3).clamp(90.0, 260.0);
+                        let max_w = (full.width() * 0.3).clamp(90.0, 260.0).min((full.width()-300.0).max(64.0));
                         // cut with "…" when it does not fit
                         let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), bold(14.0), APP_COLOR);
                         job.wrap = egui::text::TextWrapping::truncate_at_width(max_w - pg.size().x - 14.0);
@@ -344,17 +397,14 @@ impl PalcoApp {
                 rx -= 6.0;
 
                 // next song of the set (SongbookPro "Next song (Compact)"); tap to go
-                if self.s().show_next_song && rx - x > 420.0 {
-                    let next = self.active_set.and_then(|i| self.lib.sets.get(i)).and_then(|set| {
-                        let id = *set.songs.get(self.set_pos + 1)?;
-                        let s = self.lib.song(id)?;
-                        let m = song::parse(&s.text).meta;
-                        let shift = set.keys.get(&id).copied().unwrap_or(s.transpose);
-                        let key = m.key.as_deref().map(|k| song::transpose_key(k, shift, self.lib.settings.enharmonic));
-                        Some(match key {
+                if self.s().show_next_song && rx - x > 300.0 {
+                    let next = self.next_in_set().map(|s| {
+                        let m = self.meta_of(s);
+                        let key = m.key.as_deref().map(|k| song::transpose_key(k, self.shown_transpose(s), self.lib.settings.enharmonic));
+                        match key {
                             Some(k) => format!("{} ({k})", m.title),
                             None => m.title,
-                        })
+                        }
                     });
                     let text = match next {
                         Some(t) => crate::tf!("A seguir: {t}"),
@@ -404,7 +454,7 @@ impl PalcoApp {
                                 if let Some(p) = self.page_starts.iter().rposition(|s| *s <= *y) {
                                     self.page = p;
                                 }
-                                self.set_scroll = Some((*y - 8.0).max(0.0));
+                                self.glide_to(*y - 8.0);
                                 self.auto.running = false;
                             }
                         }
@@ -473,8 +523,8 @@ impl PalcoApp {
             Transport::Next => {
                 p.line_segment([pos2(c.x, c.y - 9.0), pos2(c.x, c.y + 8.0)], st);
                 p.add(Shape::line(vec![pos2(c.x - 6.0, c.y + 2.0), pos2(c.x, c.y + 8.0), pos2(c.x + 6.0, c.y + 2.0)], st));
-                if self.auto.running && self.content_h > self.view_h {
-                    let done = (self.scroll_offset / (self.content_h - self.view_h)).clamp(0.0, 1.0);
+                if self.auto.running {
+                    let done = self.auto.progress.clamp(0.0, 1.0);
                     let bar = Rect::from_min_size(pos2(c.x - 15.0, r.bottom() - 10.0), vec2(30.0, 3.0));
                     p.rect_filled(bar, CornerRadius::same(1), PRESSED);
                     p.rect_filled(Rect::from_min_size(bar.min, vec2(30.0 * done, 3.0)), CornerRadius::same(1), APP_COLOR);
@@ -523,9 +573,12 @@ impl PalcoApp {
     }
 
     pub(super) fn pill_visible(&self) -> bool {
-        !self.full_screen && !self.live_bar_visible() && !self.drawing
+        !self.performance() && !self.full_screen && !self.live_bar_visible() && !self.drawing
     }
 }
+
+/// Narrower than this, the bottom bar may have no room for the next song.
+pub(super) const NEXT_SONG_W: f32 = 860.0;
 
 /// The pill of floating buttons.
 pub(super) const PILL_W: f32 = 204.0;

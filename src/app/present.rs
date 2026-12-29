@@ -8,7 +8,6 @@ use super::panels::primary_button;
 use super::*;
 use serde::Serialize;
 use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 pub const PRESENT_PORT: u16 = 48732;
@@ -29,7 +28,7 @@ pub struct Slide {
 pub fn song_slides(text: &str, follow_flow: bool, max_lines: usize) -> Vec<Slide> {
     let mut parsed = song::parse(text);
     if follow_flow {
-        if let Some(f) = song::apply_flow(&parsed) {
+        if let Some(f) = crate::flow::apply_flow(&parsed) {
             parsed = f;
         }
     }
@@ -55,14 +54,15 @@ pub fn song_slides(text: &str, follow_flow: bool, max_lines: usize) -> Vec<Slide
                 sec += 1;
             }
             Block::Blank => flush(&mut out, &mut cur, &label, sec),
-            Block::Comment(_) => {}
+            Block::Comment(_) | Block::Tab(_) => {}
             Block::Line(l) => {
-                if l.fmt.instruction {
+                if l.fmt.instruction || l.only_marks() {
                     continue;
                 }
                 let t: String = l.segs.iter().map(|(_, t)| t.as_str()).collect();
                 let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
-                if t.is_empty() {
+                // no words, or only how often the chords are played ("x4")
+                if crate::formats::only_counts(&t) {
                     continue;
                 }
                 if cur.len() >= max {
@@ -83,13 +83,30 @@ pub fn slide_for_section(slides: &[Slide], t: usize) -> Option<usize> {
     find(t).or_else(|| if t <= 1 { find(0) } else { None })
 }
 
+/// The slide of `new` with the first line of slide `idx` of `old`: another number of lines
+/// per slide does not move the words being sung away.
+fn same_place(old: &[Slide], idx: usize, new: &[Slide]) -> usize {
+    let line: usize = old.iter().take(idx).skip(1).map(|s| s.lines.len()).sum();
+    let mut before = 0;
+    if idx == 0 {
+        return 0;
+    }
+    for (i, s) in new.iter().enumerate().skip(1) {
+        before += s.lines.len();
+        if line < before {
+            return i;
+        }
+    }
+    new.len().saturating_sub(1)
+}
+
 /// What the projector page shows (sent as JSON).
 #[derive(Clone, Serialize, PartialEq, Default)]
-struct Screen {
+pub struct Screen {
     /// "letra", "titulo" or "preto"
     mode: &'static str,
-    title: String,
-    lines: Vec<String>,
+    pub title: String,
+    pub lines: Vec<String>,
     v: u64,
 }
 
@@ -98,21 +115,22 @@ pub(crate) struct PresentState {
     pub on: bool,
     shared: Option<Arc<Mutex<String>>>,
     stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) gate: super::nets::Gate,
     song: Option<(u64, u64)>,
     pub slides: Vec<Slide>,
     pub idx: usize,
     /// 0 lyrics, 1 title only, 2 black
     pub mode: usize,
-    last: Screen,
+    pub last: Screen,
     pub window: bool,
     pub error: String,
     /// last (song, section) sent by stage mode / a section tap
     followed: Option<(u64, usize)>,
 }
 
-const PAGE: &str = r#"<!doctype html><html lang="pt"><head><meta charset="utf-8">
+const PAGE: &str = r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Projetor</title>
+<title>{title}</title>
 <style>
 html,body{margin:0;height:100%;background:#000;color:#fff;font-family:Ubuntu,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow:hidden;cursor:none}
 #s{position:absolute;inset:4vh 5vw;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.25;transition:opacity .25s}
@@ -120,7 +138,7 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:Ubuntu,"Se
 #s .t{font-weight:bold}
 #h{position:fixed;bottom:8px;width:100%;text-align:center;color:#555;font-size:14px}
 </style></head><body>
-<div id="s"></div><div id="h">Toque ou clique para ecrã inteiro</div>
+<div id="s"></div><div id="h">{hint}</div>
 <script>
 var v=-1,s=document.getElementById('s');
 document.body.onclick=function(){var e=document.documentElement;(e.requestFullscreen||e.webkitRequestFullscreen||function(){}).call(e);document.getElementById('h').style.display='none'};
@@ -132,16 +150,59 @@ function poll(){fetch('/estado',{cache:'no-store'}).then(function(r){return r.js
 onresize=fit;poll();
 </script></body></html>"#;
 
-fn serve(listener: TcpListener, shared: Arc<Mutex<String>>, stop: Arc<std::sync::atomic::AtomicBool>) {
+/// The page in the person's language: who reads it is at the television.
+fn page() -> String {
+    let lang = ["en", "pt", "fr", "es"].get(crate::i18n::language()).unwrap_or(&"en");
+    PAGE.replace("{lang}", lang).replace("{title}", tr("Projetor")).replace("{hint}", tr("Toque ou clique para ecrã inteiro"))
+}
+
+type Open = Arc<Mutex<Vec<std::net::IpAddr>>>;
+
+/// One connection being answered. Too many, or too many of one device, are not: each holds
+/// an open file, and the library needs one to be saved.
+struct Visit(Open, std::net::IpAddr);
+
+impl Visit {
+    fn begin(open: &Open, ip: std::net::IpAddr) -> Option<Self> {
+        let mut all = open.lock().ok()?;
+        if all.len() >= 48 || all.iter().filter(|x| **x == ip).count() >= 12 {
+            return None;
+        }
+        all.push(ip);
+        Some(Visit(open.clone(), ip))
+    }
+}
+
+impl Drop for Visit {
+    fn drop(&mut self) {
+        if let Ok(mut all) = self.0.lock() {
+            if let Some(i) = all.iter().position(|x| *x == self.1) {
+                all.swap_remove(i);
+            }
+        }
+    }
+}
+
+fn serve(door: super::nets::Port, page: String, shared: Arc<Mutex<String>>, stop: Arc<std::sync::atomic::AtomicBool>, ctx: egui::Context) {
     std::thread::spawn(move || {
+        let listener = door.open(&stop);
+        ctx.request_repaint(); // it may have failed
+        let Some(listener) = listener else { return };
+        let open = Open::default();
         for conn in listener.incoming() {
             if stop.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
             }
-            let Ok(mut c) = conn else { continue };
-            let shared = shared.clone();
+            let Ok(mut c) = conn else {
+                std::thread::sleep(super::nets::LOOK); // no more can be open: not at full speed
+                continue;
+            };
+            let Some(visit) = c.peer_addr().ok().and_then(|a| Visit::begin(&open, a.ip())) else { continue };
+            let (shared, page) = (shared.clone(), page.clone());
             std::thread::spawn(move || {
-                let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+                let _visit = visit;
+                let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+                let _ = c.set_write_timeout(Some(std::time::Duration::from_secs(3)));
                 let mut buf = [0u8; 2048];
                 let n = c.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
@@ -149,7 +210,7 @@ fn serve(listener: TcpListener, shared: Arc<Mutex<String>>, stop: Arc<std::sync:
                 let (ctype, body) = if path.starts_with("/estado") {
                     ("application/json", shared.lock().map(|s| s.clone()).unwrap_or_default())
                 } else {
-                    ("text/html; charset=utf-8", PAGE.to_string())
+                    ("text/html; charset=utf-8", page)
                 };
                 let head = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -193,27 +254,31 @@ fn draw_slide(p: &egui::Painter, rect: Rect, mode: usize, slide: Option<&Slide>,
 }
 
 impl PalcoApp {
-    fn present_start(&mut self) {
-        match TcpListener::bind(("0.0.0.0", PRESENT_PORT)) {
+    pub(super) fn present_start(&mut self, ctx: &egui::Context) {
+        match super::nets::listen(self.conn.ports.screen) {
             Ok(l) => {
                 let shared = Arc::new(Mutex::new(String::from("{\"mode\":\"preto\",\"title\":\"\",\"lines\":[],\"v\":0}")));
                 let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                serve(l, shared.clone(), stop.clone());
+                self.present.gate = l.gate.clone();
+                serve(l, page(), shared.clone(), stop.clone(), ctx.clone());
                 self.present.shared = Some(shared);
                 self.present.stop = Some(stop);
                 self.present.on = true;
                 self.present.error.clear();
                 self.present.song = None;
+                // a page left open on the television only draws a number it has not seen
+                let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                self.present.last = Screen { v: time.max(self.present.last.v), ..Default::default() };
             }
-            Err(e) => self.present.error = crate::tf!("Não foi possível abrir a porta {PRESENT_PORT}: {e}"),
+            Err(e) => self.present.error = e,
         }
     }
 
-    fn present_stop(&mut self) {
+    pub(super) fn present_stop(&mut self) {
         if let Some(s) = self.present.stop.take() {
             s.store(true, std::sync::atomic::Ordering::Relaxed);
             // wake the accept loop so it sees the stop flag
-            let _ = std::net::TcpStream::connect(("127.0.0.1", PRESENT_PORT));
+            let _ = std::net::TcpStream::connect(("127.0.0.1", self.conn.ports.screen));
         }
         self.present.shared = None;
         self.present.on = false;
@@ -259,30 +324,39 @@ impl PalcoApp {
         self.present.idx = (self.present.idx as i32 + d).clamp(0, n as i32 - 1) as usize;
     }
 
-    /// Keep the slides in step with the open song and publish the screen.
-    pub(super) fn present_tick(&mut self, ctx: &egui::Context) {
-        if !self.present.on && !self.present.window {
-            return;
-        }
+    /// The slides of the open song, cut as the person wants them now.
+    fn present_cut(&mut self) {
         let lines = self.s().present_lines.max(1);
         let flow = self.s().follow_flow;
         if let Some(song) = self.current_song() {
-            let key = (song.id, text_hash(&song.text) ^ lines as u64);
+            let key = (song.id, text_hash(&format!("{lines} {flow} {}", song.text)));
             if self.present.song != Some(key) {
                 let same_song = self.present.song.map(|k| k.0) == Some(song.id);
-                self.present.slides = song_slides(&song.text, flow, lines);
-                if !same_song {
-                    self.present.idx = 0;
-                }
-                self.present.idx = self.present.idx.min(self.present.slides.len().saturating_sub(1));
+                let new = song_slides(&song.text, flow, lines);
+                self.present.idx = if same_song { same_place(&self.present.slides, self.present.idx, &new) } else { 0 };
+                self.present.slides = new;
                 self.present.song = Some(key);
             }
         }
+    }
+
+    /// Keep the slides in step with the open song and publish the screen.
+    pub(super) fn present_tick(&mut self, ctx: &egui::Context) {
+        if let Some(e) = self.present.gate.trouble().filter(|_| self.present.on) {
+            self.present.error = e;
+            (self.present.on, self.present.shared, self.present.stop) = (false, None, None);
+        }
+        if !self.present.on && !self.present.window {
+            return;
+        }
+        self.present_cut();
         let title = self.present.slides.first().and_then(|s| s.lines.first()).cloned().unwrap_or_default();
+        // only what is shown leaves this device: anybody on the network can read it
+        let mode = self.present.mode.min(2);
         let mut screen = Screen {
-            mode: ["letra", "titulo", "preto"][self.present.mode.min(2)],
-            title,
-            lines: self.present.slides.get(self.present.idx).map(|s| s.lines.clone()).unwrap_or_default(),
+            mode: ["letra", "titulo", "preto"][mode],
+            title: if mode == 2 { String::new() } else { title },
+            lines: self.present.slides.get(self.present.idx).filter(|_| mode == 0).map(|s| s.lines.clone()).unwrap_or_default(),
             v: self.present.last.v,
         };
         if screen != self.present.last {
@@ -393,12 +467,12 @@ impl PalcoApp {
         );
         if !self.present.on {
             if primary_button(ui, tr("Ligar o projetor"), APP_COLOR) {
-                self.present_start();
+                self.present_start(ui.ctx());
             }
         } else {
             let ip = super::connect::local_ip().unwrap_or_else(|| tr("sem rede").into());
             card(ui, |ui| {
-                ui.label(RichText::new(format!("http://{ip}:{PRESENT_PORT}")).size(22.0).strong().color(APP_COLOR));
+                ui.label(RichText::new(format!("http://{ip}:{}", self.conn.ports.screen)).size(22.0).strong().color(APP_COLOR));
                 ui.label(RichText::new(tr("No outro aparelho: abrir o navegador, escrever este endereço e tocar no ecrã para ecrã inteiro.")).size(12.0).color(DARK_LABEL));
             });
             if primary_button(ui, tr("Desligar o projetor"), SECONDARY) {
@@ -424,11 +498,7 @@ impl PalcoApp {
             self.dirty = true;
         }
         // preview (16:9) and the slide list
-        if self.present.slides.is_empty() {
-            if let Some(song) = self.current_song() {
-                self.present.slides = song_slides(&song.text, self.s().follow_flow, self.s().present_lines);
-            }
-        }
+        self.present_cut();
         let title = self.present.slides.first().and_then(|s| s.lines.first()).cloned().unwrap_or_default();
         let pw = w.min(420.0);
         let (r, _) = ui.allocate_exact_size(vec2(pw, pw * 9.0 / 16.0), Sense::hover());
@@ -464,7 +534,7 @@ mod tests {
 
     #[test]
     fn slides_follow_sections_and_line_limit() {
-        let text = "Canção\nBanda\n\nVerso 1:\n[G]Um [D]dois\nTrês\nQuatro\nCinco\nSeis\n\nRefrão:\n[C]Lá lá\n";
+        let text = "Canção\nBanda\n\nVerso 1:\n[G]Um [D]dois\nTrês\nQuatro\nCinco\nSeis\n\nRefrão:\n[C] x2 [G]\n[C]Lá lá\n";
         let s = song_slides(text, false, 4);
         assert_eq!(s[0].lines, vec!["Canção", "Banda"]);
         assert_eq!(s[1].label, "Verso 1");
@@ -484,10 +554,10 @@ mod tests {
 
     #[test]
     fn projector_page_serves_state() {
-        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = l.local_addr().unwrap().port();
         let shared = Arc::new(Mutex::new("{\"v\":7}".to_string()));
-        serve(l, shared, Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        serve(nets::Port::of(l), page(), shared, Default::default(), Default::default());
         let get = |p: &str| {
             let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
             c.write_all(format!("GET {p} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
@@ -497,5 +567,15 @@ mod tests {
         };
         assert!(get("/").contains("/estado"));
         assert!(get("/estado").ends_with("{\"v\":7}"));
+        // idle visitors of one device do not take every file the app may open
+        let idle: Vec<_> = (0..40).map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+        let shut = |mut c: &std::net::TcpStream| {
+            let _ = c.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+            !matches!(c.read(&mut [0; 1]), Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
+        };
+        assert!(idle[20..].iter().all(shut));
+        drop(idle);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(get("/estado").ends_with("{\"v\":7}"), "the television is answered again");
     }
 }

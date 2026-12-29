@@ -9,6 +9,34 @@ use serde::{Deserialize, Serialize};
 pub struct Login {
     url: String,
     pass: String,
+    #[serde(default)]
+    device: Device,
+    #[serde(default)]
+    pub(crate) generation: String,
+}
+
+#[derive(Serialize, Deserialize, Default, PartialEq)]
+struct Device {
+    id: String,
+    code: String,
+    serve: bool,
+    last: String,
+    songs: bool,
+    sysex: bool,
+    bases: std::collections::BTreeMap<String, crate::lan::Base>,
+}
+
+impl Device {
+    /// Something allowed here is no longer allowed in `now`.
+    fn allows_more_than(&self, now: &Device) -> bool {
+        self.serve && !(now.serve && now.code == self.code) || self.songs && !now.songs || self.sysex && !now.sysex
+    }
+}
+
+impl Login {
+    pub(crate) fn allows_more_than(&self, now: &Login) -> bool {
+        self.device.allows_more_than(&now.device)
+    }
 }
 
 impl Settings {
@@ -28,6 +56,28 @@ impl Settings {
         self.cloud_pass = from.cloud_pass.clone();
         self.cloud_pass_for = from.cloud_pass_for.clone();
         self.cloud_auto = from.cloud_auto;
+    }
+
+    /// Forget what the person allowed on this device: others syncing with it, and songs
+    /// sending MIDI.
+    pub(crate) fn clear_lan(&mut self) {
+        self.copy_lan(&Settings::default());
+    }
+
+    /// Take back every permission, and stay the device the others already know.
+    pub(crate) fn allow_nothing(&mut self) {
+        (self.lan_serve, self.midi_songs, self.midi_sysex) = (false, false, false);
+        self.lan_code.clear();
+    }
+
+    /// Allow the same as `from`.
+    pub(crate) fn copy_lan(&mut self, from: &Settings) {
+        self.midi_songs = from.midi_songs;
+        self.midi_sysex = from.midi_sysex;
+        self.lan_device = from.lan_device.clone();
+        self.lan_code = from.lan_code.clone();
+        self.lan_serve = from.lan_serve;
+        self.lan_last = from.lan_last.clone();
     }
 
     /// The password was just typed: it is for the address there is now, if any.
@@ -78,28 +128,71 @@ impl Settings {
 }
 
 impl Library {
-    /// A copy that may leave the app's own folder: without the cloud password.
+    /// A copy that may leave the app's own folder: without the cloud password or what
+    /// ties this device to others.
     pub fn without_secrets(&self) -> Library {
         let mut l = self.clone();
+        l.revisions.clear();
         l.settings.cloud_pass.clear();
         l.settings.cloud_url = url_without_login(&l.settings.cloud_url);
+        l.settings.clear_lan();
+        l.lan_bases.clear();
+        l.device_generation.clear();
+        l.seen_elsewhere.clear();
+        l.brought.clear();
         for (_, p) in &mut l.profiles {
             p.clear_login();
+            p.clear_lan();
         }
         l
     }
 
     /// What `without_secrets` leaves out.
     pub fn login(&self) -> Login {
-        Login { url: self.settings.cloud_url.clone(), pass: self.settings.cloud_pass.clone() }
+        let s = &self.settings;
+        Login {
+            url: s.cloud_url.clone(),
+            pass: s.cloud_pass.clone(),
+            generation: String::new(),
+            device: Device {
+                id: s.lan_device.clone(),
+                code: s.lan_code.clone(),
+                serve: s.lan_serve,
+                last: s.lan_last.clone(),
+                songs: s.midi_songs,
+                sysex: s.midi_sysex,
+                bases: self.lan_bases.clone(),
+            },
+        }
     }
 
     /// Put back a login kept apart: only for the server it was written for, and never over
     /// one that is already here.
     pub fn restore_login(&mut self, login: Login) {
-        if self.settings.cloud_pass.is_empty() && url_without_login(&login.url) == self.settings.cloud_url {
-            self.settings.cloud_url = login.url;
-            self.settings.cloud_pass = login.pass;
+        // Up to beta.1 this file had only the login, and the rest was with the songs. What each
+        // computer had seen goes on being true of them; the permissions may be of another device.
+        let earlier = login.generation.is_empty();
+        let d = if !login.generation.is_empty() && login.generation == self.device_generation {
+            login.device
+        } else {
+            Device::default()
+        };
+        self.settings.lan_device = d.id;
+        self.settings.lan_code = d.code;
+        self.settings.lan_serve = d.serve;
+        self.settings.lan_last = d.last;
+        self.settings.midi_songs = d.songs;
+        self.settings.midi_sysex = d.sysex;
+        if !earlier {
+            self.lan_bases = d.bases;
+        }
+        self.restore_password(login.url, login.pass);
+    }
+
+    pub(crate) fn restore_password(&mut self, url: String, pass: String) {
+        if self.settings.cloud_pass.is_empty() && url_without_login(&url) == self.settings.cloud_url {
+            self.settings.cloud_url = url;
+            self.settings.cloud_pass = pass;
             self.settings.tidy_login();
         }
     }
@@ -108,10 +201,10 @@ impl Library {
         std::iter::once(&self.settings).chain(self.profiles.iter().map(|p| &p.1)).any(|s| !s.cloud_pass.is_empty() || unclear(&s.cloud_url) || split_login(&s.cloud_url).1.is_some())
     }
 
-    /// Syncing without being asked: only with a server that has already answered here, never
-    /// with an address left half typed.
+    /// Syncing without being asked: only with a folder that has already answered here, never
+    /// with an address left half typed (the first sync of all makes the folder).
     pub fn may_sync_alone(&self) -> bool {
-        !self.synced_with.is_empty() && server_of(&self.synced_with) == server_of(&self.settings.cloud_url)
+        !self.synced_with.is_empty() && self.synced_with == url_without_login(self.settings.cloud_url.trim()).trim_end_matches('/')
     }
 }
 
@@ -211,7 +304,7 @@ mod tests {
     fn a_password_kept_apart_by_an_earlier_version_is_tied_to_its_server() {
         let mut lib = with_url("https://nuvem.pt/");
         lib.upgrade();
-        lib.restore_login(Login { url: "https://nuvem.pt/".into(), pass: "x".into() });
+        lib.restore_login(Login { url: "https://nuvem.pt/".into(), pass: "x".into(), ..Default::default() });
         lib.settings.cloud_url = "https://outra.pt/".into();
         assert!(!lib.settings.password_fits() && lib.settings.cloud_pass.is_empty());
     }

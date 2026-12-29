@@ -207,7 +207,7 @@ fn is_section_marker(w: &str) -> bool {
 }
 
 /// Lower case, accents off, "ª/º" as letters, hyphens and slashes as spaces.
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.chars()
         .flat_map(|c| c.to_lowercase())
         .map(|c| match c {
@@ -422,6 +422,32 @@ fn merge(chords: &Line, lyric: &Line) -> String {
     s.trim_end().to_string()
 }
 
+/// Chords written above tablature: a line of their own, each chord at the
+/// column of the string it sits over.
+fn above_tab(chords: &Line, staff: &Line) -> String {
+    let blank = staff.chars.iter().take_while(|c| c.1.is_whitespace()).count();
+    let xs: Vec<f32> = staff.chars[blank..].iter().map(|c| c.0).collect();
+    let wide = ((xs[xs.len() - 1] - xs[0]) / (xs.len() - 1).max(1) as f32).max(0.1);
+    let (mut out, mut col, mut p) = (String::new(), 0, 0);
+    for (k, (x, c)) in chords.words().iter().enumerate() {
+        // both go from left to right
+        while p < xs.len() && xs[p] <= x - wide * 0.5 {
+            p += 1;
+        }
+        let at = if p < xs.len() {
+            p
+        } else {
+            // a file may put text any distance off the page
+            xs.len() - 1 + (((x - xs[xs.len() - 1]) / wide).round() as usize).min(200)
+        };
+        let at = at.max(if k == 0 { 0 } else { col + 1 });
+        out += &" ".repeat(at - col);
+        out += &format!("[{c}]");
+        col = at + c.chars().count();
+    }
+    out
+}
+
 #[derive(Default, Debug)]
 struct Draft {
     title: String,
@@ -482,6 +508,13 @@ impl Draft {
             }
             if crate::song::is_chord_line(&l.text) && !l.text.contains('[') {
                 let next = self.body.get(i + 1);
+                // over tablature the chords stay on a line of their own
+                if let Some(n) = next.filter(|n| n.page == l.page && n.y - l.y < pair_gap && crate::tab::is_tab_line(&n.text)) {
+                    body.push(above_tab(l, n));
+                    prev = Some(l);
+                    i += 1;
+                    continue;
+                }
                 let lyric = next.filter(|n| {
                     n.page == l.page && n.y - l.y < pair_gap && !crate::song::is_chord_line(&n.text) && section_name(&n.text).is_none() && !n.text.contains('[')
                 });
@@ -496,7 +529,8 @@ impl Draft {
                 }
                 continue;
             }
-            body.push(l.text.clone());
+            // ("Am  F  x4": chords too)
+            body.push(crate::formats::counted_chords(&l.text).unwrap_or_else(|| l.text.clone()));
             prev = Some(l);
             i += 1;
         }
@@ -661,6 +695,16 @@ fn numbered_prefix(t: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_chord_far_off_the_page_takes_no_memory() {
+        let line = |chars: Vec<(f32, char)>| super::Line { page: 0, y: 0., size: 10., page_h: 800., text: chars.iter().map(|c| c.1).collect(), chars };
+        let staff = line("e|--0--|".chars().enumerate().map(|(i, c)| (i as f32 * 6., c)).collect());
+        for x in [1e6, 1e13, f32::INFINITY, f32::NAN] {
+            let out = super::above_tab(&line(vec![(x, 'G')]), &staff);
+            assert!(out.len() < 300 && out.ends_with("[G]"), "{x}: {}", out.len());
+        }
+        assert_eq!(super::above_tab(&line(vec![(12., 'G')]), &staff), "  [G]");
+    }
 
     /// `PALCO_PDF=file.pdf cargo test --lib dump_pdf -- --ignored --nocapture`
     #[test]
@@ -685,7 +729,7 @@ mod tests {
     use crate::pdfout::{songs_pdf, PrintSong};
 
     fn print(texts: &[&str], numbered: bool) -> Vec<u8> {
-        let songs: Vec<PrintSong> = texts.iter().enumerate().map(|(i, t)| PrintSong { text: t.to_string(), shift: 0, number: numbered.then_some(i + 1) }).collect();
+        let songs: Vec<PrintSong> = texts.iter().enumerate().map(|(i, t)| PrintSong { text: t.to_string(), shift: 0, number: numbered.then_some(i + 1), ..Default::default() }).collect();
         let cover = numbered.then(|| "Concerto\n1. Canção da Manhã (A)\n2. Amazing Grace (G)".to_string());
         songs_pdf("Teste", &songs, cover.as_deref(), crate::song::Enharmonic::Auto)
     }
@@ -725,6 +769,16 @@ mod tests {
         assert_eq!(p.meta.artist, "");
         assert!(songs[0].contains("[C]Linha um da [G]letra"), "{}", songs[0]);
         assert!(songs[0].contains("Linha dois sem acordes"));
+    }
+
+    #[test]
+    fn chords_over_tablature_stay_above_it() {
+        let a = "Só Uma\n\nIntro:\n[C7M]          [Am7]\nE|-----------------------|\nB|-------12-------12-----|\nG|----12-------12--------|\nD|-10-------10-----------|\nA|-----------------------|\nE|-----------------------|\n\n     [Em]     [D5]\nE|-----------------------|\nB|-------10-------10-----|\n";
+        let songs = songs_from_pdf(&print(&[a], false));
+        assert_eq!(songs.len(), 1, "{songs:#?}");
+        let tabs = |t: &str| crate::song::parse(t).blocks.into_iter().filter_map(|b| if let crate::song::Block::Tab(t) = b { Some((t.chords, t.lines)) } else { None }).collect::<Vec<_>>();
+        assert_eq!(tabs(a).len(), 2);
+        assert_eq!(tabs(&songs[0]), tabs(a), "{}", songs[0]);
     }
 
     #[test]

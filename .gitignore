@@ -9,4 +9,7 @@
 /mechanics.json
 *.keystore
 *.jks
+*.p12
+*.pfx
 .env
+/palco.apk

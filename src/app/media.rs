@@ -1,7 +1,9 @@
 //! Sheet music (PDF/images) shown as pages, attached files, backing tracks
-//! and pads, PDF export, printing and sharing.
+//! and pads, and sharing.
 
+use super::files::PickFor;
 use super::panels::primary_button;
+use super::printing::Use;
 use super::*;
 use crate::player::Player;
 use crate::sheet::{self, FileKind};
@@ -9,17 +11,6 @@ use eframe::egui::{ColorImage, TextureHandle, TextureOptions};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
-
-/// What a file picked in the system's file screen is for.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum PickFor {
-    /// sheet music (PDF/image) for this song
-    Attach(u64),
-    /// a backing track for this song
-    Audio(u64),
-    /// each file becomes a new song (PDF/image as sheet, text as chart)
-    NewSongs,
-}
 
 type Key = (String, usize, u32, bool, bool);
 
@@ -72,7 +63,53 @@ impl Default for SheetState {
     }
 }
 
+impl SheetState {
+    /// The files behind the pages may have changed (sync, restore, cloud):
+    /// read them again.
+    pub fn forget(&mut self) {
+        self.tex.clear();
+        self.errors.clear();
+        self.counts.clear();
+    }
+
+    /// Pages still being drawn.
+    #[cfg(test)]
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Pages kept ready.
+    #[cfg(test)]
+    pub fn shown(&self) -> usize {
+        self.tex.len()
+    }
+}
+
 const SHEET_BG: Color32 = WINDOW_BG;
+
+/// Height of the backing track's bar.
+pub(super) const TRACK_H: f32 = 44.0;
+
+/// A microphone that gives nothing at all.
+pub(super) const DEAF: &str = "O microfone não dá som nenhum: autorize o Palco nas definições de privacidade do sistema";
+
+/// `n` pages left the song's sheet music at `first`: its bookmarks and links go with them,
+/// and those of the pages after keep to their page.
+fn drop_pages(s: &mut Song, first: usize, n: usize) {
+    let moved = |p: usize| match p {
+        p if p < first => Some(p),
+        p if p < first + n => None,
+        p => Some(p - n),
+    };
+    s.bookmarks.retain_mut(|b| moved(b.page).map(|p| b.page = p).is_some());
+    s.links.retain_mut(|l| match (moved(l.a_page), moved(l.b_page)) {
+        (Some(a), Some(b)) => {
+            (l.a_page, l.b_page) = (a, b);
+            true
+        }
+        _ => false,
+    });
+}
 
 impl PalcoApp {
     /// Pages of a song's sheet music: (file, page) in order.
@@ -82,7 +119,7 @@ impl PalcoApp {
             if !matches!(f.kind, FileKind::Pdf | FileKind::Image) {
                 continue;
             }
-            let n = *self.sheet.counts.entry(f.path.clone()).or_insert_with(|| sheet::page_count(Path::new(&f.path)));
+            let n = *self.sheet.counts.entry(f.path.clone()).or_insert_with(|| sheet::page_count(Path::new(&f.path)).max(1)); // one to say what is wrong
             for p in 0..n {
                 out.push((f.path.clone(), p));
             }
@@ -97,7 +134,10 @@ impl PalcoApp {
     fn page_texture(&mut self, ctx: &egui::Context, key: &Key) -> Option<TextureHandle> {
         while let Ok((k, r)) = self.sheet.done.try_recv() {
             self.sheet.pending.remove(&k);
-            match r {
+            // the graphics card's own limit: past it the app would stop
+            let most = ctx.input(|i| i.max_texture_side);
+            let fits = |img: &egui::ColorImage| img.size.iter().all(|n| (1..=most).contains(n));
+            match r.and_then(|img| if fits(&img) { Ok(img) } else { Err(tr("não é uma partitura").into()) }) {
                 Ok(img) => {
                     let t = ctx.load_texture(format!("sheet{:?}", k), img, TextureOptions::LINEAR);
                     self.sheet.tex.insert(k, t);
@@ -110,7 +150,11 @@ impl PalcoApp {
         if let Some(t) = self.sheet.tex.get(key) {
             return Some(t.clone());
         }
-        if !self.sheet.pending.contains(key) && !self.sheet.errors.contains_key(key) {
+        if self.sheet.errors.contains_key(key) {
+            // nothing on the way: do not keep the screen drawing
+            return None;
+        }
+        if !self.sheet.pending.contains(key) {
             self.sheet.pending.insert(key.clone());
             let _ = self.sheet.jobs.send(key.clone());
         }
@@ -122,6 +166,7 @@ impl PalcoApp {
     /// on a wide screen, half-page turns, link points and bookmarks.
     pub(super) fn sheet_view(&mut self, ui: &mut Ui, song: &Song, now: f64) {
         self.sheet.active = true;
+        if self.performance() { self.sheet.link_mode = false; self.sheet.link_first = None; }
         if self.sheet.song != Some(song.id) {
             // another song: free the old pages
             self.sheet.song = Some(song.id);
@@ -148,8 +193,9 @@ impl PalcoApp {
         let area = Rect::from_min_max(pos2(full.left() + 6.0, full.top() + 6.0), pos2(full.right() - 6.0, full.bottom() - footer));
         let two = self.s().sheet_two_pages && n > 1 && area.width() > area.height() * 1.15;
         self.sheet.two_up = two;
-        if two && self.page % 2 == 1 && self.page + 1 == n {
-            // last page alone on the right is fine; keep pairs starting even
+        if two {
+            self.page -= self.page % 2; // pairs start on the left
+            self.sheet.half = false;
         }
         let slots: Vec<(Rect, usize)> = if two {
             let w = (area.width() - 8.0) / 2.0;
@@ -166,6 +212,23 @@ impl PalcoApp {
         let ppp = ui.ctx().pixels_per_point();
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
+        // whole-page turns slide; half-page turns stay put
+        let turn = self.page_turn_anim(&ctx, full.width(), now).filter(|_| !self.s().half_page);
+        let dx = match turn {
+            Some((t, dir, _)) => full.width() * dir * (1.0 - t),
+            None => self.page_drag(&ctx),
+        };
+        if let Some((t, dir, Some(from))) = turn.filter(|(_, _, f)| !two && f.is_some_and(|f| f < n)) {
+            let wpx = (((area.width() * ppp) / 128.0).ceil() * 128.0) as u32;
+            let key: Key = (pages[from].0.clone(), pages[from].1, wpx, crop, invert);
+            if let Some(tex) = self.page_texture(&ctx, &key) {
+                let sz = tex.size_vec2();
+                let s = (area.width() / sz.x).min(area.height() / sz.y);
+                let r = Rect::from_center_size(area.center() - vec2(full.width() * dir * t, 0.0), sz * s);
+                painter.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+        }
+        let slots: Vec<(Rect, usize)> = slots.into_iter().map(|(r, p)| (r.translate(vec2(dx, 0.0)), p)).collect();
         let mut fitted: Vec<(Rect, usize)> = Vec::new();
         for (slot, pg) in &slots {
             // render width bucketed to 128 px so small layout changes reuse pages
@@ -203,13 +266,20 @@ impl PalcoApp {
                 }
                 None => {
                     let msg = match self.sheet.errors.get(&key) {
+                        Some(_) if !Path::new(&pages[*pg].0).is_file() => tr("O ficheiro desta partitura não está neste aparelho").to_string(),
                         Some(e) => crate::tf!("Página {} ilegível: {e}", pg + 1),
                         None => tr("A preparar a página…").to_string(),
                     };
-                    painter.text(slot.center(), Align2::CENTER_CENTER, msg, FontId::proportional(16.0), Color32::from_gray(220));
+                    let g = painter.layout(msg, FontId::proportional(16.0), Color32::from_gray(220), slot.width() - 24.0);
+                    painter.galley(slot.center() - g.size() / 2.0, g, Color32::WHITE);
                 }
             }
         }
+        // a long book: only the pages around this one stay in memory
+        let from = turn.and_then(|(_, _, from)| from);
+        self.sheet.tex.retain(|k, _| (k.3, k.4) == (crop, invert) && pages.iter().enumerate().any(|(i, p)| (i.abs_diff(self.page) <= 3 || from == Some(i)) && p.0 == k.0 && p.1 == k.1));
+        // the page takes the touches that its links, over it, do not
+        let resp = ui.interact(area, Id::new("sheet_page"), Sense::click());
         // link points: small teal rings; a tap jumps to the other end
         let mut jump: Option<usize> = None;
         let pointer = ui.ctx().input(|i| i.pointer.interact_pos());
@@ -220,6 +290,10 @@ impl PalcoApp {
                         let c = pos2(r.left() + at[0] * r.width(), r.top() + at[1] * r.height());
                         painter.circle_stroke(c, 14.0, Stroke::new(3.0_f32, APP_COLOR.gamma_multiply(0.8)));
                         painter.text(c, Align2::CENTER_CENTER, format!("{}", other + 1), FontId::proportional(11.0), APP_COLOR);
+                        // while a link is being made they are paper like the rest
+                        if self.sheet.link_mode {
+                            continue;
+                        }
                         let hit = Rect::from_center_size(c, vec2(44.0, 44.0));
                         if ui.interact(hit, Id::new(("link", here, (at[0] * 1000.0) as i32, (at[1] * 1000.0) as i32)), Sense::click()).clicked() {
                             jump = Some(other);
@@ -228,7 +302,6 @@ impl PalcoApp {
                 }
             }
         }
-        let resp = ui.interact(area, Id::new("sheet_page"), Sense::click());
         if let Some(p) = jump {
             self.page = if two { p - p % 2 } else { p };
             self.sheet.half = false;
@@ -260,7 +333,7 @@ impl PalcoApp {
                 } else if rel > 0.7 {
                     self.turn_page(1, now);
                 } else {
-                    self.full_screen = !self.full_screen;
+                    self.toggle_full_screen();
                 }
             }
         }
@@ -295,10 +368,13 @@ impl PalcoApp {
             painter.rect_filled(r, CornerRadius::same(8), Color32::from_black_alpha(200));
             painter.text(r.center(), Align2::CENTER_CENTER, msg, FontId::proportional(14.0), APP_COLOR);
         }
+        if self.performance() { self.swipe(ui.ctx(), full, now); self.auto.running = false; return; }
         // just right of the page number: the track bar takes the bottom-left corner
         // and the floating buttons the bottom-right
         let menu_rect = Rect::from_min_size(pos2(full.center().x + 50.0, full.bottom() - footer + 2.0), vec2(160.0, footer - 4.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(menu_rect).layout(Layout::left_to_right(Align::Center)));
+        child.spacing_mut().button_padding.y = 2.0;
+        child.spacing_mut().interact_size.y = footer - 6.0;
         let (mut add_mark, mut goto, mut link, mut chart) = (false, None, false, false);
         child.menu_button(RichText::new(tr("Marcadores…")).size(13.0).color(Color32::WHITE), |ui| {
             for b in &song.bookmarks {
@@ -350,7 +426,9 @@ impl PalcoApp {
             self.dirty = true;
         }
         self.swipe(ui.ctx(), full, now);
-        self.auto.running = false;
+        let step = if self.sheet.two_up { 2.0 } else { 1.0 };
+        let halves = if self.s().half_page && !self.sheet.two_up { 2.0 } else { 1.0 };
+        self.auto_pages(ui.ctx(), step / halves / n as f32, now);
     }
 
     /// Turn sheet pages: whole pages, two at a time side by side, or half a
@@ -374,48 +452,11 @@ impl PalcoApp {
         } else if self.page > 0 {
             self.page = self.page.saturating_sub(step);
         } else {
-            let before = self.current;
+            let before = (self.current, self.set_pos);
             self.page = usize::MAX;
             self.step_song(-1, now);
-            if self.current == before {
+            if (self.current, self.set_pos) == before {
                 self.page = 0;
-            }
-        }
-    }
-
-    // ------------------------------------------------------------ picking files
-
-    pub(super) fn start_pick(&mut self, purpose: PickFor) {
-        let mimes = match purpose {
-            PickFor::Attach(_) => sheet::MIME_SHEETS,
-            PickFor::Audio(_) => sheet::MIME_AUDIO,
-            PickFor::NewSongs => sheet::MIME_SONGS,
-        };
-        self.next_token += 1;
-        let token = self.next_token;
-        if crate::ime::pick(token, mimes, !matches!(purpose, PickFor::Audio(_))) {
-            self.picks.insert(token, purpose);
-        } else {
-            // computer: choose from the import folder or type a path
-            self.desktop_pick = Some(purpose);
-            self.panel = Some(Panel::FilePick);
-        }
-    }
-
-    /// Answers from the system's file screens.
-    pub(super) fn poll_files(&mut self, now: f64) {
-        for ev in crate::ime::take_file_events() {
-            match ev {
-                crate::ime::FileEvent::Picked(token, paths) => {
-                    if let Some(p) = self.picks.remove(&token) {
-                        if !paths.is_empty() {
-                            self.handle_picked(p, &paths, true, now);
-                        }
-                    }
-                }
-                crate::ime::FileEvent::Saved(_, ok) => {
-                    self.toast(if ok { tr("Ficheiro guardado") } else { tr("Não foi guardado") }, now);
-                }
             }
         }
     }
@@ -427,266 +468,102 @@ impl PalcoApp {
     /// Bring one file in as new songs: a SongbookPro / OpenSong / OnSong package, a
     /// ChordPro file with one or more songs, an OpenSong set, a Palco package, or a PDF
     /// whose chord charts become songs in order (a PDF without readable chords, and an
-    /// image, become a song showing the file). `own`: `src` is our own copy and may be
-    /// moved or removed. Returns the new songs and sets; problems go to `errs`.
+    /// image, become a song showing the file). `own`: `src` is our own copy, removed once
+    /// read; else it is a file of the import folder, which stays there: of one that came in
+    /// before only what is new is taken. Returns the new songs and sets; problems go to `errs`.
     pub(super) fn import_file(&mut self, src: &Path, own: bool, errs: &mut Vec<String>, info: &mut Vec<String>) -> (Vec<u64>, usize) {
         let dir = self.files_dir();
-        // a file to attach must be ours to move
-        let attach_copy = |src: &Path| -> Option<PathBuf> {
-            if own {
-                return Some(src.to_path_buf());
-            }
-            let tmp = std::env::temp_dir().join(format!("palco-in-{}", src.file_name().and_then(|n| n.to_str()).unwrap_or("f")));
-            std::fs::copy(src, &tmp).ok().map(|_| tmp)
-        };
-        let as_sheet = |app: &mut Self, errs: &mut Vec<String>| -> (Vec<u64>, usize) {
-            match attach_copy(src).map(|p| app.lib.song_from_file(&p, &dir)) {
-                Some(Ok(id)) => (vec![id], 0),
-                Some(Err(e)) => {
-                    errs.push(e);
-                    (vec![], 0)
-                }
-                None => {
-                    errs.push(crate::tf!("Não consegui ler {}", src.display()));
-                    (vec![], 0)
-                }
-            }
-        };
-        if sheet::kind_of(src) == FileKind::Image {
-            return as_sheet(self, errs);
+        let read = std::fs::read(src);
+        if own {
+            let _ = std::fs::remove_file(src);
         }
-        let Ok(bytes) = std::fs::read(src) else {
+        let Ok(bytes) = read else {
             errs.push(crate::tf!("Não consegui ler {}", src.display()));
             return (vec![], 0);
         };
-        let done = |src: &Path| {
-            if own {
-                let _ = std::fs::remove_file(src);
+        // an untitled song takes the file's own name, not our copy's
+        let name = Self::picked_name(src.file_name().and_then(|n| n.to_str()).unwrap_or(""));
+        // sheet music: a song for each file
+        let as_sheets = |app: &mut Self, mut sheets: Vec<(String, Vec<u8>)>, errs: &mut Vec<String>| -> Vec<u64> {
+            sheets.retain(|(_, data)| own || !app.lib.has_file(data));
+            let mut ids = Vec::new();
+            for (name, data) in sheets {
+                match app.lib.song_from_bytes(&name, &data, &dir) {
+                    Ok(id) => ids.push(id),
+                    Err(e) => errs.push(e),
+                }
             }
+            ids
         };
+        if sheet::kind_of(src) == FileKind::Image {
+            return (as_sheets(self, vec![(name.to_string(), bytes)], errs), 0);
+        }
         let pdf = crate::importer::is_pdf(&bytes);
-        if !pdf && !crate::importer::is_zip(&bytes) {
+        let zip = crate::importer::is_zip(&bytes);
+        if !pdf && !zip {
             let t = crate::importer::decode_text(&bytes);
-            if let Some(other) = crate::formats::read_bundle(&t) {
-                // a Palco set package: its songs (those missing) and the set
+            if let Some(mut other) = crate::formats::read_bundle(&t) {
+                // a Palco set package: its songs (those missing) and the set. One of the same
+                // name with other songs or keys (last week's "Domingo") stays, beside the new
+                let name = &other.sets[0].name;
+                let here = |s: &&crate::library::SongSet| s.folder == other.sets[0].folder && (s.name == *name || s.name.starts_with(&format!("{name} (")));
+                let same = self.lib.sets.iter().filter(here).find(|s| crate::formats::same_set(&self.lib, s, &other, &other.sets[0]));
+                other.sets[0].name = same.map_or_else(|| self.lib.free_set_name(name, None), |s| s.name.clone());
                 let n = super::connect::merge_libraries(&mut self.lib, &other, &dir);
                 info.push(crate::tf!("Pacote \"{}\": {n} novo(s)", other.sets[0].name));
                 if let Some(i) = self.lib.sets.iter().position(|s| s.name == other.sets[0].name) {
                     self.songs_tab = if self.lib.sets[i].folder { 3 } else { 1 };
                     self.set_view = Some(i);
+                    self.songs_open = true;
+                    self.panel = None;
                 }
-                done(src);
                 return (vec![], 1);
             }
             if t.trim().is_empty() || t.contains('\0') {
                 errs.push(tr("Ficheiro sem texto legível").into());
-                done(src);
                 return (vec![], 0);
             }
         }
-        let name = src.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let imp = crate::importer::from_bytes(name, &bytes);
-        if pdf {
-            if imp.songs.is_empty() {
-                // a scan or music notation: keep it as sheet music
-                return as_sheet(self, errs);
+        let mut imp = crate::importer::from_bytes(name, &bytes);
+        // (one alone was offered for restoring; the copies Palco keeps by itself are JSON)
+        if imp.backup || (!pdf && !zip && super::backup::read_backup(&bytes).is_some()) {
+            errs.push(crate::tf!("{name} é uma cópia de segurança do Palco. Para a trazer de volta: Restaurar › de um ficheiro."));
+            if !imp.backup {
+                return (vec![], 0);
             }
-            let n = imp.songs.len();
-            let (ids, sets) = self.lib.add_imported(imp);
-            if n == 1 {
-                // one song: keep the original PDF with it too
-                if let Some(p) = attach_copy(src) {
-                    let _ = self.lib.attach(ids[0], &p, &dir);
-                }
-            } else {
-                done(src);
-            }
-            info.push(crate::tf!("{n} música(s) encontrada(s) no PDF"));
-            return (ids, sets);
-        }
-        done(src);
-        if imp.is_empty() {
+        } else if pdf && imp.songs.is_empty() {
+            // a scan or music notation: keep it as sheet music
+            return (as_sheets(self, vec![(name.to_string(), bytes)], errs), 0);
+        } else if imp.is_empty() {
             errs.push(tr("Nenhuma música encontrada no ficheiro").into());
-            return (vec![], 0);
         }
-        self.lib.add_imported(imp)
-    }
-
-    /// The set name offered for an import: the file's name ("Concerto_de_Natal.pdf" →
-    /// "Concerto de Natal"), or a general name when several files came in.
-    fn set_name_for(src: Option<&Path>) -> String {
-        let Some(src) = src else { return tr("Alinhamento importado").to_string() };
-        let stem = src.file_stem().and_then(|n| n.to_str()).unwrap_or("");
-        let stem = stem.strip_prefix("palco-in-").unwrap_or(stem);
-        let stem = match stem.split_once('-') {
-            Some((d, rest)) if d.len() >= 12 && d.chars().all(|c| c.is_ascii_digit()) => rest,
-            _ => stem,
-        };
-        let name = stem.replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
-        if name.is_empty() {
-            tr("Alinhamento importado").to_string()
+        if imp.left_out > 0 {
+            errs.push(crate::tf!("{n} ficheiro(s) do pacote ficaram por ler: são demasiado grandes", n = imp.left_out));
+        }
+        if imp.cut {
+            errs.push(tr("O ficheiro não foi lido até ao fim: confirme as músicas e os alinhamentos").into());
+        }
+        let found = imp.songs.len();
+        // scans in a package: each a song with its sheet music, as when picked by themselves
+        let sheets = std::mem::take(&mut imp.sheets);
+        let (mut ids, sets) = if own {
+            self.lib.add_imported(imp)
         } else {
-            name
-        }
-    }
-
-    /// Use picked files. `moved`: the files are our own copies (Android) and may be moved.
-    pub(super) fn handle_picked(&mut self, purpose: PickFor, paths: &[PathBuf], moved: bool, now: f64) {
-        let dir = self.files_dir();
-        let mut msgs = Vec::new();
-        let mut info = Vec::new();
-        let mut new_songs: Vec<u64> = Vec::new();
-        let mut new_sets = 0;
-        for p in paths {
-            // on a computer keep the person's file where it is: copy it first
-            let src = if moved {
-                p.clone()
-            } else {
-                let tmp = std::env::temp_dir().join(format!("palco-in-{}", p.file_name().and_then(|n| n.to_str()).unwrap_or("f")));
-                if std::fs::copy(p, &tmp).is_err() {
-                    msgs.push(crate::tf!("Não consegui ler {}", p.display()));
-                    continue;
-                }
-                tmp
-            };
-            match purpose {
-                PickFor::Attach(id) | PickFor::Audio(id) => match self.lib.attach(id, &src, &dir) {
-                    Ok(FileKind::Audio) => {
-                        msgs.push(tr("Faixa de acompanhamento anexada").into());
-                        self.load_track_for(id);
-                    }
-                    Ok(_) => {
-                        if let Some(s) = self.lib.song_mut(id) {
-                            s.sheet = true;
-                        }
-                        msgs.push(tr("Partitura anexada").into());
-                    }
-                    Err(e) => msgs.push(e),
-                },
-                PickFor::NewSongs => {
-                    let (ids, sets) = self.import_file(&src, true, &mut msgs, &mut info);
-                    new_songs.extend(ids);
-                    new_sets += sets;
-                }
+            let added = self.lib.add_missing(imp);
+            if added.notes > 0 && added.songs.is_empty() && added.sets == 0 {
+                info.push(crate::tf!("Notas novas em {n} música(s)", n = added.notes));
             }
-        }
-        self.dirty = true;
-        let one = (paths.len() == 1).then(|| paths[0].as_path());
-        self.after_import(&new_songs, new_sets, one, msgs, info, now);
-        if self.panel == Some(Panel::FilePick) {
-            self.panel = None;
-        }
-    }
-
-    /// Open the first imported song, say what came in, and when several songs came in
-    /// (from any format, or several files at once) ask whether to make a set of them in
-    /// that order, named after the file (`one`: the only file imported).
-    pub(super) fn after_import(&mut self, songs: &[u64], sets: usize, one: Option<&Path>, errs: Vec<String>, info: Vec<String>, now: f64) {
-        self.pdf_set = (songs.len() > 1).then(|| (songs.to_vec(), Self::set_name_for(one)));
-        if let Some(&id) = songs.first() {
-            self.pause_set();
-            self.open_song(id, now);
-            // show the first imported song
-            if matches!(self.panel, Some(Panel::Import) | Some(Panel::FilePick)) {
-                self.panel = None;
-                self.songs_open = false;
-            }
-        }
-        // several songs: ask whether to make a set of them
-        if self.pdf_set.as_ref().map(|(ids, _)| ids.len() > 1).unwrap_or(false) {
-            self.panel = Some(Panel::PdfSet);
-            self.songs_open = false;
-        }
-        let mut summary = if songs.is_empty() { String::new() } else { crate::tf!("{} música(s) nova(s)", songs.len()) };
-        if sets > 0 && !songs.is_empty() {
-            summary += &crate::tf!(" · {n} alinhamento(s) ou pasta(s)", n = sets);
-        }
-        // a problem first, else what was found ("3 song(s) found in the PDF"), else the count
-        let msg = errs.into_iter().next().or_else(|| info.into_iter().next()).or_else(|| (!summary.is_empty()).then_some(summary));
-        if let Some(m) = msg {
-            self.toast(m, now);
-        }
-    }
-
-    /// "Create a set with these songs, in this order?" and its name.
-    pub(super) fn pdf_set_panel(&mut self, ui: &mut Ui, now: f64) {
-        let Some((ids, mut name)) = self.pdf_set.clone() else {
-            self.panel = None;
-            return;
+            (added.songs, added.sets)
         };
-        ui.label(RichText::new(crate::tf!("Foram importadas {n} músicas. Criar um alinhamento com elas, por esta ordem?", n = ids.len())).size(17.0));
-        ui.add_space(6.0);
-        for (k, id) in ids.iter().enumerate().take(12) {
-            let t = self.lib.song(*id).map(crate::library::song_title).unwrap_or_default();
-            ui.label(RichText::new(format!("{}. {t}", k + 1)).color(DARK_LABEL));
-        }
-        if ids.len() > 12 {
-            ui.label(RichText::new("…").color(DARK_LABEL));
-        }
-        ui.add_space(8.0);
-        ui.label(tr("Nome do alinhamento:"));
-        let edit = ui.add(egui::TextEdit::singleline(&mut name).margin(FIELD_MARGIN).hint_text(tr("Alinhamento importado")).desired_width(f32::INFINITY));
-        if edit.changed() {
-            self.pdf_set = Some((ids.clone(), name.clone()));
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if primary_button(ui, tr("Criar alinhamento"), APP_COLOR) {
-                let i = self.lib.push_set(&name, false, ids.clone());
-                let made = self.lib.sets[i].name.clone();
-                self.dirty = true;
-                self.pdf_set = None;
-                self.panel = None;
-                self.songs_open = true;
-                self.songs_tab = 1;
-                self.set_view = Some(i);
-                self.toast(crate::tf!("Alinhamento \"{made}\" criado"), now);
+        if pdf && !ids.is_empty() {
+            if found == 1 {
+                // one song: keep the original PDF with it too
+                errs.extend(self.lib.attach_bytes(ids[0], name, &bytes, &dir).err());
             }
-            if ui.button(tr("Não, obrigado")).clicked() {
-                self.pdf_set = None;
-                self.panel = None;
-            }
-        });
-    }
-
-    /// Computer: choose a file from the import folder or type its path.
-    pub(super) fn file_pick_panel(&mut self, ui: &mut Ui, now: f64) {
-        let Some(purpose) = self.desktop_pick else {
-            ui.label(tr("Nada para escolher."));
-            return;
-        };
-        let want: &[FileKind] = match purpose {
-            PickFor::Attach(_) => &[FileKind::Pdf, FileKind::Image],
-            PickFor::Audio(_) => &[FileKind::Audio],
-            PickFor::NewSongs => &[FileKind::Pdf, FileKind::Image, FileKind::Other],
-        };
-        ui.label(tr("Escreva o caminho do ficheiro:"));
-        ui.add(egui::TextEdit::singleline(&mut self.pick_path).margin(FIELD_MARGIN).hint_text("/caminho/para/ficheiro.pdf").desired_width(f32::INFINITY));
-        if primary_button(ui, tr("Usar este ficheiro"), APP_COLOR) && !self.pick_path.trim().is_empty() {
-            let p = PathBuf::from(self.pick_path.trim());
-            self.pick_path.clear();
-            self.handle_picked(purpose, &[p], false, now);
-            return;
+            info.push(crate::tf!("{n} música(s) encontrada(s) no PDF", n = found));
         }
-        if let Some(dir) = self.export_dir.as_ref().map(|d| d.join("Importar")) {
-            group_label(ui, &crate::tf!("Na pasta {}", dir.display()));
-            let _ = std::fs::create_dir_all(&dir);
-            let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default();
-            files.retain(|p| p.is_file() && want.contains(&sheet::kind_of(p)));
-            files.sort();
-            let mut pick = None;
-            for f in &files {
-                if menu_row(ui, f.file_name().and_then(|n| n.to_str()).unwrap_or("?"), "›").clicked() {
-                    pick = Some(f.clone());
-                }
-            }
-            if files.is_empty() {
-                ui.label(RichText::new(tr("Não há ficheiros deste tipo nessa pasta.")).color(DARK_LABEL));
-            }
-            if let Some(f) = pick {
-                self.handle_picked(purpose, &[f], false, now);
-            }
-        }
+        ids.extend(as_sheets(self, sheets, errs));
+        (ids, sets)
     }
 
     // ------------------------------------------------------------ attachments panel
@@ -701,7 +578,8 @@ impl PalcoApp {
         };
         let title = song::parse(&song.text).meta.title;
         group_label(ui, &title);
-        let mut remove = None;
+        let (mut remove, mut take) = (None, None);
+        let track = Self::track_of(&song);
         for (i, f) in song.files.iter().enumerate() {
             let kind = match f.kind {
                 FileKind::Pdf => "PDF",
@@ -709,33 +587,51 @@ impl PalcoApp {
                 FileKind::Audio => tr("Áudio"),
                 FileKind::Other => tr("Ficheiro"),
             };
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(kind).color(APP_COLOR).strong());
                 ui.label(&f.name);
-                if ui.small_button(tr("Tirar")).clicked() {
+                // recordings don't travel: here it is only a mention of the computer's
+                if f.kind == FileKind::Audio && !crate::sync::KEEPS_AUDIO && !Path::new(&f.path).is_file() {
+                    ui.label(RichText::new(tr("(fica só no computador)")).color(DARK_LABEL));
+                } else if asks_first(ui, Id::new(("take-off", song.id, &f.path)), tr("Tirar"), tr("Apagar?"), |ui, t| ui.small_button(t)) {
                     remove = Some(i);
                 }
+                // the round bar plays one recording: this one instead
+                if f.kind == FileKind::Audio && track.as_ref().is_some_and(|t| *t != f.path) && Path::new(&f.path).is_file() && ui.small_button(tr("Usar")).clicked() {
+                    take = Some(i);
+                }
             });
+        }
+        if let Some(i) = take {
+            if let (Some(t), Some(s)) = (song.files.iter().position(|f| Some(&f.path) == track.as_ref()), self.lib.song_mut(song.id)) {
+                s.files.swap(t, i);
+            }
+            self.dirty = true;
+            self.load_track_for(song.id);
         }
         if song.files.is_empty() {
             ui.label(RichText::new(tr("Sem ficheiros anexados.")).color(DARK_LABEL));
         }
         if let Some(i) = remove {
+            let first = self.sheet_pages(&Song { files: song.files[..i].to_vec(), ..song.clone() }).len();
+            let pages = self.sheet_pages(&Song { files: vec![song.files[i].clone()], ..song.clone() }).len();
             let gone = self.lib.song_mut(song.id).map(|s| s.files.remove(i));
             if let (Some(f), Some(s)) = (gone, self.lib.song_mut(song.id)) {
+                drop_pages(s, first, pages);
                 if !s.files.iter().any(|f| matches!(f.kind, FileKind::Pdf | FileKind::Image)) {
                     s.sheet = false;
                     s.bookmarks.clear();
                     s.links.clear();
                 }
                 if f.kind == FileKind::Audio {
-                    if let Some(p) = self.player.as_mut() {
+                    if let Some(p) = self.player.as_mut().filter(|p| p.loaded.as_deref() == Some(Path::new(&f.path))) {
                         p.unload();
                     }
                 }
             }
-            // a duplicate of the song may share it
-            if let Some(f) = song.files.get(i).filter(|f| !self.lib.uses_file(&f.path)) {
+            // a duplicate of the song may share it, and so does the library on the disk if this
+            // one is not saved
+            if let Some(f) = song.files.get(i).filter(|f| !self.look_only && !self.lib.uses_file(&f.path)) {
                 let _ = std::fs::remove_file(&f.path);
             }
             self.sheet.counts.clear();
@@ -763,7 +659,7 @@ impl PalcoApp {
             let mut del = None;
             if let Some(s) = self.lib.song_mut(song.id) {
                 for (i, b) in s.bookmarks.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(crate::tf!("pág. {}", b.page + 1));
                         changed |= ui.add(egui::TextEdit::singleline(&mut b.name).margin(FIELD_MARGIN).desired_width(180.0)).changed();
                         if ui.small_button("×").clicked() {
@@ -779,7 +675,7 @@ impl PalcoApp {
                     ui.label(RichText::new(tr("Na partitura, use \"Marcadores…\" > \"Marcar esta página\".")).size(12.0).color(DARK_LABEL));
                 }
                 if !s.links.is_empty() {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(crate::tf!("{} ligação(ões) entre sítios da partitura", s.links.len()));
                         if ui.small_button(tr("Apagar ligações")).clicked() {
                             s.links.clear();
@@ -806,31 +702,32 @@ impl PalcoApp {
         if self.player.is_some() {
             return true;
         }
-        if self.shot_mode || self.player_failed {
+        if self.shot_mode {
             return false;
         }
         match Player::open() {
             Ok(p) => {
-                p.set_gain(self.track_gain);
+                p.set_gain(self.s().levels.track);
                 self.player = Some(p);
                 true
             }
             Err(e) => {
-                self.player_failed = true;
                 self.toast(crate::tf!("Sem som: {e}"), now);
                 false
             }
         }
     }
 
+    /// The song's recording, if it is on this device (tablets don't get the computer's).
     fn track_of(song: &Song) -> Option<String> {
-        song.files.iter().find(|f| f.kind == FileKind::Audio).map(|f| f.path.clone())
+        song.files.iter().find(|f| f.kind == FileKind::Audio && Path::new(&f.path).is_file()).map(|f| f.path.clone())
     }
 
-    fn load_track_for(&mut self, id: u64) {
+    pub(super) fn load_track_for(&mut self, id: u64) {
         let Some(path) = self.lib.song(id).and_then(Self::track_of) else { return };
         if let Some(p) = self.player.as_mut() {
-            if p.loaded.as_deref() != Some(Path::new(&path)) {
+            // (again, if it could not be played: it may be there now)
+            if p.loaded.as_deref() != Some(Path::new(&path)) || p.failed() {
                 p.load(Path::new(&path));
             }
         }
@@ -866,15 +763,15 @@ impl PalcoApp {
         if self.player.as_ref().map(|p| p.drums_on()).unwrap_or(false) {
             self.update_drums(true);
         }
-        self.midi_song_opened(&song);
+        self.midi_song_opened(&song, now);
     }
 
     /// Pad on the key the song is played in.
     pub(super) fn update_pad(&mut self, on: bool) {
         let Some(song) = self.current_song() else { return };
-        let key = song::parse(&song.text).meta.key.map(|k| song::transpose_key(&k, self.song_transpose(&song), self.lib.settings.enharmonic));
+        let key = self.meta_of(&song).key.map(|k| song::transpose_key(&k, self.song_transpose(&song), self.lib.settings.enharmonic));
         let (hz, minor) = key.as_deref().and_then(crate::player::pad_root).unwrap_or((196.0, false));
-        let g = self.pad_gain;
+        let g = self.s().levels.pad;
         if let Some(p) = &self.player {
             p.pad(on, hz, minor, g);
         }
@@ -882,16 +779,21 @@ impl PalcoApp {
 
     /// Tempo and groove of the open song for the drum machine.
     pub(super) fn drum_setup(&self) -> (f32, usize) {
-        let meta = self.current_song().map(|s| song::parse(&s.text).meta);
-        let bpm = meta.as_ref().and_then(|m| m.tempo).unwrap_or(self.lib.settings.metronome_bpm);
-        let style = self.drum_style.unwrap_or_else(|| crate::drums::style_for_time(meta.and_then(|m| m.time)));
+        let time = self.current_song().and_then(|s| self.meta_of(&s).time);
+        let style = self.drum_style.unwrap_or_else(|| crate::drums::style_for_time(time));
+        // in 6/8 the tempo counts quavers, as the metronome does; the groove counts groups of three
+        let bpm = self.song_tempo() / if crate::drums::in_threes(time) { 3.0 } else { 1.0 };
         (bpm, style)
+    }
+
+    fn song_tempo(&self) -> f32 {
+        self.current_song().and_then(|s| self.meta_of(&s).tempo).unwrap_or(self.lib.settings.metronome_bpm)
     }
 
     pub(super) fn update_drums(&mut self, on: bool) {
         let (bpm, style) = self.drum_setup();
         if let Some(p) = &self.player {
-            p.drums(on, bpm, style, self.drum_gain);
+            p.drums(on, bpm, style, self.s().levels.drums);
         }
     }
 
@@ -907,11 +809,16 @@ impl PalcoApp {
         let t = library::unix_now();
         let (y, m, d, h, mi) = library::civil(t);
         let title = library::safe_file_name(&song::parse(&song.text).meta.title);
-        let path = std::env::temp_dir().join("palco-gravacoes").join(format!("Ensaio {title} {y}-{m:02}-{d:02} {h:02}h{mi:02}.wav"));
+        // (one that could not be attached may still be there)
+        let name = |n: u32| {
+            let again = if n > 1 { format!(" ({n})") } else { String::new() };
+            self.files_dir().with_file_name("gravacoes").join(format!("Ensaio {title} {y}-{m:02}-{d:02} {h:02}h{mi:02}{again}.wav"))
+        };
+        let path = (1..100).map(name).find(|p| !p.exists()).unwrap_or_else(|| name(100));
         match crate::audio::Recorder::start(&path) {
             Ok(r) => {
                 self.recorder = Some(r);
-                self.rec_song = Some(song.id);
+                self.rec_song = Some(song.uid);
             }
             Err(e) => self.toast(crate::tf!("Não foi possível gravar: {e} (o microfone tem de estar autorizado)"), now),
         }
@@ -921,17 +828,58 @@ impl PalcoApp {
         let Some(r) = self.recorder.take() else { return };
         let secs = r.seconds();
         match r.finish() {
-            Ok(path) => {
+            Ok((path, cut)) => {
                 let dir = self.files_dir();
-                match self.rec_song.and_then(|id| self.lib.attach(id, &path, &dir).ok()) {
-                    Some(_) => {
-                        self.dirty = true;
+                // the same song may have another id by now, and the id another song
+                let uid = self.rec_song.take().map(|uid| crate::names::current(&self.lib.renamed, &uid).to_string());
+                let id = self.lib.songs.iter().find(|s| Some(&s.uid) == uid.as_ref()).map(|s| s.id);
+                let kept = match id {
+                    // no song would name it at the next start: it stays where it can be found
+                    _ if self.look_only => None,
+                    Some(id) => Some(self.lib.attach(id, &path, &dir)),
+                    // deleted meanwhile: it comes back with the song
+                    None => uid.and_then(|uid| self.lib.attach_deleted(&uid, &path, &dir)),
+                };
+                self.dirty = true;
+                match (kept, cut) {
+                    (Some(Ok(_)), Some(e)) => self.toast(crate::tf!("A gravação parou ({e}); guardei {} nos ficheiros da música", song::format_duration(secs as u32)), now),
+                    (Some(Ok(_)), None) => {
                         self.toast(crate::tf!("Gravação de {} guardada nos ficheiros da música", song::format_duration(secs as u32)), now);
                     }
-                    None => self.toast(crate::tf!("Gravação guardada em {}", path.display()), now),
+                    (_, Some(e)) => self.toast(crate::tf!("A gravação parou ({e}); o que há está em {}", path.display()), now),
+                    _ => self.toast(crate::tf!("Gravação guardada em {}", path.display()), now),
                 }
             }
             Err(e) => self.toast(crate::tf!("A gravação falhou: {e}"), now),
+        }
+    }
+
+    /// Each frame: the sounds follow the song as it is now, and what went wrong is said.
+    pub(super) fn sound_tick(&mut self, ctx: &egui::Context, now: f64) {
+        if self.player.as_ref().is_some_and(|p| p.lost()) {
+            self.player = None;
+            self.toast(crate::tf!("Sem som: {e}", e = tr("a saída de som desligou-se")), now);
+        }
+        if let Some(p) = &self.player {
+            p.set_gain(self.s().levels.track);
+            let (pad, drums, error) = (p.pad_on(), p.drums_on(), p.error.lock().ok().and_then(|mut e| e.take()));
+            if pad {
+                self.update_pad(true);
+            }
+            if drums {
+                self.update_drums(true);
+            }
+            if let Some(e) = error {
+                self.toast(crate::tf!("Faixa: {e}"), now);
+            }
+        }
+        if let Some(r) = &self.recorder {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            if r.failed() {
+                self.rec_stop(now);
+            } else if r.deaf() {
+                self.toast(tr(DEAF), now);
+            }
         }
     }
 
@@ -961,7 +909,10 @@ impl PalcoApp {
 
     /// Open a web address: the phone's app on Android, the browser on a computer.
     pub(super) fn open_link(&self, ctx: &egui::Context, url: &str) {
-        if !crate::ime::open_url(url) && !self.shot_mode {
+        if self.shot_mode || !crate::webimport::is_web(url) {
+            return;
+        }
+        if !crate::ime::open_url(url) {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
     }
@@ -971,7 +922,7 @@ impl PalcoApp {
         group_label(ui, tr("Links (YouTube, gravações, sites)"));
         let (mut open, mut remove) = (None, None);
         for (i, u) in song.urls.iter().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let short: String = u.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").chars().take(48).collect();
                 if ui.link(short).clicked() {
                     open = Some(u.clone());
@@ -982,7 +933,7 @@ impl PalcoApp {
             });
         }
         let mut add = None;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let r = ui.add(egui::TextEdit::singleline(&mut self.link_input).margin(FIELD_MARGIN).hint_text(tr("Colar um endereço (https://…)")).desired_width(300.0));
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui.button(tr("Juntar")).clicked() || enter) && !self.link_input.trim().is_empty() {
@@ -1019,8 +970,13 @@ impl PalcoApp {
         }
     }
 
+    /// On a phone the bar of the backing track does not fit beside the pill: it goes over it.
+    pub(super) fn track_above(&self, ctx: &egui::Context) -> bool {
+        self.pill_visible() && safe_rect(ctx).width() < PILL_W + 36.0 + 220.0 && self.current.and_then(|id| self.lib.song(id)).and_then(Self::track_of).is_some()
+    }
+
     /// Small bar for the backing track, bottom left of the song.
-    pub(super) fn track_bar(&mut self, ctx: &egui::Context, now: f64) {
+    pub(super) fn track_bar(&mut self, ctx: &egui::Context, now: f64, bottom: f32) {
         if self.drawing || self.songs_open || self.panel.is_some() {
             return;
         }
@@ -1028,9 +984,10 @@ impl PalcoApp {
         let Some(path) = Self::track_of(&song) else { return };
         let name = song.files.iter().find(|f| f.path == path).map(|f| f.name.clone()).unwrap_or_default();
         let screen = safe_rect(ctx);
-        let bottom = screen.bottom() - if self.live_bar_visible() { LIVEBAR_H } else { 0.0 } - 10.0;
-        let beside = if self.pill_visible() { PILL_W + 36.0 } else { 0.0 };
-        let size = vec2((screen.width() * 0.5).min(380.0).min(screen.width() - beside), 44.0);
+        let above = self.track_above(ctx);
+        let bottom = bottom.min(screen.bottom()) - if above { PILL_H + 12.0 } else { 10.0 };
+        let beside = if self.pill_visible() && !above { PILL_W + 36.0 } else { 20.0 };
+        let size = vec2((screen.width() * 0.5).clamp(300.0, 380.0).min(screen.width() - beside), TRACK_H);
         let rect = Rect::from_min_size(pos2(screen.left() + 10.0, bottom - size.y), size);
         let (playing, pos, total) = match &self.player {
             Some(p) if p.loaded.as_deref() == Some(Path::new(&path)) => {
@@ -1065,10 +1022,13 @@ impl PalcoApp {
             // name and time, with a bar to jump
             let tx = rect.left() + 88.0;
             let tw = rect.right() - 16.0 - tx;
-            let clip = p.with_clip_rect(Rect::from_min_max(pos2(tx, rect.top()), pos2(rect.right() - 12.0, rect.bottom())));
-            clip.text(pos2(tx, rect.top() + 6.0), Align2::LEFT_TOP, &name, FontId::proportional(12.5), Color32::WHITE);
             let t = format!("{} / {}", song::format_duration(pos as u32), if total > 0.0 { song::format_duration(total as u32) } else { "–".into() });
-            clip.text(pos2(rect.right() - 16.0, rect.top() + 6.0), Align2::RIGHT_TOP, t, FontId::proportional(12.0), Color32::from_gray(190));
+            let time = p.text(pos2(rect.right() - 16.0, rect.top() + 6.0), Align2::RIGHT_TOP, t, FontId::proportional(12.0), Color32::from_gray(190));
+            // a long name ends in "…" before the time instead of running over it
+            let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(12.5), Color32::WHITE);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((time.left() - 10.0 - tx).max(0.0));
+            let line = p.layout_job(job);
+            p.galley(pos2(tx, rect.top() + 6.0), line, Color32::WHITE);
             let bar = Rect::from_min_size(pos2(tx, rect.bottom() - 13.0), vec2(tw, 4.0));
             p.rect_filled(bar, CornerRadius::same(2), Color32::from_gray(80));
             if total > 0.0 {
@@ -1101,9 +1061,6 @@ impl PalcoApp {
                 }
             }
         }
-        if let Some(e) = self.player.as_ref().and_then(|p| p.error.lock().ok().and_then(|mut e| e.take())) {
-            self.toast(crate::tf!("Faixa: {e}"), now);
-        }
     }
 
     /// Backing track and pad controls (Playback panel).
@@ -1125,13 +1082,7 @@ impl PalcoApp {
                     }
                 }
             }
-            let mut g = self.track_gain;
-            if ui.add(egui::Slider::new(&mut g, 0.0..=1.5).text(tr("Volume da faixa")).show_value(false)).changed() {
-                self.track_gain = g;
-                if let Some(p) = &self.player {
-                    p.set_gain(g);
-                }
-            }
+            self.dirty |= ui.add(egui::Slider::new(&mut self.lib.settings.levels.track, 0.0..=1.5).text(tr("Volume da faixa")).show_value(false)).changed();
             if toggle_row(ui, tr("Tocar a faixa logo ao abrir a música"), &mut self.lib.settings.track_autoplay) {
                 self.dirty = true;
             }
@@ -1143,19 +1094,13 @@ impl PalcoApp {
                 .current_song()
                 .and_then(|s| song::parse(&s.text).meta.key.map(|k| song::transpose_key(&k, self.song_transpose(&s), self.lib.settings.enharmonic)))
                 .unwrap_or_else(|| "G".into());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if primary_button(ui, if on { tr("■ Parar pad") } else { tr("▶ Pad") }, if on { SECONDARY } else { APP_COLOR }) && self.ensure_player(now) {
                     self.update_pad(!on);
                 }
                 ui.label(RichText::new(crate::tf!("Tom de {key}")).size(18.0).strong());
             });
-            let mut g = self.pad_gain;
-            if ui.add(egui::Slider::new(&mut g, 0.0..=1.0).text(tr("Volume do pad")).show_value(false)).changed() {
-                self.pad_gain = g;
-                if on {
-                    self.update_pad(true);
-                }
-            }
+            self.dirty |= ui.add(egui::Slider::new(&mut self.lib.settings.levels.pad, 0.0..=1.0).text(tr("Volume do pad")).show_value(false)).changed();
             ui.label(RichText::new(tr("Acorde suave e contínuo que acompanha o tom da música (muda sozinho ao mudar de música; entra e sai devagar).")).size(12.0).color(DARK_LABEL));
         });
         group_label(ui, tr("Gravar o ensaio"));
@@ -1169,7 +1114,7 @@ impl PalcoApp {
                 }
                 Some(r) => {
                     let (secs, level) = (r.seconds(), r.level());
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(crate::tf!("A gravar {}", song::format_duration(secs as u32))).size(18.0).strong().color(Color32::from_rgb(0xE0, 0x40, 0x40)));
                         let (bar, _) = ui.allocate_exact_size(vec2(160.0, 10.0), Sense::hover());
                         ui.painter().rect_filled(bar, CornerRadius::same(5), Color32::from_gray(60));
@@ -1186,8 +1131,8 @@ impl PalcoApp {
         group_label(ui, tr("Bateria"));
         card(ui, |ui| {
             let on = self.player.as_ref().map(|p| p.drums_on()).unwrap_or(false);
-            let (bpm, style) = self.drum_setup();
-            ui.horizontal(|ui| {
+            let (bpm, style) = (self.song_tempo(), self.drum_setup().1);
+            ui.horizontal_wrapped(|ui| {
                 if primary_button(ui, if on { tr("■ Parar bateria") } else { tr("▶ Bateria") }, if on { SECONDARY } else { APP_COLOR }) && self.ensure_player(now) {
                     self.update_drums(!on);
                 }
@@ -1213,84 +1158,13 @@ impl PalcoApp {
             });
             if let Some(p) = pick {
                 self.drum_style = p;
-                if on {
-                    self.update_drums(true);
-                }
             }
-            let mut g = self.drum_gain;
-            if ui.add(egui::Slider::new(&mut g, 0.0..=1.2).text(tr("Volume da bateria")).show_value(false)).changed() {
-                self.drum_gain = g;
-                if on {
-                    self.update_drums(true);
-                }
-            }
+            self.dirty |= ui.add(egui::Slider::new(&mut self.lib.settings.levels.drums, 0.0..=1.2).text(tr("Volume da bateria")).show_value(false)).changed();
             ui.label(RichText::new(tr("Segue o tempo (Tempo:) e o compasso da música; muda sozinha ao mudar de música.")).size(12.0).color(DARK_LABEL));
         });
     }
 
     // ------------------------------------------------------------ PDF, print, share
-
-    /// Songs of the current song or a set, as printed.
-    fn print_songs(&self, set: Option<usize>) -> (String, Vec<crate::pdfout::PrintSong>) {
-        match set.and_then(|i| self.lib.sets.get(i)) {
-            Some(s) => {
-                let songs = s
-                    .songs
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, id)| {
-                        let song = self.lib.song(*id)?;
-                        Some(crate::pdfout::PrintSong { text: song.text.clone(), shift: s.keys.get(id).copied().unwrap_or(song.transpose), number: Some(i + 1) })
-                    })
-                    .collect();
-                (s.name.clone(), songs)
-            }
-            None => match self.current_song() {
-                Some(s) => {
-                    let title = song::parse(&s.text).meta.title;
-                    let shift = self.song_transpose(&s);
-                    (title, vec![crate::pdfout::PrintSong { text: s.text.clone(), shift, number: None }])
-                }
-                None => (String::new(), Vec::new()),
-            },
-        }
-    }
-
-    /// Make the PDF; returns its path in the app's folder.
-    pub(super) fn make_pdf(&self, set: Option<usize>) -> Option<(String, PathBuf)> {
-        let (title, songs) = self.print_songs(set);
-        if songs.is_empty() {
-            return None;
-        }
-        let cover = set.map(|i| self.lib.set_overview(i));
-        let bytes = crate::pdfout::songs_pdf(&title, &songs, cover.as_deref(), self.lib.settings.enharmonic);
-        let dir = self.files_dir().join("pdf");
-        std::fs::create_dir_all(&dir).ok()?;
-        let path = dir.join(format!("{}.pdf", library::safe_file_name(&title)));
-        std::fs::write(&path, bytes).ok()?;
-        Some((title, path))
-    }
-
-    /// "Guardar PDF" (SongbookPro "Print or save this song as a pdf").
-    pub(super) fn save_pdf(&mut self, set: Option<usize>, now: f64) {
-        let Some((title, path)) = self.make_pdf(set) else { return };
-        self.next_token += 1;
-        let name = format!("{}.pdf", library::safe_file_name(&title));
-        if crate::ime::save(self.next_token, &path.to_string_lossy(), &name, "application/pdf") {
-            return;
-        }
-        let msg = match &self.export_dir {
-            Some(dir) => {
-                let dest = dir.join(&name);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&path, &dest)) {
-                    Ok(_) => crate::tf!("PDF guardado em {}", dest.display()),
-                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                }
-            }
-            None => crate::tf!("PDF em {}", path.display()),
-        };
-        self.toast(msg, now);
-    }
 
     /// Set package: the set and its songs in one .palco file (OpenSong "Set bundle").
     pub(super) fn save_bundle(&mut self, si: usize, now: f64) {
@@ -1301,55 +1175,7 @@ impl PalcoApp {
             self.toast(crate::tf!("Não foi possível criar o pacote: {e}"), now);
             return;
         }
-        self.next_token += 1;
-        if crate::ime::save(self.next_token, &tmp.to_string_lossy(), &name, "application/octet-stream") {
-            return;
-        }
-        let msg = match &self.export_dir {
-            Some(dir) => {
-                let dest = dir.join(&name);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&tmp, &dest)) {
-                    Ok(_) => crate::tf!("Pacote guardado em {} — abra-o noutro aparelho em Importar", dest.display()),
-                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                }
-            }
-            None => crate::tf!("Pacote em {}", tmp.display()),
-        };
-        self.toast(msg, now);
-    }
-
-    /// The song as one PNG picture (to send in a message).
-    pub(super) fn save_png(&mut self, now: f64) {
-        let Some((title, pdf)) = self.make_pdf(None) else { return };
-        let name = format!("{}.png", library::safe_file_name(&title));
-        let png = pdf.with_extension("png");
-        if let Err(e) = sheet::pdf_to_png(&pdf, &png, 1240) {
-            self.toast(crate::tf!("Não foi possível criar a imagem: {e}"), now);
-            return;
-        }
-        self.next_token += 1;
-        if crate::ime::save(self.next_token, &png.to_string_lossy(), &name, "image/png") {
-            return;
-        }
-        let msg = match &self.export_dir {
-            Some(dir) => {
-                let dest = dir.join(&name);
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::copy(&png, &dest)) {
-                    Ok(_) => crate::tf!("Imagem guardada em {}", dest.display()),
-                    Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                }
-            }
-            None => crate::tf!("Imagem em {}", png.display()),
-        };
-        self.toast(msg, now);
-    }
-
-    /// "Imprimir": the system print screen (Android); on a computer the PDF is saved to print.
-    pub(super) fn print_pdf(&mut self, set: Option<usize>, now: f64) {
-        let Some((title, path)) = self.make_pdf(set) else { return };
-        if !crate::ime::print(&path.to_string_lossy(), &title) {
-            self.save_pdf(set, now);
-        }
+        self.save_as(tmp, &name, "application/octet-stream", now);
     }
 
     /// Share text with another app (Android) or copy it (computer).
@@ -1360,32 +1186,39 @@ impl PalcoApp {
         }
     }
 
+    /// The song's text to send or save, in the key it is on the screen.
+    pub(super) fn shared_text(&self, song: &Song) -> String {
+        match self.shown_transpose(song) {
+            0 => song.text.clone(),
+            shift => song::transpose_text(&song.text, shift, self.lib.settings.enharmonic),
+        }
+    }
+
     /// Print, PDF and share buttons for the current song (Share panel).
     pub(super) fn share_extras(&mut self, ui: &mut Ui, now: f64) {
         let Some(song) = self.current_song() else { return };
         group_label(ui, tr("PDF, imprimir e enviar"));
         if menu_row(ui, tr("Guardar como PDF"), "").clicked() {
-            self.save_pdf(None, now);
+            self.print(None, Use::Save, now);
         }
         if menu_row(ui, tr("Imprimir"), "").clicked() {
-            self.print_pdf(None, now);
+            self.print(None, Use::Print, now);
         }
         if menu_row(ui, tr("Guardar como imagem (PNG)"), "").clicked() {
-            self.save_png(now);
+            self.print(None, Use::Picture, now);
         }
         if menu_row(ui, tr("Enviar letra e acordes (WhatsApp, e-mail…)"), "").clicked() {
-            let shift = self.song_transpose(&song);
-            let text = if shift != 0 { song::transpose_text(&song.text, shift, self.lib.settings.enharmonic) } else { song.text.clone() };
+            let text = self.shared_text(&song);
             let title = song::parse(&song.text).meta.title;
             self.share_text(ui, &title, song::to_chordpro(&text), now);
         }
         if let Some(si) = self.active_set {
             let name = self.lib.sets.get(si).map(|s| s.name.clone()).unwrap_or_default();
             if menu_row(ui, &crate::tf!("PDF do alinhamento \"{name}\""), "").clicked() {
-                self.save_pdf(Some(si), now);
+                self.print(Some(si), Use::Save, now);
             }
             if menu_row(ui, tr("Imprimir o alinhamento"), "").clicked() {
-                self.print_pdf(Some(si), now);
+                self.print(Some(si), Use::Print, now);
             }
         }
     }

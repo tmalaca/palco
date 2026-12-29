@@ -25,15 +25,6 @@ pub(super) fn primary_button(ui: &mut Ui, label: &str, fill: Color32) -> bool {
 }
 
 impl PalcoApp {
-    pub(super) fn begin_edit(&mut self, id: Option<u64>) {
-        self.editor_song = id.and_then(|i| self.lib.song(i)).map(|s| (s.id, s.uid.clone(), s.text.clone()));
-        self.editor_text = match &self.editor_song {
-            Some((_, _, text)) => text.clone(),
-            None => tr(library::NEW_SONG_TEMPLATE).to_string(),
-        };
-        self.panel = Some(Panel::Editor);
-    }
-
     pub(super) fn panels(&mut self, ctx: &egui::Context, now: f64) {
         let Some(panel) = self.panel else { return };
         let title = match panel {
@@ -63,10 +54,13 @@ impl PalcoApp {
             Panel::Band => tr("Ligar à banda"),
             Panel::Midi => "MIDI",
             Panel::Cloud => tr("Nuvem (WebDAV)"),
+            Panel::Sync => tr("Computador e tablet"),
             Panel::Replace => tr("Procurar e substituir"),
             Panel::Usage => tr("Mais tocadas"),
             Panel::Profiles => tr("Perfis"),
             Panel::PdfSet => tr("Criar alinhamento"),
+            Panel::ImportSets => tr("Alinhamentos do ficheiro"),
+            Panel::LyricsOnly => tr("Só a letra"),
         };
         let done = modal_frame(ctx, title, |ui| match panel {
             Panel::Share => self.share_panel(ui, now),
@@ -76,6 +70,7 @@ impl PalcoApp {
             Panel::Band => self.band_panel(ui, now),
             Panel::Midi => self.midi_panel(ui, now),
             Panel::Cloud => self.cloud_panel(ui, now),
+            Panel::Sync => self.sync_panel(ui, now),
             Panel::Replace => self.replace_panel(ui, now),
             Panel::Usage => self.usage_panel(ui, now),
             Panel::Profiles => self.profiles_panel(ui, now),
@@ -88,7 +83,9 @@ impl PalcoApp {
             Panel::Messages => self.messages_panel(ui, now),
             Panel::Editor => self.editor_panel(ui, now),
             Panel::Import => self.import_panel(ui, now),
+            Panel::LyricsOnly => self.lyrics_only_panel(ui, now),
             Panel::PdfSet => self.pdf_set_panel(ui, now),
+            Panel::ImportSets => self.import_sets_panel(ui, now),
             Panel::ConfirmDelete(id) => self.confirm_delete(ui, id, now),
             Panel::Tuner => self.tuner_panel(ui),
             Panel::Diagrams => self.diagrams_panel(ui),
@@ -100,6 +97,8 @@ impl PalcoApp {
             Panel::WebImport => self.web_panel(ui, now),
             Panel::About => {
                 ui.label(RichText::new("Palco").size(26.0).strong());
+                ui.label(RichText::new(crate::tf!("Versão {v}", v = env!("CARGO_PKG_VERSION"))).size(15.0).color(DARK_LABEL));
+                ui.add_space(4.0);
                 ui.label(tr("Caderno de músicas para músicos: cifras, alinhamentos, transposição, capo, metrónomo e rolagem automática."));
                 ui.add_space(8.0);
                 ui.label(RichText::new(tr("As músicas ficam guardadas neste aparelho.")).color(DARK_LABEL));
@@ -109,8 +108,11 @@ impl PalcoApp {
             }
         });
         if done {
-            if panel == Panel::Editor {
-                self.save_editor(now);
+            if panel == Panel::Editor && !self.keep_draft(now) {
+                return;
+            }
+            if panel == Panel::ImportSets && self.panel == Some(panel) {
+                self.keep_ticked_sets(now);
             }
             if self.panel == Some(panel) {
                 self.panel = None;
@@ -124,58 +126,51 @@ impl PalcoApp {
             return;
         };
         let title = song::parse(&song.text).meta.title;
+        // in the key it is on the screen
+        let text = self.shared_text(&song);
         group_label(ui, &title);
         let mut copied = None;
         if menu_row(ui, tr("Copiar como ChordPro"), "").clicked() {
-            ui.ctx().copy_text(song::to_chordpro(&song.text));
+            ui.ctx().copy_text(song::to_chordpro(&text));
             copied = Some(tr("ChordPro copiado"));
         }
         if menu_row(ui, tr("Copiar como texto com acordes"), "").clicked() {
-            ui.ctx().copy_text(song.text.clone());
+            ui.ctx().copy_text(text.clone());
             copied = Some(tr("Texto copiado"));
         }
         if menu_row(ui, tr("Copiar só a letra"), "").clicked() {
-            ui.ctx().copy_text(song::to_plain_lyrics(&song.text));
+            ui.ctx().copy_text(song::to_plain_lyrics(&text));
             copied = Some(tr("Letra copiada"));
+        }
+        if menu_row(ui, tr("Enviar para o Cifra Club"), "›").on_hover_text(tr("Copia a cifra com os acordes por cima da letra e abre a página do Cifra Club onde se enviam cifras: cole-a lá.")).clicked() {
+            // chord sites take charts only through their own page: to paste it there
+            ui.ctx().copy_text(crate::formats::to_chords_over_lyrics(&text));
+            let url = "https://www.cifraclub.com.br/enviar/";
+            if !self.shot_mode && !crate::ime::open_url(url) {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+            copied = Some(tr("Cifra copiada. No Cifra Club, entre na sua conta e cole-a no campo da cifra."));
         }
         if let Some(c) = copied {
             self.toast(c, now);
         }
         group_label(ui, tr("Exportar ficheiro"));
-        let mut saved: Option<String> = None;
         for (label, ext, body) in [
-            (tr("Guardar .onsong"), "onsong", song.text.clone()),
-            (tr("Guardar .chordpro"), "chordpro", song::to_chordpro(&song.text)),
-            (tr("Guardar .txt (só letra)"), "txt", song::to_plain_lyrics(&song.text)),
+            (tr("Guardar .onsong"), "onsong", text.clone()),
+            (tr("Guardar .chordpro"), "chordpro", song::to_chordpro(&text)),
+            (tr("Guardar .txt (só letra)"), "txt", song::to_plain_lyrics(&text)),
         ] {
             if menu_row(ui, label, "").clicked() {
-                saved = Some(match &self.export_dir {
-                    Some(dir) => {
-                        let path = dir.join(format!("{}.{ext}", library::safe_file_name(&title)));
-                        match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, body)) {
-                            Ok(_) => crate::tf!("Guardado em {}", path.display()),
-                            Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                        }
-                    }
-                    None => tr("Sem pasta para guardar").to_string(),
-                });
+                let mime = if ext == "txt" { "text/plain" } else { "application/octet-stream" };
+                self.save_text_as(&format!("{}.{ext}", library::safe_file_name(&title)), &body, mime, now);
             }
-        }
-        if let Some(s) = saved {
-            self.toast(s, now);
         }
         self.share_extras(ui, now);
         group_label(ui, tr("Alinhamento"));
-        if let Some(set) = self.active_set.and_then(|i| self.lib.sets.get(i)) {
+        if let Some(si) = self.active_set.filter(|i| *i < self.lib.sets.len()) {
             if menu_row(ui, tr("Copiar lista do alinhamento"), "").clicked() {
-                let mut t = format!("{}\n\n", set.name);
-                for (i, id) in set.songs.iter().enumerate() {
-                    if let Some(s) = self.lib.song(*id) {
-                        let m = song::parse(&s.text).meta;
-                        t += &format!("{}. {} ({})\n", i + 1, m.title, m.key.unwrap_or_default());
-                    }
-                }
-                ui.ctx().copy_text(t);
+                // (with the keys the set plays them in)
+                ui.ctx().copy_text(self.lib.set_overview(si));
                 self.toast(tr("Lista copiada"), now);
             }
         } else {
@@ -187,7 +182,7 @@ impl PalcoApp {
         group_label(ui, tr("Metrónomo"));
         card(ui, |ui| {
             let (lo, hi) = (self.lib.settings.min_bpm, self.lib.settings.max_bpm);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add(egui::Button::new(RichText::new("−").size(24.0)).min_size(vec2(52.0, 44.0))).clicked() {
                     self.metro.bpm = (self.metro.bpm - 1.0).max(lo);
                 }
@@ -197,8 +192,14 @@ impl PalcoApp {
                 }
                 ui.label(RichText::new("BPM").color(DARK_LABEL));
             });
-            ui.add(egui::Slider::new(&mut self.metro.bpm, lo..=hi).step_by(1.0).show_value(false));
-            ui.horizontal(|ui| {
+            // (a song may be slower or faster than the slider goes: only a touch changes it)
+            let near = self.metro.bpm.round().clamp(lo, hi);
+            let mut bpm = near;
+            ui.add(egui::Slider::new(&mut bpm, lo..=hi).step_by(1.0).show_value(false));
+            if bpm != near {
+                self.metro.bpm = bpm;
+            }
+            ui.horizontal_wrapped(|ui| {
                 if ui.add(egui::Button::new(tr("Marcar o ritmo")).min_size(vec2(130.0, 40.0))).clicked() {
                     self.metro.taps.retain(|t| now - *t < 2.5);
                     self.metro.taps.push(now);
@@ -215,7 +216,7 @@ impl PalcoApp {
                     self.toggle_metronome(now);
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Compasso"));
                 for n in [2u32, 3, 4, 6] {
                     let label = if n == 6 { "6/8".to_string() } else { format!("{n}/4") };
@@ -225,7 +226,7 @@ impl PalcoApp {
                 }
             });
             let (beat, on) = self.metro_state(now).unwrap_or((u32::MAX, false));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for b in 0..self.metro.beats_per_bar {
                     let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
                     let lit = on && b == beat;
@@ -241,11 +242,7 @@ impl PalcoApp {
                     ui.painter().circle_filled(r.center(), 8.0, c);
                 }
             });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.sound_on, tr("Som"));
-                ui.add(egui::Slider::new(&mut self.metro_gain, 0.0..=crate::audio::MIX_MAX_GAIN).text(tr("Volume")).show_value(false));
-            });
-            ui.add(egui::Slider::new(&mut self.metro_pan, -1.0..=1.0).text(tr("Esquerda / direita")).show_value(false));
+            self.metronome_levels(ui);
             let mut snd = self.lib.settings.metronome_sound;
             segmented(ui, &crate::audio::METRO_SOUNDS.map(tr), &mut snd, ui.available_width());
             if snd != self.lib.settings.metronome_sound {
@@ -253,14 +250,15 @@ impl PalcoApp {
                 self.dirty = true;
             }
             if self.current.is_some() && ui.button(tr("Guardar BPM e compasso na música")).clicked() {
-                let bpm = format!("{:.0}", self.metro.bpm);
-                let time = if self.metro.beats_per_bar == 6 { "6/8".to_string() } else { format!("{}/4", self.metro.beats_per_bar) };
+                let bpm = self.metro.bpm.to_string();
+                let own = self.current_song().and_then(|s| self.meta_of(&s).time);
+                let time = metronome::time_text(self.metro.beats_per_bar, own);
                 self.edit_meta("Tempo", &bpm);
                 self.edit_meta("Time", &time);
                 self.toast(tr("Guardado na música"), now);
             }
             ui.label(
-                RichText::new(tr("O metrónomo pisca na barra de menus e na barra inferior: verde-água no 1.º tempo, cinzento nos outros."))
+                RichText::new(tr("O metrónomo pisca na barra de menus e na barra inferior: mais forte no 1.º tempo."))
                     .size(12.0)
                     .color(DARK_LABEL),
             );
@@ -268,7 +266,7 @@ impl PalcoApp {
 
         group_label(ui, tr("Rolagem automática"));
         card(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Duração"));
                 if ui.button("−5 s").clicked() {
                     self.auto.duration = self.auto.duration.saturating_sub(5).max(5);
@@ -278,7 +276,7 @@ impl PalcoApp {
                     self.auto.duration += 5;
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let running = self.auto.running;
                 if primary_button(ui, if running { tr("■ Parar") } else { tr("▶ Iniciar") }, if running { SECONDARY } else { APP_COLOR }) {
                     if running {
@@ -290,6 +288,8 @@ impl PalcoApp {
                 }
                 if ui.button(tr("Voltar ao início")).clicked() {
                     self.set_scroll = Some(0.0);
+                    self.page = 0;
+                    self.sheet.half = false;
                     self.auto.running = false;
                 }
             });
@@ -300,7 +300,7 @@ impl PalcoApp {
             }
             let mut v = self.lib.settings.autoscroll_auto_start;
             let label = AUTO_START.iter().find(|a| a.1 == v).map(|a| tr(a.0)).unwrap_or(tr("Desligado"));
-            ui.horizontal(|ui| {
+            ui.vertical(|ui| {
                 ui.label(tr("Rolar sempre ao abrir"));
                 egui::ComboBox::from_id_salt("auto_start").selected_text(label).show_ui(ui, |ui| {
                     for (l, val) in AUTO_START {
@@ -320,6 +320,11 @@ impl PalcoApp {
                 .size(12.0)
                 .color(DARK_LABEL),
             );
+            ui.label(
+                RichText::new(tr("Nos modos Páginas e Palco, as páginas viram sozinhas nesse mesmo tempo."))
+                    .size(12.0)
+                    .color(DARK_LABEL),
+            );
         });
         if toggle_row(ui, tr("Sem duração: usar a duração da faixa de acompanhamento"), &mut self.lib.settings.autoscroll_track) {
             self.dirty = true;
@@ -329,57 +334,45 @@ impl PalcoApp {
 
     /// Replace, insert or (with an empty value) remove a "Name: value" line in the current song.
     pub(super) fn edit_meta(&mut self, name: &str, value: &str) {
-        let Some(id) = self.current else { return };
-        let Some(song) = self.lib.song_mut(id) else { return };
-        let mut lines: Vec<String> = song.text.lines().map(|l| l.to_string()).collect();
-        let lname = name.to_lowercase();
-        let found = lines
-            .iter()
-            .position(|l| !l.contains('[') && l.split_once(':').map(|(k, _)| k.trim().to_lowercase() == lname).unwrap_or(false));
-        match found {
-            Some(i) if value.is_empty() => {
-                lines.remove(i);
-            }
-            Some(i) => lines[i] = format!("{name}: {value}"),
-            None if !value.is_empty() => {
-                let mut at = 0;
-                for (i, l) in lines.iter().enumerate().take(12) {
-                    if l.trim().is_empty() {
-                        break;
-                    }
-                    at = i + 1;
-                }
-                lines.insert(at.min(lines.len()), format!("{name}: {value}"));
-            }
-            None => {}
+        let Some(song) = self.current.and_then(|id| self.lib.song_mut(id)) else { return };
+        let text = crate::header::set(&song.text, name, value);
+        if text != song.text {
+            song.text = text;
+            self.dirty = true;
         }
-        song.text = lines.join("\n") + "\n";
-        self.dirty = true;
     }
 
     fn pedals_panel(&mut self, ui: &mut Ui) {
         ui.label(tr("Pedais Bluetooth e teclados funcionam como teclas. Ligue o pedal ao telemóvel e use:"));
         ui.add_space(6.0);
+        let paged = self.page_mode_on();
         for (k, a) in [
             (tr("Page Down · Espaço · ↓"), tr("Avançar página")),
             (tr("Page Up · ↑"), tr("Recuar página")),
-            ("→", tr("Música seguinte")),
-            ("←", tr("Música anterior")),
+            ("→", if paged { tr("Avançar página") } else { tr("Música seguinte") }),
+            ("←", if paged { tr("Recuar página") } else { tr("Música anterior") }),
             ("Home / End", tr("Início / fim")),
             ("M", tr("Metrónomo")),
             ("A", tr("Rolagem automática")),
         ] {
             menu_row(ui, k, a);
         }
+        if cfg!(not(any(target_os = "android", target_os = "ios"))) {
+            menu_row(ui, "F11", tr("Ecrã inteiro"));
+        }
         group_label(ui, tr("Deslocamento por toque"));
         let mut p = self.lib.settings.scroll_percentage;
-        ui.add(egui::Slider::new(&mut p, 0.25..=1.0).text(tr("do ecrã")).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+        ui.add_enabled(!paged, egui::Slider::new(&mut p, 0.25..=1.0).text(tr("do ecrã")).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
         if p != self.lib.settings.scroll_percentage {
             self.lib.settings.scroll_percentage = p;
             self.dirty = true;
         }
         ui.label(
-            RichText::new(tr("Também pode tocar no quarto de cima ou de baixo da página para recuar ou avançar, e no meio para ecrã inteiro."))
+            RichText::new(if paged {
+                tr("Também pode tocar no lado esquerdo ou direito da página para recuar ou avançar, e no meio para ecrã inteiro.")
+            } else {
+                tr("Também pode tocar no quarto de cima ou de baixo da página para recuar ou avançar, e no meio para ecrã inteiro.")
+            })
                 .size(12.0)
                 .color(DARK_LABEL),
         );
@@ -400,6 +393,9 @@ impl PalcoApp {
         if menu_row(ui, tr("Nova música"), "›").clicked() {
             self.begin_edit(None);
         }
+        if menu_row(ui, tr("Nova música só com a letra (sem acordes)"), "›").clicked() {
+            self.panel = Some(Panel::LyricsOnly);
+        }
         if menu_row(ui, tr("Editar música atual"), "›").clicked() && self.current.is_some() {
             self.begin_edit(self.current);
         }
@@ -407,8 +403,10 @@ impl PalcoApp {
             self.panel = Some(Panel::WebImport);
         }
         if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
-            self.start_pick(super::media::PickFor::NewSongs);
+            self.start_pick(super::files::PickFor::NewSongs);
         }
+        #[cfg(feature = "studio")]
+        self.studio_row(ui);
         if menu_row(ui, tr("Ficheiros desta música (partitura, áudio)"), "›").clicked() {
             self.panel = Some(Panel::Attachments);
         }
@@ -419,6 +417,7 @@ impl PalcoApp {
         if menu_row(ui, tr("Duplicar música atual"), "").clicked() {
             if let Some(id) = self.current.and_then(|c| self.lib.duplicate_song(c)) {
                 self.dirty = true;
+                self.pause_set();
                 self.open_song(id, now);
                 self.toast(tr("Música duplicada"), now);
             }
@@ -435,11 +434,15 @@ impl PalcoApp {
         if toggle_row(ui, tr("Barra de baixo (secções e posição)"), &mut self.lib.settings.show_live_bar) {
             self.dirty = true;
         }
-        if toggle_row(ui, tr("Barra de acentos ao escrever (ç, ã, é…)"), &mut self.lib.settings.accent_bar) {
+        // Android's own keyboard has the accents, and the bar never shows there.
+        if !crate::ime::available() && toggle_row(ui, tr("Barra de acentos ao escrever (ç, ã, é…)"), &mut self.lib.settings.accent_bar) {
             self.dirty = true;
         }
         if toggle_row(ui, tr("Mostrar a música seguinte na barra de baixo"), &mut self.lib.settings.show_next_song) {
             self.dirty = true;
+        }
+        if safe_rect(ui.ctx()).width() < bars::NEXT_SONG_W {
+            ui.label(RichText::new(tr("Precisa de um ecrã mais largo do que este. No modo Palco, a seguinte aparece sempre em baixo.")).size(12.0).color(DARK_LABEL));
         }
         if toggle_row(ui, tr("Reabrir o alinhamento ao iniciar"), &mut self.lib.settings.resume_set) {
             self.dirty = true;
@@ -449,7 +452,7 @@ impl PalcoApp {
         }
         let mut t = self.lib.settings.metronome_timeout;
         let opts = [(tr("Nunca"), 0u32), ("1 min", 60), ("2 min", 120), ("5 min", 300), ("10 min", 600)];
-        ui.horizontal(|ui| {
+        ui.vertical(|ui| {
             ui.label(tr("O metrónomo pára sozinho"));
             let cur = opts.iter().find(|o| o.1 == t).map(|o| o.0).unwrap_or(tr("Nunca"));
             egui::ComboBox::from_id_salt("metro_timeout").selected_text(cur).show_ui(ui, |ui| {
@@ -463,6 +466,7 @@ impl PalcoApp {
             self.dirty = true;
         }
         for (label, p) in [
+            (tr("Computador e tablet (sincronizar e controlar)"), Panel::Sync),
             (tr("Ligar à banda (líder e seguidores)"), Panel::Band),
             ("MIDI", Panel::Midi),
             (tr("Nuvem (WebDAV / Nextcloud)"), Panel::Cloud),
@@ -475,10 +479,13 @@ impl PalcoApp {
             }
         }
         if menu_row(ui, tr("Desenhar na música"), "›").clicked() && self.current.is_some() {
-            self.drawing = true;
-            self.panel = None;
+            self.start_drawing(now);
         }
         for (label, p) in [
+            (tr("Preferências de estilo"), Panel::Style),
+            (tr("Organizador"), Panel::Organizer),
+            (tr("Partilhar"), Panel::Share),
+            (tr("Reprodução"), Panel::Playback),
             (tr("Afinador"), Panel::Tuner),
             (tr("Gerador de notas"), Panel::Tones),
             (tr("Diagramas de acordes"), Panel::Diagrams),
@@ -498,6 +505,7 @@ impl PalcoApp {
         if toggle_row(ui, tr("Cópia de segurança automática semanal"), &mut self.lib.settings.auto_backup) {
             self.dirty = true;
         }
+        self.backup_row(ui, now);
         if menu_row(ui, tr("Fazer cópia de segurança"), "").clicked() {
             let msg = match &self.export_dir {
                 Some(dir) => {
@@ -539,6 +547,7 @@ impl PalcoApp {
                 group_label(ui, tr("Mostrar"));
                 segmented(ui, &[tr("Letra e acordes"), tr("Só a letra"), tr("Só os acordes")], &mut st.show_mode, w);
                 toggle_row(ui, tr("Cor de fundo no refrão, ponte e pré-refrão"), &mut st.section_colors);
+                toggle_row(ui, tr("Mostrar tablaturas"), &mut st.show_tabs);
                 group_label(ui, tr("Posição dos acordes"));
                 let mut p = if st.chord_position == ChordPosition::Above { 0 } else { 1 };
                 segmented(ui, &[tr("Por cima"), tr("Na linha")], &mut p, w);
@@ -552,6 +561,7 @@ impl PalcoApp {
                 };
                 segmented(ui, &[tr("Letras"), tr("Números"), tr("Romanos"), tr("Dó Ré Mi")], &mut c, w);
                 st.chord_style = [ChordStyle::Alpha, ChordStyle::Numeric, ChordStyle::Roman, ChordStyle::Solfege][c];
+                accidentals::sharps_flats(ui, &mut st.enharmonic, w);
                 group_label(ui, tr("Decoração"));
                 segmented(ui, &[tr("Nenhuma"), "[ ]", "( )", "< >", "{ }"], &mut st.decoration, w);
                 group_label(ui, tr("Acordes menores em minúsculas"));
@@ -573,9 +583,10 @@ impl PalcoApp {
                 });
             }
             2 => {
+                let own_size = self.current_song().and_then(|s| s.zoom).map(|z| (z * 100.0).round());
                 let st = &mut self.lib.settings;
                 group_label(ui, tr("Tamanho do texto"));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.add(egui::Button::new(RichText::new("A−").size(15.0)).min_size(vec2(48.0, 40.0))).clicked() {
                         st.font_scale = (st.font_scale - 0.1).max(0.6);
                     }
@@ -584,6 +595,9 @@ impl PalcoApp {
                         st.font_scale = (st.font_scale + 0.1).min(2.0);
                     }
                 });
+                if let Some(own) = own_size {
+                    ui.label(RichText::new(crate::tf!("Esta música tem o seu próprio tamanho ({own}%): mude-o na lupa da barra de cima.")).size(12.5).color(DARK_LABEL));
+                }
                 group_label(ui, tr("Tipo de letra"));
                 let mut f = if st.monospace { 2 } else if st.classic_font { 1 } else { 0 };
                 segmented(ui, &[tr("Moderna"), tr("Clássica"), tr("Monoespaçada")], &mut f, w);
@@ -599,19 +613,21 @@ impl PalcoApp {
                     ui.label(RichText::new(tr("A secção enche o ecrã dentro de uma caixa e a seguinte aparece em baixo; toque nos lados, deslize ou use o pedal para mudar. Com o projetor ligado, ele acompanha a secção.")).size(12.5).color(DARK_LABEL));
                 }
                 group_label(ui, tr("Páginas"));
-                toggle_row(ui, tr("Dividir a música em páginas pelas secções"), &mut st.page_mode);
+                if toggle_row(ui, tr("Dividir a música em páginas pelas secções"), &mut st.page_mode) {
+                    st.stage_mode = false; // or it would change nothing on the screen
+                }
                 if st.page_mode {
                     ui.label(RichText::new(tr("Cada secção (intro, verso, refrão…) fica inteira numa página; deslize ou toque nos lados para mudar de página.")).size(12.5).color(DARK_LABEL));
                     group_label(ui, tr("Colunas por página"));
                     segmented(ui, &[tr("Auto"), "1", "2", "3"], &mut st.page_columns, w);
                     toggle_row(ui, tr("Ajustar a música a uma só página"), &mut st.fit_page);
-                    toggle_row(ui, tr("Setas suaves para virar a página"), &mut st.page_arrows);
-                    group_label(ui, tr("Partituras (PDF e imagens)"));
-                    toggle_row(ui, tr("Duas páginas lado a lado no ecrã deitado"), &mut st.sheet_two_pages);
-                    toggle_row(ui, tr("Virar meia página de cada vez"), &mut st.half_page);
-                    toggle_row(ui, tr("Cortar as margens brancas"), &mut st.sheet_crop);
-                    toggle_row(ui, tr("Inverter as cores com pouca luz"), &mut st.sheet_invert);
                 }
+                toggle_row(ui, tr("Setas suaves para virar a página"), &mut st.page_arrows);
+                group_label(ui, tr("Partituras (PDF e imagens)"));
+                toggle_row(ui, tr("Duas páginas lado a lado no ecrã deitado"), &mut st.sheet_two_pages);
+                toggle_row(ui, tr("Virar meia página de cada vez"), &mut st.half_page);
+                toggle_row(ui, tr("Cortar as margens brancas"), &mut st.sheet_crop);
+                toggle_row(ui, tr("Inverter as cores com pouca luz"), &mut st.sheet_invert);
             }
             _ => {
                 let st = &mut self.lib.settings;
@@ -635,6 +651,46 @@ impl PalcoApp {
         }
     }
 
+    /// The key now (big), − / + a half step, and the twelve keys to pick
+    /// from (the song's own key first); used in Style › Key and when the key
+    /// in the song's header is touched.
+    pub(super) fn key_choice(&mut self, ui: &mut Ui) {
+        let Some(song) = self.current_song() else { return };
+        let meta = song::parse(&song.text).meta;
+        let pref = self.lib.settings.enharmonic;
+        let semis = self.song_transpose(&song);
+        let orig = meta.key.clone().unwrap_or_else(|| "?".into());
+        let now_key = meta.key.as_deref().map(|k| song::transpose_key(k, semis, pref)).unwrap_or_else(|| "?".into());
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::new(RichText::new("−").size(20.0)).min_size(vec2(56.0, 46.0))).clicked() {
+                self.change_transpose(-1);
+            }
+            ui.vertical(|ui| {
+                ui.label(RichText::new(now_key).size(30.0).strong().color(APP_COLOR));
+                ui.label(RichText::new(crate::tf!("original {orig} · {:+} meios-tons", semis)).size(12.0).color(DARK_LABEL));
+            });
+            if ui.add(egui::Button::new(RichText::new("+").size(20.0)).min_size(vec2(56.0, 46.0))).clicked() {
+                self.change_transpose(1);
+            }
+        });
+        if let Some((root, minor)) = meta.key.as_deref().and_then(song::key_root) {
+            ui.horizontal_wrapped(|ui| {
+                for i in 0..12 {
+                    let target = (root + i).rem_euclid(12);
+                    let name = accidentals::key_name(self.lib.settings.enharmonic, target, minor);
+                    let sel = semis.rem_euclid(12) == i;
+                    let b = egui::Button::new(RichText::new(name).color(if sel { Color32::BLACK } else { Color32::WHITE }))
+                        .fill(if sel { APP_COLOR } else { SEGMENTED_TRACK })
+                        .min_size(vec2(40.0, 34.0));
+                    if ui.add(b).clicked() {
+                        let t = if i > 6 { i - 12 } else { i };
+                        self.choose_transpose(t);
+                    }
+                }
+            });
+        }
+    }
+
     fn key_tab(&mut self, ui: &mut Ui) {
         let w = ui.available_width();
         let Some(song) = self.current_song() else {
@@ -643,7 +699,6 @@ impl PalcoApp {
         };
         let meta = song::parse(&song.text).meta;
         let pref = self.lib.settings.enharmonic;
-        let semis = self.song_transpose(&song);
         group_label(ui, tr("Transpor"));
         // SongbookPro: a song can have its own key inside a set
         let in_set = self.active_set.filter(|si| self.lib.sets.get(*si).map(|s| s.songs.contains(&song.id)).unwrap_or(false));
@@ -660,44 +715,15 @@ impl PalcoApp {
             }
         }
         card(ui, |ui| {
-            let orig = meta.key.clone().unwrap_or_else(|| "?".into());
-            let now_key = meta.key.as_deref().map(|k| song::transpose_key(k, semis, pref)).unwrap_or_else(|| "?".into());
-            ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new("−").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
-                    self.change_transpose(-1);
-                }
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(now_key).size(30.0).strong().color(APP_COLOR));
-                    ui.label(RichText::new(crate::tf!("original {orig} · {:+} meios-tons", semis)).size(12.0).color(DARK_LABEL));
-                });
-                if ui.add(egui::Button::new(RichText::new("+").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
-                    self.change_transpose(1);
-                }
-            });
-            if let Some((root, minor)) = meta.key.as_deref().and_then(song::key_root) {
-                ui.horizontal_wrapped(|ui| {
-                    for i in 0..12 {
-                        let target = (root + i).rem_euclid(12);
-                        let name = if song::key_uses_flats(target, minor) { song::FLATS[target as usize] } else { song::SHARPS[target as usize] };
-                        let sel = semis.rem_euclid(12) == i;
-                        let b = egui::Button::new(RichText::new(name).color(if sel { Color32::BLACK } else { Color32::WHITE }))
-                            .fill(if sel { APP_COLOR } else { SEGMENTED_TRACK })
-                            .min_size(vec2(40.0, 34.0));
-                        if ui.add(b).clicked() {
-                            let t = if i > 6 { i - 12 } else { i };
-                            self.set_current_transpose(t);
-                        }
-                    }
-                });
-            }
+            self.key_choice(ui);
             ui.horizontal(|ui| {
                 if ui.button(tr("Repor")).clicked() {
                     self.set_current_transpose(0);
                 }
-                if ui.button(tr("Gravar na música")).on_hover_text(tr("Reescreve os acordes e o tom no texto")).clicked() && song.transpose != 0 {
-                    if let Some(id) = self.current {
-                        self.lib.write_transpose(id, pref);
-                    }
+                if ui.button(tr("Gravar na música")).on_hover_text(tr("Reescreve os acordes e o tom no texto")).clicked() {
+                    // the key in use: the set's own, when it has one
+                    let t = in_set.and_then(|si| self.lib.sets[si].keys.get(&song.id).copied()).unwrap_or(song.transpose);
+                    self.lib.write_transpose(song.id, t, pref);
                     self.dirty = true;
                 }
             });
@@ -728,23 +754,22 @@ impl PalcoApp {
         let names: Vec<&str> = INSTRUMENTS.iter().map(|i| tr(i.0)).collect();
         segmented(ui, &names, &mut idx, w);
         self.lib.settings.instrument = INSTRUMENTS[idx].1;
-        group_label(ui, tr("Preferência enarmónica"));
-        let mut e = match self.lib.settings.enharmonic {
-            Enharmonic::Auto => 0,
-            Enharmonic::Flat => 1,
-            Enharmonic::Sharp => 2,
-        };
-        segmented(ui, &[tr("Automática"), tr("Bemóis (b)"), tr("Sustenidos (#)")], &mut e, w);
-        self.lib.settings.enharmonic = [Enharmonic::Auto, Enharmonic::Flat, Enharmonic::Sharp][e];
+        accidentals::sharps_flats(ui, &mut self.lib.settings.enharmonic, w);
     }
 
     fn change_transpose(&mut self, d: i32) {
         let Some(song) = self.current_song() else { return };
-        let t = self.song_transpose(&song) + d;
+        self.choose_transpose(self.song_transpose(&song) + d);
+    }
+
+    /// A key chosen by hand is shown, so it turns transposition on.
+    fn choose_transpose(&mut self, t: i32) {
+        self.lib.settings.perform_transposition = true;
         self.set_current_transpose(t);
     }
 
     fn annotations_panel(&mut self, ui: &mut Ui) {
+        let now = ui.input(|i| i.time);
         let Some(id) = self.current else {
             ui.label(RichText::new(tr("Abra uma música para lhe juntar notas.")).color(EMPTY_TEXT));
             return;
@@ -770,8 +795,7 @@ impl PalcoApp {
         group_label(ui, tr("Desenho à mão"));
         let n = self.lib.song(id).map(|s| s.drawings.len()).unwrap_or(0);
         if primary_button(ui, tr("Desenhar sobre a página"), APP_COLOR) {
-            self.drawing = true;
-            self.panel = None;
+            self.start_drawing(now);
         }
         ui.label(RichText::new(crate::tf!("{n} traço(s) nesta música. Os desenhos acompanham a página quando ela rola.")).size(12.0).color(DARK_LABEL));
     }
@@ -841,7 +865,7 @@ impl PalcoApp {
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.button("+").clicked() || enter) && !self.tag_input.trim().is_empty() {
                     for t in self.tag_input.split(',').map(str::trim).filter(|t| !t.is_empty()) {
-                        if !tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                        if !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
                             tags.push(t.to_string());
                         }
                     }
@@ -850,7 +874,7 @@ impl PalcoApp {
                 }
             });
             // other tags already used in the library, one tap to add
-            let others: Vec<String> = self.lib.groups().tags.into_iter().map(|t| t.0).filter(|t| !tags.iter().any(|x| x.eq_ignore_ascii_case(t))).collect();
+            let others: Vec<String> = self.groups().tags.into_iter().map(|t| t.0).filter(|t| !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase())).collect();
             if !others.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(tr("Usadas:")).size(12.0).color(DARK_LABEL));
@@ -863,15 +887,13 @@ impl PalcoApp {
                 });
             }
             if changed {
-                // one line only: drop "Tags:"/"Etiquetas:" lines, keep "Keywords:" (OnSong's name)
-                self.edit_meta("Tags", "");
-                self.edit_meta("Etiquetas", "");
                 self.edit_meta("Keywords", &tags.join(", "));
             }
             ui.horizontal(|ui| {
                 if ui.button(tr("Duplicar esta música")).clicked() {
                     if let Some(nid) = self.lib.duplicate_song(song.id) {
                         self.dirty = true;
+                        self.pause_set();
                         self.open_song(nid, now);
                         self.toast(tr("Cópia criada e aberta"), now);
                     }
@@ -897,7 +919,7 @@ impl PalcoApp {
         group_label(ui, tr("Músicas por tom"));
         let mut by_key: std::collections::BTreeMap<String, Vec<(u64, String)>> = Default::default();
         for s in &self.lib.songs {
-            let m = song::parse(&s.text).meta;
+            let m = self.meta_of(s);
             by_key.entry(m.key.unwrap_or_else(|| "—".into())).or_default().push((s.id, m.title));
         }
         let mut open = None;
@@ -968,58 +990,13 @@ impl PalcoApp {
     pub(super) fn show_flash(&mut self, msg: String, now: f64) {
         if self.conn.role == 1 {
             // leader of the band: the followers show it too
-            self.conn.out_msg = Some((library::unix_now(), msg.clone()));
+            // (they tell one message from another by its second)
+            let last = self.conn.out_msg.as_ref().map_or(0, |m| m.0);
+            self.conn.out_msg = Some((library::unix_now().max(last + 1), msg.clone()));
         }
         let words = msg.split_whitespace().count().max(1) as f32;
         let dur = (words * self.lib.settings.flash_per_word).max(2.5);
         self.flash = Some((msg, now + dur as f64));
-    }
-
-    fn editor_panel(&mut self, ui: &mut Ui, now: f64) {
-        ui.horizontal_wrapped(|ui| {
-            for (label, ins) in [("[ ]", "[]"), (tr("Verso:"), tr("\nVerso:\n")), (tr("Refrão:"), tr("\nRefrão:\n")), (tr("Ponte:"), tr("\nPonte:\n")), ("Key:", "\nKey: "), ("( )", "()")] {
-                if ui.button(label).clicked() {
-                    self.editor_text.push_str(ins);
-                }
-            }
-            if ui.button(tr("Converter acordes por cima")).on_hover_text(tr("Passa acordes escritos na linha de cima para dentro da letra")).clicked() {
-                self.editor_text = song::convert_chords_over_lyrics(&self.editor_text);
-            }
-        });
-        ui.add(egui::TextEdit::multiline(&mut self.editor_text).margin(FIELD_MARGIN).font(FontId::monospace(15.0)).desired_width(f32::INFINITY).desired_rows(22).code_editor());
-        ui.label(
-            RichText::new(tr("1.ª linha: título · 2.ª linha: artista · \"Key: G\", \"Tempo: 90\", \"Time: 4/4\", \"Capo: 2\", \"Duration: 3:30\" · secções terminam com \":\" · acordes entre [ ] · * negrito, / itálico, &red: cor, >yellow: realce"))
-                .size(12.0)
-                .color(DARK_LABEL),
-        );
-        ui.horizontal(|ui| {
-            if primary_button(ui, tr("Guardar"), APP_COLOR) {
-                self.save_editor(now);
-                self.panel = None;
-            }
-            if ui.button(tr("Cancelar")).clicked() {
-                self.panel = None;
-            }
-        });
-    }
-
-    fn save_editor(&mut self, now: f64) {
-        let text = self.editor_text.clone();
-        if text.trim().is_empty() {
-            return;
-        }
-        let had = self.lib.songs.len();
-        let id = match &self.editor_song {
-            Some((id, uid, base)) => self.lib.save_edit(*id, uid, base, text),
-            None => self.lib.add_song(text),
-        };
-        self.editor_song = self.lib.song(id).map(|s| (s.id, s.uid.clone(), s.text.clone()));
-        if self.lib.songs.len() > had {
-            self.active_set = None;
-            self.open_song(id, now);
-        }
-        self.dirty = true;
-        self.toast(tr("Música guardada"), now);
     }
 
     fn import_panel(&mut self, ui: &mut Ui, now: f64) {
@@ -1027,12 +1004,20 @@ impl PalcoApp {
             self.begin_edit(None);
             return;
         }
+        if menu_row(ui, tr("Só a letra (sem acordes)"), "›").clicked() {
+            self.panel = Some(Panel::LyricsOnly);
+            return;
+        }
         if menu_row(ui, tr("Importar da internet"), "›").clicked() {
             self.panel = Some(Panel::WebImport);
             return;
         }
         if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
-            self.start_pick(super::media::PickFor::NewSongs);
+            self.start_pick(super::files::PickFor::NewSongs);
+            return;
+        }
+        #[cfg(feature = "studio")]
+        if self.studio_row(ui) {
             return;
         }
         group_label(ui, tr("Colar texto"));
@@ -1044,24 +1029,17 @@ impl PalcoApp {
         ui.add(egui::TextEdit::multiline(&mut self.import_text).margin(FIELD_MARGIN).font(FontId::monospace(14.0)).desired_rows(14).desired_width(f32::INFINITY));
         ui.checkbox(&mut self.import_convert, tr("Converter acordes escritos por cima da letra"));
         if primary_button(ui, tr("Adicionar à biblioteca"), APP_COLOR) {
-            let mut last = None;
-            let mut n = 0;
-            for chunk in self.import_text.split("\n---") {
-                let t = chunk.trim_matches(|c| c == '-' || c == '\n' || c == '\r' || c == ' ');
-                if t.is_empty() {
-                    continue;
-                }
-                let t = if self.import_convert { song::convert_chords_over_lyrics(t) } else { t.to_string() };
-                last = Some(self.lib.add_song(t + "\n"));
-                n += 1;
+            let mut ids = Vec::new();
+            for t in crate::importer::pasted_songs(&self.import_text, self.import_convert) {
+                ids.extend(self.lib.add_imported(t).0);
             }
-            if let Some(id) = last {
+            if let Some(&id) = ids.last() {
                 self.dirty = true;
                 self.active_set = None;
                 self.open_song(id, now);
                 self.import_text.clear();
                 self.panel = None;
-                self.toast(crate::tf!("{n} música(s) adicionada(s)"), now);
+                self.toast(crate::tf!("{n} música(s) adicionada(s)", n = ids.len()), now);
             }
         }
     }
@@ -1075,13 +1053,7 @@ impl PalcoApp {
                 .add(egui::Button::new(RichText::new(tr("Apagar")).color(Color32::WHITE)).fill(Color32::from_rgb(0xD0, 0x30, 0x30)).min_size(vec2(110.0, 38.0)))
                 .clicked()
             {
-                self.lib.delete_song(id);
-                if self.current == Some(id) {
-                    self.current = None;
-                    if let Some(first) = self.sorted_ids().first().map(|a| a.0) {
-                        self.open_song(first, now);
-                    }
-                }
+                self.remove_song(id, now);
                 self.dirty = true;
                 self.panel = None;
                 self.toast(tr("Música enviada para a reciclagem"), now);
@@ -1116,6 +1088,11 @@ impl PalcoApp {
                     Err(e) => self.tuner_error = Some(e),
                 }
             }
+        }
+        if self.tuner.as_ref().is_some_and(|t| t.lost()) {
+            self.tuner = None;
+            self.tuner_smooth = Default::default();
+            self.tuner_error = Some(tr("sem microfone").into());
         }
         if let Some(t) = &self.tuner {
             if now - self.tuner_last_poll >= TUNER_POLL_MS as f64 / 1000.0 {
@@ -1209,6 +1186,9 @@ impl PalcoApp {
                 p.text(pos2(center.x, rect.top() + 8.0), Align2::CENTER_TOP, "—", FontId::proportional(64.0), Color32::from_gray(90));
                 p.text(pos2(center.x, center.y + 20.0), Align2::CENTER_TOP, tr("Toque uma nota"), FontId::proportional(18.0), DARK_LABEL);
             }
+        }
+        if self.tuner.as_ref().is_some_and(|t| t.deaf()) {
+            ui.label(RichText::new(tr(media::DEAF)).color(SECONDARY));
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {

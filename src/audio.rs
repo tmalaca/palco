@@ -34,7 +34,7 @@ pub const TUNER_MEDIAN_WINDOW: usize = 5;
 pub const TUNER_MISS_HOLD: u32 = 6;
 /// TunerController.noteInfo: cents are clamped to ±50.
 pub const TUNER_CENTS_LIMIT: i32 = 50;
-/// Reference pitch for A4. Estimated: noteInfo takes it as a parameter; the default was not read.
+/// Reference pitch for A4: 440.0 in the original's starting settings (function 0x34e1e70, at 0x34e207b).
 pub const TUNER_REFERENCE_HZ: f32 = 440.0;
 
 /// TunerController.<clinit>: NAMES / FLATS (♯ and ♭ written as # and b because the bundled
@@ -298,6 +298,21 @@ pub fn metro_sound_pcm(kind: usize, accent: bool) -> Vec<i16> {
 
 // ---------------------------------------------------------------- devices
 
+/// What to do when a stream fails: note in `lost` that its device went away.
+pub(crate) fn on_error(who: &'static str, lost: &Arc<AtomicBool>) -> impl FnMut(cpal::StreamError) + Send + 'static {
+    let lost = lost.clone();
+    move |e| {
+        eprintln!("{who}: {e}");
+        if matches!(e, cpal::StreamError::DeviceNotAvailable) {
+            lost.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Seconds after which a microphone that gave nothing but zeros is taken for one that the
+/// system does not let Palco hear (macOS does that instead of refusing).
+const DEAF_S: f32 = 2.0;
+
 #[derive(Clone, Copy)]
 pub struct MetroParams {
     pub running: bool,
@@ -311,16 +326,106 @@ pub struct MetroParams {
     pub epoch: u64,
     /// index into METRO_SOUNDS
     pub sound: usize,
+    /// It goes on counting without being heard.
+    pub muted: bool,
+}
+
+/// The metronome's clicks, one sample after the other (no device needed).
+pub struct Click {
+    sounds: Vec<(Vec<f32>, Vec<f32>)>,
+    rate: u32,
+    channels: usize,
+    /// beats since the first one
+    beats: f64,
+    /// the next beat to sound
+    next: u64,
+    epoch: u64,
+    playing: Option<(bool, usize)>,
+}
+
+impl Click {
+    pub fn new(rate: u32, channels: usize) -> Self {
+        // The click goes through the same int16 → float → resample path as pushMetronome.
+        let sounds = (0..METRO_SOUNDS.len())
+            .map(|k| {
+                let mut accent = Vec::new();
+                Resampler::new(44_100, rate).push(&metro_sound_pcm(k, true), &mut accent);
+                let mut normal = Vec::new();
+                Resampler::new(44_100, rate).push(&metro_sound_pcm(k, false), &mut normal);
+                (accent, normal)
+            })
+            .collect();
+        Self { sounds, rate, channels, beats: 0.0, next: 0, epoch: u64::MAX, playing: None }
+    }
+
+    /// Fill a buffer; returns the beats played before it. A new tempo counts from where
+    /// the beat is, as the flash does.
+    pub fn fill(&mut self, data: &mut [f32], p: &MetroParams) -> f64 {
+        let channels = self.channels;
+        let (accent, normal) = &self.sounds[p.sound.min(self.sounds.len() - 1)];
+        if p.epoch != self.epoch {
+            self.epoch = p.epoch;
+            self.beats = 0.0;
+            self.next = 0;
+        }
+        let before = self.beats;
+        let (gl, gr) = pan_gains(p.gain, p.pan);
+        let step = p.bpm.clamp(1.0, 1000.0) as f64 / 60.0 / self.rate as f64;
+        for f in data.chunks_mut(channels) {
+            if p.running {
+                // (half a sample early rather than late: the sum of steps is not exact)
+                if self.beats + step * 0.5 >= self.next as f64 {
+                    self.playing = (!p.muted).then_some((self.next.is_multiple_of(p.beats_per_bar.max(1) as u64), 0));
+                    self.next += 1;
+                }
+                self.beats += step;
+            }
+            let mut s = 0.0;
+            if let Some((acc, pos)) = self.playing.as_mut() {
+                let buf = if *acc { accent } else { normal };
+                if *pos < buf.len() {
+                    s = buf[*pos];
+                    *pos += 1;
+                } else {
+                    self.playing = None;
+                }
+            }
+            for (c, out) in f.iter_mut().enumerate() {
+                let g = if channels == 1 { (gl + gr) * 0.5 } else if c % 2 == 0 { gl } else { gr };
+                *out = (s * g).clamp(-1.0, 1.0);
+            }
+        }
+        before
+    }
+}
+
+/// How long after the callback its first sample is heard. The two times may come from
+/// different clocks (on Android one counts from the opening of the stream and the other from
+/// the start of the tablet): then it is the buffer's own length, what plays before it.
+fn until_heard(t: &cpal::OutputStreamTimestamp, buffer: Duration) -> Duration {
+    t.playback.duration_since(&t.callback).filter(|w| *w < Duration::from_secs(1)).unwrap_or(buffer)
 }
 
 struct MetroShared {
     params: Mutex<MetroParams>,
+    /// start of the bar count, beats and when they are heard
+    heard: Mutex<Option<(u64, f64, std::time::Instant)>>,
+}
+
+impl MetroShared {
+    /// From the sound card's callback, which never waits: the next buffer says it again.
+    fn note(&self, epoch: u64, beats: f64, at: std::time::Instant) {
+        if let Ok(mut h) = self.heard.try_lock() {
+            *h = Some((epoch, beats, at));
+        }
+    }
 }
 
 /// The metronome's sound output.
 pub struct MetronomeOut {
-    _stream: cpal::Stream,
+    _stream: Option<cpal::Stream>,
     shared: Arc<MetroShared>,
+    lost: Arc<AtomicBool>,
 }
 
 impl MetronomeOut {
@@ -332,77 +437,30 @@ impl MetronomeOut {
         let rate = cfg.sample_rate().0;
         let channels = cfg.channels().max(1) as usize;
         let shared = Arc::new(MetroShared {
-            params: Mutex::new(MetroParams { running: false, bpm: 96.0, beats_per_bar: 4, gain: 1.0, pan: 0.0, epoch: 0, sound: 0 }),
+            params: Mutex::new(MetroParams { running: false, bpm: 96.0, beats_per_bar: 4, gain: 1.0, pan: 0.0, epoch: 0, sound: 0, muted: false }),
+            heard: Mutex::new(None),
         });
-        // The click goes through the same int16 → float → resample path as pushMetronome.
-        let sounds: Vec<(Vec<f32>, Vec<f32>)> = (0..METRO_SOUNDS.len())
-            .map(|k| {
-                let mut accent = Vec::new();
-                Resampler::new(44_100, rate).push(&metro_sound_pcm(k, true), &mut accent);
-                let mut normal = Vec::new();
-                Resampler::new(44_100, rate).push(&metro_sound_pcm(k, false), &mut normal);
-                (accent, normal)
-            })
-            .collect();
         let sh = shared.clone();
-        let mut frame: u64 = 0;
-        let mut next_beat: u64 = 0;
-        let mut beat: u64 = 0;
-        let mut epoch = u64::MAX;
-        let mut playing: Option<(bool, usize)> = None;
-        let mut write = move |data: &mut [f32]| {
-            let p = sh.params.lock().map(|g| *g).unwrap_or(MetroParams {
-                running: false,
-                bpm: 96.0,
-                beats_per_bar: 4,
-                gain: 1.0,
-                pan: 0.0,
-                epoch: 0,
-                sound: 0,
-            });
-            let (accent, normal) = &sounds[p.sound.min(sounds.len() - 1)];
-            if p.epoch != epoch {
-                epoch = p.epoch;
-                frame = 0;
-                next_beat = 0;
-                beat = 0;
-            }
-            let (gl, gr) = pan_gains(p.gain, p.pan);
-            let period = ((60.0 / p.bpm.max(1.0)) * rate as f32) as u64;
-            for f in data.chunks_mut(channels) {
-                if p.running && frame >= next_beat {
-                    playing = Some((beat.is_multiple_of(p.beats_per_bar.max(1) as u64), 0));
-                    beat += 1;
-                    next_beat += period.max(1);
-                }
-                let mut s = 0.0;
-                if let Some((acc, pos)) = playing.as_mut() {
-                    let buf = if *acc { accent } else { normal };
-                    if *pos < buf.len() {
-                        s = buf[*pos];
-                        *pos += 1;
-                    } else {
-                        playing = None;
-                    }
-                }
-                frame += 1;
-                for (c, out) in f.iter_mut().enumerate() {
-                    let g = if channels == 1 { (gl + gr) * 0.5 } else if c % 2 == 0 { gl } else { gr };
-                    *out = (s * g).clamp(-1.0, 1.0);
-                }
+        let mut click = Click::new(rate, channels);
+        let mut write = move |data: &mut [f32], at: &cpal::OutputCallbackInfo| {
+            if let Ok(p) = sh.params.lock().map(|g| *g) {
+                let beats = click.fill(data, &p);
+                let buffer = Duration::from_secs_f64((data.len() / channels) as f64 / rate.max(1) as f64);
+                sh.note(p.epoch, beats, std::time::Instant::now() + until_heard(&at.timestamp(), buffer));
             }
         };
-        let err = |e| eprintln!("audio: {e}");
+        let lost = Arc::new(AtomicBool::new(false));
+        let err = on_error("audio", &lost);
         let conf: cpal::StreamConfig = cfg.clone().into();
         let stream = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => dev.build_output_stream(&conf, move |d: &mut [f32], _| write(d), err, None),
+            cpal::SampleFormat::F32 => dev.build_output_stream(&conf, move |d: &mut [f32], at: &cpal::OutputCallbackInfo| write(d, at), err, None),
             cpal::SampleFormat::I16 => {
                 let mut tmp = Vec::new();
                 dev.build_output_stream(
                     &conf,
-                    move |d: &mut [i16], _| {
+                    move |d: &mut [i16], at: &cpal::OutputCallbackInfo| {
                         tmp.resize(d.len(), 0.0);
-                        write(&mut tmp);
+                        write(&mut tmp, at);
                         for (o, v) in d.iter_mut().zip(&tmp) {
                             *o = (v * 32767.0) as i16;
                         }
@@ -415,7 +473,28 @@ impl MetronomeOut {
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Self { _stream: stream, shared })
+        Ok(Self { _stream: Some(stream), shared, lost })
+    }
+
+    /// Without a sound card, which has played so many beats of the count `epoch`.
+    #[cfg(test)]
+    pub(crate) fn silent(epoch: u64, beats: f64, lost: bool) -> Self {
+        let params = MetroParams { running: true, bpm: 96.0, beats_per_bar: 4, gain: 1.0, pan: 0.0, epoch, sound: 0, muted: false };
+        let shared = MetroShared { params: Mutex::new(params), heard: Mutex::new(Some((epoch, beats, std::time::Instant::now()))) };
+        Self { _stream: None, shared: Arc::new(shared), lost: Arc::new(lost.into()) }
+    }
+
+    /// The sound output went away.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Beats heard until now, for the count `epoch` (none yet: None).
+    pub fn beats(&self, epoch: u64, bpm: f32) -> Option<f64> {
+        let (e, beats, at) = (*self.shared.heard.lock().ok()?)?;
+        let now = std::time::Instant::now();
+        let since = now.saturating_duration_since(at).as_secs_f64() - at.saturating_duration_since(now).as_secs_f64();
+        (e == epoch).then_some(beats + since * bpm as f64 / 60.0)
     }
 
     pub fn set(&self, p: MetroParams) {
@@ -429,12 +508,57 @@ struct TunerShared {
     ring: Mutex<(Vec<f32>, usize)>,
     latest: Mutex<Pitch>,
     stop: AtomicBool,
+    /// something other than zeros came in
+    alive: AtomicBool,
+}
+
+/// What the microphone hears, made mono, on its way to the analysis. Its window is made for
+/// 48 kHz: from a faster microphone every few samples become one, or low strings do not fit.
+struct Ear {
+    sh: Arc<TunerShared>,
+    channels: usize,
+    rate: u32,
+    every: usize,
+    sum: f32,
+    count: usize,
+}
+
+impl Ear {
+    fn new(sh: Arc<TunerShared>, rate: u32, channels: usize) -> Self {
+        Self { sh, channels, rate, every: (rate / 44_100).max(1) as usize, sum: 0.0, count: 0 }
+    }
+
+    /// Samples a second that reach the analysis.
+    fn rate(&self) -> f32 {
+        self.rate as f32 / self.every as f32
+    }
+
+    fn hear(&mut self, data: &[f32]) {
+        if data.iter().any(|v| *v != 0.0) {
+            self.sh.alive.store(true, Ordering::Relaxed);
+        }
+        if let Ok(mut g) = self.sh.ring.lock() {
+            let (ring, w) = &mut *g;
+            for f in data.chunks(self.channels) {
+                self.sum += f.iter().sum::<f32>() / f.len() as f32;
+                self.count += 1;
+                if self.count == self.every {
+                    ring[*w & (TUNER_RING - 1)] = self.sum / self.every as f32;
+                    *w = w.wrapping_add(1);
+                    self.sum = 0.0;
+                    self.count = 0;
+                }
+            }
+        }
+    }
 }
 
 /// Microphone + analysis thread.
 pub struct TunerIn {
     _stream: Option<cpal::Stream>,
     shared: Arc<TunerShared>,
+    lost: Arc<AtomicBool>,
+    since: std::time::Instant,
 }
 
 impl TunerIn {
@@ -456,18 +580,11 @@ impl TunerIn {
         let rate = cfg.sample_rate().0;
         let channels = cfg.channels().max(1) as usize;
         let shared = Self::shared();
-        let sh = shared.clone();
-        // Average the channels into mono and write them into the ring.
-        let push = move |data: &[f32]| {
-            if let Ok(mut g) = sh.ring.lock() {
-                let (ring, w) = &mut *g;
-                for f in data.chunks(channels) {
-                    ring[*w & (TUNER_RING - 1)] = f.iter().sum::<f32>() / f.len() as f32;
-                    *w = w.wrapping_add(1);
-                }
-            }
-        };
-        let err = |e| eprintln!("tuner: {e}");
+        let mut ear = Ear::new(shared.clone(), rate, channels);
+        let rate = ear.rate();
+        let mut push = move |data: &[f32]| ear.hear(data);
+        let lost = Arc::new(AtomicBool::new(false));
+        let err = on_error("tuner", &lost);
         let conf: cpal::StreamConfig = cfg.clone().into();
         let stream = match cfg.sample_format() {
             cpal::SampleFormat::F32 => dev.build_input_stream(&conf, move |d: &[f32], _| push(d), err, None),
@@ -488,8 +605,8 @@ impl TunerIn {
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Self::spawn_analysis(shared.clone(), rate as f32);
-        Ok(Self { _stream: Some(stream), shared })
+        Self::spawn_analysis(shared.clone(), rate);
+        Ok(Self { _stream: Some(stream), shared, lost, since: std::time::Instant::now() })
     }
 
     /// A tuner fed by a generated tone instead of the microphone (used for screenshots and
@@ -510,11 +627,12 @@ impl TunerIn {
         if let Ok(mut l) = shared.latest.lock() {
             *l = analyze(&window, TUNER_SAMPLE_RATE as f32);
         }
-        Self { _stream: None, shared }
+        shared.alive.store(true, Ordering::Relaxed);
+        Self { _stream: None, shared, lost: Default::default(), since: std::time::Instant::now() }
     }
 
     fn shared() -> Arc<TunerShared> {
-        Arc::new(TunerShared { ring: Mutex::new((vec![0.0; TUNER_RING], 0)), latest: Mutex::new(Pitch::NONE), stop: AtomicBool::new(false) })
+        Arc::new(TunerShared { ring: Mutex::new((vec![0.0; TUNER_RING], 0)), latest: Mutex::new(Pitch::NONE), stop: AtomicBool::new(false), alive: AtomicBool::new(false) })
     }
 
     fn window(sh: &TunerShared) -> Vec<f32> {
@@ -535,6 +653,23 @@ impl TunerIn {
                 std::thread::sleep(Duration::from_millis(TUNER_ANALYSIS_MS));
             }
         });
+    }
+
+    /// The microphone went away.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Nothing at all comes from the microphone, not even noise: the system does not allow it.
+    pub fn deaf(&self) -> bool {
+        self.since.elapsed().as_secs_f32() > DEAF_S && !self.shared.alive.load(Ordering::Relaxed)
+    }
+
+    /// A microphone that goes away, or that gives nothing.
+    #[cfg(test)]
+    pub(crate) fn broken(lost: bool) -> Self {
+        let since = std::time::Instant::now().checked_sub(Duration::from_secs(10)).unwrap();
+        Self { _stream: None, shared: Self::shared(), lost: Arc::new(lost.into()), since }
     }
 
     /// Latest reading.
@@ -570,21 +705,54 @@ pub fn wav_header(rate: u32, frames: u32) -> [u8; 44] {
     h
 }
 
+/// Write what arrives after the header, then the header again with the real length. When the
+/// disk fails, what was written until then is still made a good file: returns its samples
+/// and the problem.
+fn write_wav(rx: std::sync::mpsc::Receiver<Vec<i16>>, file: &mut (impl std::io::Write + std::io::Seek), rate: u32) -> (u32, std::io::Result<()>) {
+    use std::io::SeekFrom;
+    let mut n: u32 = 0;
+    let mut body = Ok(());
+    for chunk in rx {
+        let bytes: Vec<u8> = chunk.iter().flat_map(|v| v.to_le_bytes()).collect();
+        body = file.write_all(&bytes);
+        if body.is_err() {
+            break;
+        }
+        n = n.saturating_add(chunk.len() as u32).min((u32::MAX - 36) / 2);
+    }
+    let head = file.seek(SeekFrom::Start(0)).and_then(|_| file.write_all(&wav_header(rate, n))).and_then(|_| file.flush());
+    (n, body.and(head))
+}
+
 /// Records the microphone straight to a WAV file (OpenSong "Audio recorder").
 pub struct Recorder {
-    _stream: cpal::Stream,
+    _stream: Option<cpal::Stream>,
     tx: Option<std::sync::mpsc::Sender<Vec<i16>>>,
-    writer: Option<std::thread::JoinHandle<std::io::Result<u32>>>,
+    writer: Option<std::thread::JoinHandle<(u32, std::io::Result<()>)>>,
     frames: Arc<std::sync::atomic::AtomicU64>,
     level_bits: Arc<std::sync::atomic::AtomicU32>,
+    lost: Arc<AtomicBool>,
+    /// something other than zeros was recorded
+    alive: Arc<AtomicBool>,
     pub rate: u32,
     pub path: std::path::PathBuf,
+}
+
+/// The file of a recording that did not begin: it goes when this does.
+struct Begun<'a>(Option<&'a std::path::Path>);
+
+impl Drop for Begun<'_> {
+    fn drop(&mut self) {
+        if let Some(p) = self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 impl Recorder {
     pub fn start(path: &std::path::Path) -> Result<Self, String> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        use std::io::{Seek, Write};
+        use std::io::Write;
         let host = cpal::default_host();
         let dev = host.default_input_device().ok_or(tr("sem microfone"))?;
         let cfg = dev.default_input_config().map_err(|e| e.to_string())?;
@@ -593,25 +761,15 @@ impl Recorder {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        let mut file = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?);
+        let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+        let mut begun = Begun(Some(path));
         file.write_all(&wav_header(rate, 0)).map_err(|e| e.to_string())?;
         let (tx, rx) = std::sync::mpsc::channel::<Vec<i16>>();
-        let writer = std::thread::spawn(move || -> std::io::Result<u32> {
-            let mut n: u32 = 0;
-            for chunk in rx {
-                for v in &chunk {
-                    file.write_all(&v.to_le_bytes())?;
-                }
-                n = n.saturating_add(chunk.len() as u32);
-            }
-            file.seek(std::io::SeekFrom::Start(0))?;
-            file.write_all(&wav_header(rate, n))?;
-            file.flush()?;
-            Ok(n)
-        });
+        let writer = std::thread::spawn(move || write_wav(rx, &mut file, rate));
         let frames = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let level_bits = Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let (f2, l2, tx2) = (frames.clone(), level_bits.clone(), tx.clone());
+        let alive = Arc::new(AtomicBool::new(false));
+        let (f2, l2, tx2, a2) = (frames.clone(), level_bits.clone(), tx.clone(), alive.clone());
         let push = move |data: &[f32]| {
             let mut peak = 0f32;
             let chunk: Vec<i16> = data
@@ -626,9 +784,13 @@ impl Recorder {
             // meter falls back slowly
             let old = f32::from_bits(l2.load(Ordering::Relaxed));
             l2.store(peak.max(old * 0.85).to_bits(), Ordering::Relaxed);
-            let _ = tx2.send(chunk);
+            if peak > 0.0 {
+                a2.store(true, Ordering::Relaxed);
+            }
+            let _ = tx2.send(chunk); // (a writer that stopped is seen by `failed`)
         };
-        let err = |e| eprintln!("recorder: {e}");
+        let lost = Arc::new(AtomicBool::new(false));
+        let err = on_error("recorder", &lost);
         let conf: cpal::StreamConfig = cfg.clone().into();
         let stream = match cfg.sample_format() {
             cpal::SampleFormat::F32 => dev.build_input_stream(&conf, move |d: &[f32], _| push(d), err, None),
@@ -649,7 +811,21 @@ impl Recorder {
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Self { _stream: stream, tx: Some(tx), writer: Some(writer), frames, level_bits, rate, path: path.to_path_buf() })
+        begun.0 = None;
+        Ok(Self { _stream: Some(stream), tx: Some(tx), writer: Some(writer), frames, level_bits, lost, alive, rate, path: path.to_path_buf() })
+    }
+
+    /// Without a microphone: it has heard `sound`.
+    #[cfg(test)]
+    pub(crate) fn fed(path: &std::path::Path, rate: u32, sound: Vec<i16>, lost: bool) -> Self {
+        use std::io::Write;
+        let mut file = std::fs::File::create(path).unwrap();
+        file.write_all(&wav_header(rate, 0)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (frames, alive) = (Arc::new((sound.len() as u64).into()), Arc::new(sound.iter().any(|v| *v != 0).into()));
+        tx.send(sound).unwrap();
+        let writer = Some(std::thread::spawn(move || write_wav(rx, &mut file, rate)));
+        Self { _stream: None, tx: Some(tx), writer, frames, level_bits: Default::default(), lost: Arc::new(lost.into()), alive, rate, path: path.to_path_buf() }
     }
 
     pub fn seconds(&self) -> f32 {
@@ -661,14 +837,28 @@ impl Recorder {
         f32::from_bits(self.level_bits.load(Ordering::Relaxed))
     }
 
-    /// Stop and close the file; returns its path.
-    pub fn finish(mut self) -> Result<std::path::PathBuf, String> {
+    /// It cannot go on: the disk is full or the microphone went away.
+    pub fn failed(&self) -> bool {
+        self.lost.load(Ordering::Relaxed) || self.writer.as_ref().is_some_and(|w| w.is_finished())
+    }
+
+    /// Nothing at all comes from the microphone: the system does not allow it.
+    pub fn deaf(&self) -> bool {
+        self.seconds() > DEAF_S && !self.alive.load(Ordering::Relaxed)
+    }
+
+    /// Stop and close the file; returns its path, and what went wrong if it is not whole.
+    pub fn finish(mut self) -> Result<(std::path::PathBuf, Option<String>), String> {
         drop(self._stream);
         self.tx.take();
-        match self.writer.take().map(|w| w.join()) {
-            Some(Ok(Ok(_))) => Ok(self.path.clone()),
-            Some(Ok(Err(e))) => Err(e.to_string()),
-            _ => Err(tr("a gravação falhou").into()),
+        let lost = self.lost.load(Ordering::Relaxed).then(|| tr("sem microfone").to_string());
+        let wrote = self.writer.take().map(|w| w.join());
+        // nothing was heard: no file stays
+        let _empty = Begun(matches!(wrote, Some(Ok((0, _)))).then_some(self.path.as_path()));
+        match wrote {
+            Some(Ok((n, r))) if n > 0 => Ok((self.path.clone(), r.err().map(|e| e.to_string()).or(lost))),
+            Some(Ok((_, Err(e)))) => Err(e.to_string()),
+            _ => Err(lost.unwrap_or_else(|| tr("a gravação falhou").into())),
         }
     }
 }
@@ -702,6 +892,39 @@ pub fn note_hz(midi: i32, reference: f32) -> f32 {
     reference * 2f32.powf((midi - 69) as f32 / 12.0)
 }
 
+/// The reference tone, one sample after the other (no device needed).
+pub struct Tone {
+    rate: f32,
+    channels: usize,
+    phase: f32,
+    amp: f32,
+}
+
+impl Tone {
+    pub fn new(rate: f32, channels: usize) -> Self {
+        Self { rate, channels, phase: 0.0, amp: 0.0 }
+    }
+
+    pub fn fill(&mut self, data: &mut [f32], on: bool, hz: f32, gain: f32) {
+        let step = 1.0 / (0.010 * self.rate);
+        let target = if on { 1.0 } else { 0.0 };
+        let (gl, gr) = pan_gains(gain, 0.0);
+        for f in data.chunks_mut(self.channels) {
+            if self.amp < target {
+                self.amp = (self.amp + step).min(1.0);
+            } else if self.amp > target {
+                self.amp = (self.amp - step).max(0.0);
+            }
+            let v = (self.phase * std::f32::consts::TAU).sin() * 0.8 + (self.phase * 2.0 * std::f32::consts::TAU).sin() * 0.15;
+            self.phase = (self.phase + hz / self.rate).fract();
+            let s = v * self.amp * 0.6;
+            for (c, o) in f.iter_mut().enumerate() {
+                *o = (s * if self.channels == 1 || c % 2 == 0 { gl } else { gr }).clamp(-1.0, 1.0);
+            }
+        }
+    }
+}
+
 struct ToneShared {
     hz_bits: std::sync::atomic::AtomicU32,
     on: AtomicBool,
@@ -712,6 +935,7 @@ struct ToneShared {
 pub struct ToneOut {
     _stream: cpal::Stream,
     shared: Arc<ToneShared>,
+    lost: Arc<AtomicBool>,
 }
 
 impl ToneOut {
@@ -728,28 +952,13 @@ impl ToneOut {
             gain_bits: std::sync::atomic::AtomicU32::new(0.5f32.to_bits()),
         });
         let sh = shared.clone();
-        let mut phase = 0.0f32;
-        let mut amp = 0.0f32;
-        let step = 1.0 / (0.010 * rate);
+        let mut tone = Tone::new(rate, channels);
         let mut write = move |data: &mut [f32]| {
-            let hz = f32::from_bits(sh.hz_bits.load(Ordering::Relaxed));
-            let target = if sh.on.load(Ordering::Relaxed) { 1.0 } else { 0.0 };
-            let (gl, gr) = pan_gains(f32::from_bits(sh.gain_bits.load(Ordering::Relaxed)), 0.0);
-            for f in data.chunks_mut(channels) {
-                if amp < target {
-                    amp = (amp + step).min(1.0);
-                } else if amp > target {
-                    amp = (amp - step).max(0.0);
-                }
-                let v = (phase * std::f32::consts::TAU).sin() * 0.8 + (phase * 2.0 * std::f32::consts::TAU).sin() * 0.15;
-                phase = (phase + hz / rate).fract();
-                let s = v * amp * 0.6;
-                for (c, o) in f.iter_mut().enumerate() {
-                    *o = (s * if channels == 1 || c % 2 == 0 { gl } else { gr }).clamp(-1.0, 1.0);
-                }
-            }
+            let get = |b: &std::sync::atomic::AtomicU32| f32::from_bits(b.load(Ordering::Relaxed));
+            tone.fill(data, sh.on.load(Ordering::Relaxed), get(&sh.hz_bits), get(&sh.gain_bits));
         };
-        let err = |e| eprintln!("tone: {e}");
+        let lost = Arc::new(AtomicBool::new(false));
+        let err = on_error("tone", &lost);
         let conf: cpal::StreamConfig = cfg.clone().into();
         let stream = match cfg.sample_format() {
             cpal::SampleFormat::F32 => dev.build_output_stream(&conf, move |d: &mut [f32], _| write(d), err, None),
@@ -772,7 +981,12 @@ impl ToneOut {
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Self { _stream: stream, shared })
+        Ok(Self { _stream: stream, shared, lost })
+    }
+
+    /// The sound output went away.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
     }
 
     pub fn set(&self, on: bool, hz: f32, gain: f32) {
@@ -796,6 +1010,220 @@ mod tests {
             let p = analyze(&tone(hz, TUNER_WINDOW), 48_000.0);
             assert!((p.hz - hz).abs() / hz < 0.005, "{hz} -> {}", p.hz);
             assert!(p.clarity > 0.9);
+        }
+    }
+
+    const PLAIN: MetroParams = MetroParams { running: true, bpm: 100.0, beats_per_bar: 4, gain: 1.0, pan: 0.0, epoch: 1, sound: 0, muted: false };
+
+    /// The left side of what the metronome plays, asked for in buffers of 441 frames.
+    /// `change` may touch the settings before each.
+    fn play(rate: u32, secs: f32, mut p: MetroParams, mut change: impl FnMut(f32, &mut MetroParams)) -> Vec<f32> {
+        let mut c = Click::new(rate, 2);
+        let mut buf = vec![0.0; 2 * 441];
+        let mut out = Vec::new();
+        while out.len() < (secs * rate as f32) as usize {
+            change(out.len() as f32 / rate as f32, &mut p);
+            c.fill(&mut buf, &p);
+            out.extend(buf.chunks(2).map(|f| f[0]));
+        }
+        out
+    }
+
+    /// Where each click starts, in seconds, and how loud its pitch says it is the first beat.
+    fn clicks(x: &[f32], rate: u32) -> Vec<f64> {
+        let mut last = usize::MAX;
+        let mut at = Vec::new();
+        for (i, v) in x.iter().enumerate() {
+            if v.abs() > 0.02 {
+                if last == usize::MAX || i - last > rate as usize / 100 {
+                    at.push(i as f64 / rate as f64);
+                }
+                last = i;
+            }
+        }
+        at
+    }
+
+    #[test]
+    fn clicks_keep_time_for_ten_minutes() {
+        for rate in [44_100u32, 48_000] {
+            for bpm in [40.0f32, 97.0, 133.0, 199.0] {
+                let t = clicks(&play(rate, 600.0, MetroParams { bpm, ..PLAIN }, |_, _| {}), rate);
+                let n = t.len() - 1;
+                let late = t[n] - t[0] - n as f64 * 60.0 / bpm as f64;
+                assert!(late.abs() < 0.0005, "{rate} Hz, {bpm} BPM: {:.1} ms off", late * 1000.0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_beat_is_accented_in_every_time() {
+        for beats in [2u32, 3, 4, 5, 6, 7, 9, 12] {
+            let x = play(48_000, 60.0 / 200.0 * beats as f32 * 3.0, MetroParams { bpm: 200.0, beats_per_bar: beats, ..PLAIN }, |_, _| {});
+            for (i, t) in clicks(&x, 48_000).into_iter().enumerate() {
+                let at = (t * 48_000.0) as usize;
+                if at + 960 > x.len() {
+                    break; // only its beginning was played
+                }
+                let ups = x[at..(at + 960).min(x.len())].windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
+                // 20 ms: 35 waves of the accent, 23 of the others
+                assert_eq!(ups > 29, i % beats as usize == 0, "{beats} beats, click {i}: {ups}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_sound_switched_back_on_comes_in_on_the_beat() {
+        // 100 BPM: a beat each 0.6 s; off from 1 s to 4.3 s
+        let x = play(48_000, 7.0, PLAIN, |t, p| p.muted = (1.0..4.3).contains(&t));
+        let t = clicks(&x, 48_000);
+        for t in &t {
+            let off = (t / 0.6 - (t / 0.6).round()) * 600.0;
+            assert!(off.abs() < 2.0, "a click at {t:.3} s: {t:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_tempo_goes_on_from_the_beat_it_is_in() {
+        // half way between two beats at 60 BPM, then 120: the next one comes 0.25 s later
+        let t = clicks(&play(44_100, 5.0, MetroParams { bpm: 60.0, ..PLAIN }, |t, p| p.bpm = if t < 2.5 { 60.0 } else { 120.0 }), 44_100);
+        for (got, want) in t.iter().zip([0.0, 1.0, 2.0, 2.75, 3.25, 3.75]) {
+            assert!((got - want).abs() < 0.01, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn two_clocks_that_do_not_agree_do_not_hold_the_lamps() {
+        let at = |callback: (i64, u32), playback: (i64, u32)| cpal::OutputStreamTimestamp {
+            callback: cpal::StreamInstant::new(callback.0, callback.1),
+            playback: cpal::StreamInstant::new(playback.0, playback.1),
+        };
+        let buffer = Duration::from_millis(10);
+        // the same clock
+        assert_eq!(until_heard(&at((50, 0), (50, 30_000_000)), buffer), Duration::from_millis(30));
+        assert_eq!(until_heard(&at((50, 0), (50, 0)), buffer), Duration::ZERO);
+        // Android: 2 s since the stream was opened, 3 days since the tablet was
+        assert_eq!(until_heard(&at((2, 0), (259_200, 5)), buffer), buffer);
+        // no time given, or already past
+        assert_eq!(until_heard(&at((2, 0), (0, 0)), buffer), buffer);
+    }
+
+    #[test]
+    fn the_sound_card_does_not_wait_for_the_screen() {
+        let out = MetronomeOut::silent(1, 2.0, false);
+        let reading = out.shared.heard.lock().unwrap();
+        let sh = out.shared.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            sh.note(1, 3.0, std::time::Instant::now());
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "the callback waits");
+        drop(reading);
+    }
+
+    /// A disk with room for so many bytes.
+    struct SmallDisk(std::io::Cursor<Vec<u8>>, usize);
+
+    impl std::io::Write for SmallDisk {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if self.0.position() as usize + b.len() > self.1 {
+                return Err(std::io::Error::other("disk full"));
+            }
+            self.0.write(b)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl std::io::Seek for SmallDisk {
+        fn seek(&mut self, p: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(p)
+        }
+    }
+
+    #[test]
+    fn a_full_disk_keeps_what_was_recorded() {
+        use std::io::Write;
+        let mut disk = SmallDisk(Default::default(), 10_044);
+        disk.write_all(&wav_header(48_000, 0)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..20 {
+            tx.send(vec![1000i16; 500]).unwrap();
+        }
+        drop(tx);
+        let (n, r) = write_wav(rx, &mut disk, 48_000);
+        assert_eq!(n, 5000);
+        assert!(r.is_err());
+        assert_eq!(disk.0.get_ref()[..44], wav_header(48_000, 5000));
+        assert_eq!(disk.0.get_ref().len(), 10_044);
+    }
+
+    #[test]
+    fn no_metronome_sound_clips_or_ends_in_a_click() {
+        for rate in [44_100u32, 48_000] {
+            for (sound, name) in METRO_SOUNDS.iter().enumerate() {
+                let x = play(rate, 3.0, MetroParams { sound, ..PLAIN }, |_, _| {});
+                assert!(x.iter().all(|v| v.abs() < 1.0), "{sound}");
+                // (the digital one is a square wave: it is all steps)
+                for accent in [true, false].into_iter().filter(|_| sound != 4) {
+                    let end = metro_sound_pcm(sound, accent).last().unwrap().unsigned_abs();
+                    assert!(end < 700, "{} ends at {end}", name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_tone_has_its_pitch_and_no_click() {
+        for rate in [44_100.0f32, 48_000.0] {
+            for midi in [28, 45, 69, 88] {
+                let hz = note_hz(midi, 440.0);
+                let mut t = Tone::new(rate, 1);
+                let mut x = vec![0.0; rate as usize];
+                t.fill(&mut x, true, hz, 1.0);
+                let mut end = vec![0.0; 2048];
+                t.fill(&mut end, false, hz, 1.0);
+                let p = analyze(&x[4800..4800 + TUNER_WINDOW], rate);
+                let cents = 1200.0 * (p.hz / hz).log2();
+                assert!(cents.abs() < 1.0, "{hz}: {cents}");
+                x.extend(&end);
+                let jump = x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+                assert!(jump < 1.2 * std::f32::consts::TAU * hz / rate * 0.6 && x.iter().all(|v| v.abs() < 1.0), "{hz}: {jump}");
+                assert_eq!(end[2047], 0.0);
+            }
+        }
+    }
+
+    /// A string: harmonics, stronger than the note itself, and some noise.
+    fn string(hz: f32, rate: f32, n: usize, noise: f32) -> Vec<f32> {
+        let mut seed = 1u32;
+        (0..n)
+            .map(|i| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let t = i as f64 / rate as f64;
+                let v: f64 = [0.15, 1.0, 0.7, 0.5, 0.2].iter().enumerate().map(|(k, a)| a * (std::f64::consts::TAU * hz as f64 * (k + 1) as f64 * t + k as f64).sin()).sum();
+                v as f32 * 0.2 + (seed as f32 / u32::MAX as f32 * 2.0 - 1.0) * noise
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_tuner_is_right_from_e1_to_e6_at_every_microphone_rate() {
+        for rate in [44_100u32, 48_000, 88_200, 96_000, 192_000] {
+            for midi in 28..=88 {
+                // 7 cents sharp
+                let hz = note_hz(midi, 440.0) * 2f32.powf(7.0 / 1200.0);
+                let sh = TunerIn::shared();
+                let mut ear = Ear::new(sh.clone(), rate, 1);
+                ear.hear(&string(hz, rate as f32, rate as usize / 5, 0.01));
+                let p = analyze(&TunerIn::window(&sh), ear.rate());
+                let cents = 1200.0 * (p.hz.max(1.0) / hz).log2();
+                assert!(cents.abs() < 2.0, "{rate} Hz, note {midi}: {cents} cents");
+            }
         }
     }
 

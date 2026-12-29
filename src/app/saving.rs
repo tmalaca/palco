@@ -11,6 +11,8 @@ impl PalcoApp {
             self.lib.last_set = playing;
             self.dirty = true;
         }
+        self.hold_unsaved(ctx);
+        self.keep_draft_file(ctx, now);
         if !self.dirty {
             return;
         }
@@ -29,11 +31,39 @@ impl PalcoApp {
         self.weekly_backup(now);
     }
 
+    /// The window is being closed: if the library cannot be saved, it stays open and says so.
+    /// Closed again with that on the screen, it closes.
+    fn hold_unsaved(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        self.keep_draft(self.saved_at);
+        if !self.dirty {
+            return;
+        }
+        if let Err(e) = self.save_now() {
+            self.save_failed = true;
+            let msg = crate::tf!("Não consegui guardar a biblioteca: {e}. Se fechar agora, perde as últimas alterações. Para sair mesmo assim, feche outra vez.");
+            if self.notice.as_ref() != Some(&msg) {
+                self.notice = Some(msg);
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
+        }
+    }
+
     pub(super) fn save_before_leaving(&mut self) {
+        // also what is in the editor
+        self.keep_draft(self.saved_at);
+        // a recording under way is kept too
+        self.rec_stop(self.saved_at);
         if self.dirty || self.conn.login_pending {
             if let Err(e) = self.save_now() {
                 eprintln!("could not save the library: {e}");
             }
+        }
+        if !self.dirty {
+            self.panel = self.panel.filter(|p| *p != Panel::Editor); // it is in the library
+            self.keep_draft_file(&egui::Context::default(), 0.0);
         }
     }
 
@@ -44,7 +74,7 @@ impl PalcoApp {
                     let problem = crate::storage::save_apart(&self.lib, p, login)?;
                     self.conn.login_pending = problem.is_some();
                     if let Some(e) = problem {
-                        let msg = crate::tf!("Não consegui guardar a palavra-passe da nuvem: {e}");
+                        let msg = crate::tf!("Não consegui guardar as permissões e o acesso à nuvem: {e}");
                         if !self.conn.cloud_note.contains(&msg) {
                             self.add_cloud_note(msg.clone());
                             self.toast(msg, self.saved_at);
@@ -55,6 +85,7 @@ impl PalcoApp {
             }
         }
         self.dirty = false;
+        self.draft_saved();
         Ok(())
     }
 
@@ -89,6 +120,33 @@ impl PalcoApp {
                     self.backup_warned = true;
                     self.toast(crate::tf!("Não consegui fazer a cópia de segurança: {e}"), now);
                 }
+            }
+        }
+    }
+
+    /// Put a joined library in place: the song and the set on screen stay, if they still exist.
+    pub(super) fn replace_joined(&mut self, joined: Library, now: f64) {
+        let active = self.active_set.and_then(|i| self.lib.sets.get(i)).map(|s| s.uid.clone());
+        self.lib = joined;
+        self.sheet.forget(); // files may have come with it
+        self.dirty = true;
+        self.desk.inspection = None;
+        // sets may have come, gone or changed places
+        self.paused_set = None;
+        self.set_view = None;
+        self.active_set = active.and_then(|u| self.lib.sets.iter().position(|s| s.uid == u));
+        if let Some(set) = self.active_set.and_then(|i| self.lib.sets.get(i)) {
+            match set.songs.iter().position(|id| Some(*id) == self.current) {
+                Some(p) if set.songs.get(self.set_pos).copied() != self.current => self.set_pos = p,
+                Some(_) => {}
+                None => self.active_set = None,
+            }
+        }
+        if self.current_song().is_none() {
+            self.current = None;
+            if let Some(id) = self.lib.songs.first().map(|s| s.id) {
+                // a sync does not take the person away from the home screen
+                self.show_song(id, now);
             }
         }
     }

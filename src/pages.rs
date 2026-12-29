@@ -5,9 +5,11 @@
 //! The song is first laid out as one long column. Its blocks (the header,
 //! then one block per section) fill columns of the screen's height: a block
 //! that doesn't fit in what is left of a column moves whole to the next
-//! column, so a section is never cut in two. Only a section taller than a
-//! whole column is split, at the start of a line (a chord line and its
-//! lyric line stay together). Columns are then grouped into pages.
+//! column, so a section is not cut in two. Two exceptions, both cut at the
+//! start of a line (a chord line and its lyric line stay together): a section
+//! taller than a whole column, and the first section when it doesn't fit whole
+//! under the song's name (the name is not left alone on a page). Columns are
+//! then grouped into pages.
 
 /// A piece of the long layout shown in one column: content y from `y0` to `y1`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,26 +31,79 @@ pub fn blocks(section_starts: &[f32], height: f32) -> Vec<(f32, f32)> {
     cuts.windows(2).filter(|w| w[1] - w[0] > 0.5).map(|w| (w[0], w[1])).collect()
 }
 
+/// Tops of the pages, and the sections as the layout gives them.
+pub type Pages = (Vec<f32>, Vec<(String, f32, f32)>);
+
+/// The page of `new` with what page `page` of `old` started with: the same song after the
+/// device was turned, or with another text size or view.
+pub fn same_place(old: &Pages, page: usize, new: &Pages) -> usize {
+    if old.0 == new.0 || old.1.len() != new.1.len() {
+        return page;
+    }
+    let Some(top) = old.0.get(page).filter(|_| page > 0) else { return page };
+    let y = match old.1.iter().rposition(|s| s.1 <= *top + 6.0) {
+        Some(i) => {
+            let (was, is) = (&old.1[i], &new.1[i]);
+            is.1 + (top - was.1).max(0.0) / (was.2 - was.1).max(1.0) * (is.2 - is.1)
+        }
+        // no names to go by: as far into the song as before
+        None => return page * new.0.len() / old.0.len(),
+    };
+    new.0.iter().rposition(|start| *start <= y + 1.0).unwrap_or(0)
+}
+
+/// A section that is only its name (followed at once by another section)
+/// stays with the next one, so the name is not left alone at the bottom of a
+/// page. Only when its first line then fits in the same column.
+fn with_headings(blocks: &[(f32, f32)], row_starts: &[f32], col_h: f32) -> Vec<(f32, f32)> {
+    let rows_in = |a: f32, b: f32| row_starts.iter().copied().filter(move |t| *t >= a && *t < b);
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    for &(b0, b1) in blocks.iter().rev() {
+        if let Some(next) = out.last_mut() {
+            let first_line_end = rows_in(next.0, next.1).nth(1).unwrap_or(next.1);
+            // (the block at the top is the song's header, not a section)
+            if b0 > 0.0 && !row_starts.is_empty() && rows_in(b0, b1).next().is_none() && first_line_end - b0 <= col_h {
+                next.0 = b0;
+                continue;
+            }
+        }
+        out.push((b0, b1));
+    }
+    out.reverse();
+    out
+}
+
 /// Fill columns of height `col_h` with the blocks. `row_starts` are the
 /// tops of the lines (where an oversized block may be cut).
 pub fn columns(blocks: &[(f32, f32)], row_starts: &[f32], col_h: f32) -> Vec<Column> {
     let col_h = col_h.max(40.0);
     let mut out: Vec<Column> = Vec::new();
+    // Only the song's name (and artist, key...) so far, with room below it for
+    // at least the first line of the section that starts at `b0`.
+    let name_only = |c: &Column, b0: f32| {
+        let no_lines = !row_starts.iter().any(|t| *t >= c.y0 && *t < b0);
+        let mut below = row_starts.iter().filter(|t| **t >= b0);
+        no_lines && below.next().is_some() && below.next().is_some_and(|second| *second <= c.y0 + col_h)
+    };
     let mut cur: Option<Column> = None;
-    for &(b0, b1) in blocks {
+    for (b0, b1) in with_headings(blocks, row_starts, col_h) {
+        let mut a = b0;
         if let Some(c) = cur.as_mut() {
             if b1 - c.y0 <= col_h {
                 c.y1 = b1;
                 continue;
             }
-            out.push(*c);
+            if name_only(c, b0) {
+                a = c.y0;
+            } else {
+                out.push(*c);
+            }
         }
-        if b1 - b0 <= col_h {
-            cur = Some(Column { y0: b0, y1: b1 });
+        if b1 - a <= col_h {
+            cur = Some(Column { y0: a, y1: b1 });
             continue;
         }
         // Taller than a column: cut at the last line start that still fits.
-        let mut a = b0;
         while b1 - a > col_h {
             let limit = a + col_h;
             let cut = row_starts.iter().copied().filter(|t| *t > a + 1.0 && *t <= limit).fold(None, |m: Option<f32>, t| Some(m.map_or(t, |m| m.max(t)))).unwrap_or(limit);
@@ -86,6 +141,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_place_is_kept_when_the_pages_change() {
+        let sections = |h: f32| (0..4).map(|i| (String::new(), 100.0 + i as f32 * h, 100.0 + (i + 1) as f32 * h)).collect::<Vec<_>>();
+        let tall: Pages = (vec![0.0, 296.0], sections(100.0));
+        let wide: Pages = (vec![0.0, 96.0, 146.0, 196.0, 246.0, 296.0, 396.0], sections(100.0));
+        assert_eq!(same_place(&tall, 1, &wide), 5);
+        assert_eq!(same_place(&wide, 5, &tall), 1);
+        assert_eq!(same_place(&wide, 3, &tall), 0);
+        assert_eq!(same_place(&tall, 0, &wide), 0);
+        // just opened from the end, or nothing known of the pages before
+        assert_eq!(same_place(&tall, usize::MAX - 1, &wide), usize::MAX - 1);
+        assert_eq!(same_place(&(vec![], vec![]), 2, &wide), 2);
+        // no sections
+        assert_eq!(same_place(&(vec![0.0, 9.0], vec![]), 1, &(vec![0.0, 5.0, 9.0, 15.0], vec![])), 2);
+    }
+
+    #[test]
     fn sections_move_whole_to_the_next_column() {
         // header 0-100, sections 100-300, 300-500, 500-560
         let b = blocks(&[100.0, 300.0, 500.0], 560.0);
@@ -100,10 +171,10 @@ mod tests {
         let b = blocks(&[50.0], 650.0);
         let rows: Vec<f32> = (0..30).map(|i| 50.0 + i as f32 * 20.0).collect();
         let c = columns(&b, &rows, 250.0);
-        // header alone (the section can't fit after it), then cuts at line starts
-        assert_eq!(c[0], Column { y0: 0.0, y1: 50.0 });
-        assert_eq!(c[1], Column { y0: 50.0, y1: 290.0 });
-        for col in &c[1..c.len() - 1] {
+        // it starts right under the song's name, then cuts at line starts
+        assert_eq!(c[0], Column { y0: 0.0, y1: 250.0 });
+        assert_eq!(c[1], Column { y0: 250.0, y1: 490.0 });
+        for col in &c[..c.len() - 1] {
             assert!(rows.contains(&col.y1), "cut at {} is not a line start", col.y1);
             assert!(col.y1 - col.y0 <= 250.0);
         }
@@ -111,9 +182,36 @@ mod tests {
     }
 
     #[test]
+    fn the_name_is_not_left_alone_on_a_page() {
+        // the first section would fit whole on the next page, but it starts under the name
+        let rows = [130.0, 170.0, 210.0, 250.0, 290.0, 360.0, 400.0];
+        let b = blocks(&[100.0, 330.0], 440.0);
+        let c = columns(&b, &rows, 240.0);
+        assert_eq!(c, vec![Column { y0: 0.0, y1: 210.0 }, Column { y0: 210.0, y1: 440.0 }]);
+        // no room for even one line under the name: nothing to gain by cutting
+        let c = columns(&b, &rows, 235.0 - 70.0);
+        assert_eq!(c[0], Column { y0: 0.0, y1: 100.0 });
+        // later sections still move whole
+        let b = blocks(&[100.0, 180.0], 380.0);
+        let c = columns(&b, &[130.0, 200.0, 240.0, 280.0, 320.0], 250.0);
+        assert_eq!(c, vec![Column { y0: 0.0, y1: 180.0 }, Column { y0: 180.0, y1: 380.0 }]);
+    }
+
+    #[test]
     fn short_song_is_one_column() {
         let c = columns(&blocks(&[80.0, 160.0], 240.0), &[], 600.0);
         assert_eq!(c, vec![Column { y0: 0.0, y1: 240.0 }]);
+    }
+
+    #[test]
+    fn a_name_alone_goes_with_what_follows() {
+        // header 0-50, a section 50-200, a name alone 200-230, its content 230-400
+        let b = blocks(&[50.0, 200.0, 230.0], 400.0);
+        let c = columns(&b, &[80.0, 120.0, 260.0, 300.0], 250.0);
+        assert_eq!(c, vec![Column { y0: 0.0, y1: 200.0 }, Column { y0: 200.0, y1: 400.0 }]);
+        // content taller than a page: the name still goes with its first line
+        let c = columns(&blocks(&[50.0, 200.0, 230.0], 900.0), &[80.0, 260.0, 400.0, 600.0, 800.0], 250.0);
+        assert_eq!((c[0].y1, c[1].y0, c[1].y1), (200.0, 200.0, 400.0));
     }
 
     #[test]

@@ -2,8 +2,9 @@
 //! All of it on its own threads, so a follower with bad Wi-Fi never holds the leader's screen.
 
 use super::connect::BandState;
+use super::nets::Gate;
 use std::io::Write;
-use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -27,6 +28,7 @@ struct Shared {
     /// Who is following, oldest first: a number, the address and the connection.
     followers: Mutex<Vec<(u64, IpAddr, TcpStream)>>,
     stop: AtomicBool,
+    gate: Gate,
 }
 
 /// Leading until dropped.
@@ -34,20 +36,27 @@ pub(crate) struct Leader(Arc<Shared>);
 
 impl Leader {
     pub(crate) fn start(name: String, port: u16, beacon_port: u16) -> Result<Leader, String> {
-        let listener = TcpListener::bind(("0.0.0.0", port)).map_err(|e| crate::tf!("porta {port} ocupada: {e}"))?;
-        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let leader = Self::on(listener);
+        let door = super::nets::listen(port)?;
+        let leader = Self::on(door.gate.clone(), move |stop| door.open(stop).filter(|l| l.set_nonblocking(true).is_ok()));
         let shared = leader.0.clone();
         std::thread::spawn(move || announce(&format!("PALCO1 {port} {name}"), beacon_port, &shared.stop));
         Ok(leader)
     }
 
-    /// Lead whoever connects to `listener` (non-blocking).
-    fn on(listener: TcpListener) -> Leader {
-        let shared = Arc::new(Shared::default());
+    /// Lead whoever connects to the listener (non-blocking) that `open` gives.
+    fn on(gate: Gate, open: impl FnOnce(&AtomicBool) -> Option<TcpListener> + Send + 'static) -> Leader {
+        let shared = Arc::new(Shared { gate, ..Default::default() });
         let s = shared.clone();
-        std::thread::spawn(move || accept(&listener, &s));
+        std::thread::spawn(move || {
+            if let Some(listener) = open(&s.stop) {
+                accept(&listener, &s);
+            }
+        });
         Leader(shared)
+    }
+
+    pub(crate) fn gate(&self) -> &Gate {
+        &self.0.gate
     }
 
     /// Show this to every follower. Returns at once.
@@ -74,7 +83,7 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
     let mut number = 0;
     while !shared.stop.load(Ordering::Relaxed) {
         let Ok((sock, from)) = listener.accept() else {
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(super::nets::LOOK);
             continue;
         };
         let ip = from.ip();
@@ -107,10 +116,8 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
 }
 
 fn announce(msg: &str, port: u16, stop: &AtomicBool) {
-    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
-    let _ = sock.set_broadcast(true);
     while !stop.load(Ordering::Relaxed) {
-        let _ = sock.send_to(msg.as_bytes(), ("255.255.255.255", port));
+        super::nets::announce(msg, port);
         std::thread::sleep(Duration::from_secs(2));
     }
 }
@@ -172,7 +179,7 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap().to_string();
         l.set_nonblocking(true).unwrap();
-        (Leader::on(l), addr)
+        (Leader::on(Gate::default(), |_| Some(l)), addr)
     }
 
     fn wait_for(rx: &Receiver<BandState>, st: &BandState) {
@@ -191,7 +198,7 @@ mod tests {
         let first = BandState { title: "Canção".into(), text: "Canção\n[G]Olá\n".into(), page: 2, half: true, msg: Some((5, "Repetir o refrão".into())), ..Default::default() };
         leader.send(first.clone());
         let stop = Arc::new(AtomicBool::new(false));
-        let rx = start_follower(addr, stop.clone());
+        let rx = start_follower(addr, stop.clone(), Default::default());
         wait_for(&rx, &first);
         // counted just after it is sent
         let end = Instant::now() + Duration::from_secs(5);
@@ -210,7 +217,7 @@ mod tests {
         let (leader, addr) = lead();
         let stuck = TcpStream::connect(&addr).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
-        let rx = start_follower(addr, stop.clone());
+        let rx = start_follower(addr, stop.clone(), Default::default());
         // more than the network's buffers hold
         let big = |n: usize| BandState { title: format!("{n}"), text: "x".repeat(900_000), ..Default::default() };
         let t = Instant::now();
@@ -233,7 +240,7 @@ mod tests {
         // these come first and never read
         let slow: Vec<_> = (0..MAX_PER_DEVICE - 1).map(|_| TcpStream::connect(&addr).unwrap()).collect();
         let stop = Arc::new(AtomicBool::new(false));
-        let rx = start_follower(addr, stop.clone());
+        let rx = start_follower(addr, stop.clone(), Default::default());
         let small = BandState { title: "Já".into(), ..Default::default() };
         leader.send(small.clone());
         wait_for(&rx, &small);
@@ -251,13 +258,14 @@ mod tests {
     fn a_device_that_comes_back_replaces_its_oldest_connection() {
         let (leader, addr) = lead();
         let old: Vec<_> = (0..MAX_PER_DEVICE).map(|_| TcpStream::connect(&addr).unwrap()).collect();
+        // now: macOS refuses it once the other side has closed
+        old[0].set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
-        let rx = start_follower(addr, stop.clone());
+        let rx = start_follower(addr, stop.clone(), Default::default());
         let st = BandState { title: "Olá".into(), ..Default::default() };
         leader.send(st.clone());
         wait_for(&rx, &st);
         assert_eq!(leader.followers(), MAX_PER_DEVICE);
-        old[0].set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         assert!((&old[0]).read_to_end(&mut Vec::new()).is_ok(), "the oldest was closed");
         stop.store(true, Ordering::Relaxed);
     }

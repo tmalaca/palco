@@ -20,7 +20,7 @@ impl PalcoApp {
         let mut close = false;
         let head_h = 60.0;
         let foot_h = if wide { 56.0 } else { 0.0 };
-        egui::Area::new(Id::new("songs_menu")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+        let menu = egui::Area::new(Id::new("songs_menu")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
             ui.set_clip_rect(rect);
             ui.set_opacity(t);
             let cr = if wide { 18 } else { 0 };
@@ -55,7 +55,6 @@ impl PalcoApp {
                 draw_import(ui.painter(), imp.center(), Color32::WHITE);
                 if ui.interact(imp, Id::new("browse_import"), Sense::click()).on_hover_text(tr("Importar")).clicked() {
                     self.panel = Some(Panel::Import);
-                    self.import_text.clear();
                 }
                 let body = Rect::from_min_max(pos2(l.left(), hr.bottom()), pos2(l.right(), fr.top()));
                 ui.painter().rect_filled(body, CornerRadius::ZERO, LIST_ROW);
@@ -165,7 +164,6 @@ impl PalcoApp {
                 let addr = Rect::from_min_size(pos2(hr.right() - 134.0, hr.top()), vec2(50.0, head_h));
                 if icon_text_button(ui, addr, "+", 28.0, Id::new("songs_add")).clicked() {
                     self.panel = Some(Panel::Import);
-                    self.import_text.clear();
                     close = true;
                 }
             }
@@ -177,7 +175,7 @@ impl PalcoApp {
                     (1, None) => self.lib.sets.iter().filter(|s| !s.folder).count(),
                     (3, None) => self.lib.sets.iter().filter(|s| s.folder).count(),
                     (2, _) => self.lib.songs.iter().filter(|s| s.favorite).count(),
-                    (4, _) => self.lib.groups().artists.len(),
+                    (4, _) => self.groups().artists.len(),
                     _ => self.lib.songs.len(),
                 };
                 let what = match (self.songs_tab, self.set_view) {
@@ -190,7 +188,6 @@ impl PalcoApp {
                 let add = Rect::from_min_size(pos2(fr.right() - 56.0, fr.top()), vec2(56.0, foot_h));
                 if icon_text_button(ui, add, "+", 28.0, Id::new("songs_add")).on_hover_text(tr("Nova música")).clicked() {
                     self.panel = Some(Panel::Import);
-                    self.import_text.clear();
                 }
             }
             let body = Rect::from_min_max(pos2(right.left(), hr.bottom()), pos2(right.right(), fr.top()));
@@ -232,6 +229,7 @@ impl PalcoApp {
                 self.library_list(ui, now, wide, &mut close, fav_only);
             }
         });
+        anim::pop(ctx, menu.response.layer_id, egui::Vec2::ZERO);
         if close {
             self.songs_open = false;
         }
@@ -240,7 +238,7 @@ impl PalcoApp {
     /// Library grouped by artist, key, tag and stars; a tap shows only
     /// those songs (MobileSheets library tabs, SongbookPro tags).
     pub(super) fn groups_list(&mut self, ui: &mut Ui) {
-        let g = self.lib.groups();
+        let g = self.groups();
         let mut pick: Option<LibFilter> = None;
         ui.add_space(8.0);
         ui.painter().rect_filled(ui.available_rect_before_wrap(), CornerRadius::ZERO, LIST_ROW);
@@ -317,7 +315,7 @@ impl PalcoApp {
             .filter(|(id, m, _)| match filter {
                 Some(LibFilter::Artist(a)) => m.artist.trim().to_lowercase() == a.to_lowercase(),
                 Some(LibFilter::Key(k)) => m.key.as_deref().map(str::trim) == Some(k.as_str()),
-                Some(LibFilter::Tag(t)) => m.tags.iter().any(|x| x.eq_ignore_ascii_case(t)),
+                Some(LibFilter::Tag(t)) => m.tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()),
                 Some(LibFilter::NoTags) => m.tags.is_empty(),
                 Some(LibFilter::Stars(n)) => rating(*id) >= *n,
                 Some(LibFilter::Recent) => recent.contains(id),
@@ -353,12 +351,11 @@ impl PalcoApp {
                 return;
             }
             if make_set {
-                let ids: Vec<u64> = self.filtered_ids(&Some(f.clone()), self.sorted_ids()).into_iter().map(|x| x.0).collect();
-                let mut set = SongSet::new(f.title());
-                set.songs = ids;
-                self.lib.sets.push(set);
+                let q = self.search.trim().to_lowercase();
+                let shown = |id: &u64| self.lib.song(*id).is_some_and(|s| crate::concert::matches_song(&s.text, &q));
+                let ids: Vec<u64> = self.filtered_ids(&Some(f.clone()), self.sorted_ids()).into_iter().map(|x| x.0).filter(shown).collect();
                 self.songs_tab = 1;
-                self.set_view = Some(self.lib.sets.len() - 1);
+                self.set_view = Some(self.lib.push_set(&f.title(), false, ids));
                 self.lib_filter = None;
                 self.dirty = true;
                 self.toast(tr("Alinhamento criado — arraste para mudar a ordem"), now);
@@ -369,19 +366,14 @@ impl PalcoApp {
         let filter = self.lib_filter.clone();
         let sr = ui.available_rect_before_wrap().shrink2(vec2(10.0, 0.0));
         let mut sui = ui.new_child(UiBuilder::new().max_rect(sr).layout(Layout::top_down(Align::Min)));
-        search_field(&mut sui, &mut self.search, tr("Pesquisar músicas"));
+        search_field(&mut sui, &mut self.search, tr("Título, letra, [Am], #G…"));
+        sui.label(RichText::new(setpick::more_options_hint()).size(12.0).color(DARK_LABEL));
         let sh = sui.min_rect().height();
         ui.add_space(sh + 8.0);
         let q = self.search.trim().to_lowercase();
-        let texts: std::collections::HashMap<u64, String> = self.lib.songs.iter().map(|s| (s.id, s.text.to_lowercase())).collect();
-        let items: Vec<(u64, Meta, bool)> = self
-            .filtered_ids(&filter, self.sorted_ids())
-            .into_iter()
-            .filter(|(_, _, fav)| !fav_only || *fav)
-            .filter(|(id, m, _)| {
-                q.is_empty() || m.title.to_lowercase().contains(&q) || m.artist.to_lowercase().contains(&q) || texts.get(id).map(|t| t.contains(&q)).unwrap_or(false)
-            })
-            .collect();
+        let matches: std::collections::HashSet<_> = self.lib.songs.iter().filter(|s| crate::concert::matches_song(&s.text, &q)).map(|s|s.id).collect();
+        let items: Vec<_> = self.filtered_ids(&filter,self.sorted_ids()).into_iter()
+            .filter(|(id,_,fav)| (!fav_only || *fav) && matches.contains(id)).collect();
         let list_bg = ui.available_rect_before_wrap();
         ui.painter().rect_filled(list_bg, CornerRadius::ZERO, LIST_ROW);
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -514,8 +506,7 @@ impl PalcoApp {
                 } else {
                     self.new_set_name.trim().to_string()
                 };
-                self.lib.sets.push(if folders { SongSet::new_folder(name) } else { SongSet::new(name) });
-                self.set_view = Some(self.lib.sets.len() - 1);
+                self.set_view = Some(self.lib.push_set(&name, folders, Vec::new()));
                 self.set_pick = folders;
                 self.set_search.clear();
                 self.new_set_name.clear();
@@ -621,17 +612,8 @@ impl PalcoApp {
         }
         if save {
             let text = self.lib.set_overview(si);
-            let msg = match &self.export_dir {
-                Some(dir) => {
-                    let path = dir.join(format!("{}.txt", library::safe_file_name(&self.lib.sets[si].name)));
-                    match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, text)) {
-                        Ok(_) => crate::tf!("Guardado em {}", path.display()),
-                        Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                    }
-                }
-                None => tr("Sem pasta para guardar").to_string(),
-            };
-            self.toast(msg, now);
+            let name = format!("{}.txt", library::safe_file_name(&self.lib.sets[si].name));
+            self.save_text_as(&name, &text, "text/plain", now);
         }
         if pack {
             self.save_bundle(si, now);
@@ -667,17 +649,14 @@ impl PalcoApp {
             self.set_search.clear();
             return;
         }
-        let mut name = set.name.clone();
-        if ui.add(egui::TextEdit::singleline(&mut name).margin(FIELD_MARGIN).font(FontId::proportional(18.0)).desired_width(f32::INFINITY)).changed() {
-            self.lib.rename_set(si, name);
-            self.dirty = true;
-        }
+        self.set_name(ui, si);
         if !self.set_pick {
             self.set_extras(ui, si, now);
         }
         let set = self.lib.sets[si].clone();
         let pool_name = set.parent.clone().filter(|_| parent_idx.is_some());
         ui.horizontal_wrapped(|ui| {
+            if !set.songs.is_empty() && ui.button(tr("Preparar")).clicked(){self.inspect_set(si);*close=true;}
             let play = if set.folder { tr("▶ Tocar por esta ordem") } else { tr("▶ Usar alinhamento") };
             if ui.add(egui::Button::new(RichText::new(play).color(Color32::BLACK)).fill(APP_COLOR)).clicked() && !set.songs.is_empty() {
                 self.active_set = Some(si);
@@ -695,10 +674,9 @@ impl PalcoApp {
             }
             if set.folder && ui.button(tr("+ Alinhamento desta pasta")).clicked() {
                 let n = self.lib.sets.iter().filter(|s| s.parent.as_deref() == Some(set.name.as_str())).count() + 1;
-                let mut ns = SongSet::new(format!("{} {}", set.name, n));
-                ns.parent = Some(set.name.clone());
-                self.lib.sets.push(ns);
-                self.set_view = Some(self.lib.sets.len() - 1);
+                let i = self.lib.push_set(&format!("{} {n}", set.name), false, Vec::new());
+                self.lib.sets[i].parent = Some(set.name.clone());
+                self.set_view = Some(i);
                 self.songs_tab = 1;
                 self.set_pick = true;
                 self.set_search.clear();
@@ -750,11 +728,7 @@ impl PalcoApp {
             if undo {
                 if let Some((_, old)) = self.set_undo.take() {
                     let cur = self.lib.sets[si].songs.clone();
-                    let mut back = old;
-                    // keep songs added or removed since then
-                    back.retain(|id| cur.contains(id));
-                    back.extend(cur.iter().filter(|id| !back.contains(id)).copied().collect::<Vec<_>>());
-                    self.lib.sets[si].songs = back;
+                    self.lib.undo_sort(si, old);
                     self.follow_set_pos(si, &cur);
                     self.dirty = true;
                 }
@@ -782,7 +756,7 @@ impl PalcoApp {
                 (t, 0) => format!(" · {}", song::format_duration(t)),
                 (t, m) => crate::tf!(" · {} (+{m} sem duração)", song::format_duration(t)),
             };
-            crate::tf!("{} músicas{time} · arraste as riscas à direita para mudar a ordem · toque sem largar para mais opções", self.lib.sets[si].songs.len())
+            crate::tf!("{} músicas{time} · arraste as riscas à direita para mudar a ordem", self.lib.sets[si].songs.len())
         };
         ui.label(RichText::new(info).size(12.5).color(DARK_LABEL));
         let hint = if self.set_pick {
@@ -794,10 +768,13 @@ impl PalcoApp {
             if set.folder { tr("Pesquisar nesta pasta").to_string() } else { tr("Pesquisar neste alinhamento").to_string() }
         };
         search_field(ui, &mut self.set_search, &hint);
+        if !self.set_pick {
+            ui.label(RichText::new(setpick::more_options_hint()).size(12.0).color(DARK_LABEL));
+        }
         ui.add_space(6.0);
-        let q = self.set_search.trim().to_lowercase();
+        let q = self.set_search.trim().to_string();
         let matches = |lib: &Library, id: u64| -> bool {
-            q.is_empty() || lib.song(id).map(|s| s.text.to_lowercase().contains(&q)).unwrap_or(false)
+            q.is_empty() || lib.song(id).is_some_and(|s| crate::concert::matches_song(&s.text, &q))
         };
         let row_for = |lib: &Library, id: u64, selected: bool, number: Option<usize>| -> Option<Row> {
             let s = lib.song(id)?;
@@ -812,7 +789,7 @@ impl PalcoApp {
 
         if self.set_pick {
             // picker: tap to add at the end, tap again to take out
-            let pool: Vec<u64> = self.lib.pick_pool(si).into_iter().filter(|id| matches(&self.lib, *id)).collect();
+            let pool: Vec<u64> = self.pick_songs(ui, si).into_iter().filter(|id| matches(&self.lib, *id)).collect();
             let mut toggle: Option<u64> = None;
             ScrollArea::vertical().id_salt("set_pick").auto_shrink([false, false]).show(ui, |ui| {
                 for id in &pool {
@@ -830,9 +807,13 @@ impl PalcoApp {
                 }
             });
             if let Some(id) = toggle {
-                let list = &mut self.lib.sets[si].songs;
+                let SongSet { songs: list, keys, .. } = &mut self.lib.sets[si];
                 if let Some(p) = list.iter().position(|x| *x == id) {
                     list.remove(p);
+                    if !list.contains(&id) {
+                        keys.remove(&id);
+                    }
+                    self.follow_set_move(si, p, None);
                 } else {
                     list.push(id);
                     let n = list.len();
@@ -846,6 +827,7 @@ impl PalcoApp {
         let numbers = self.s().set_show_numbers || set.folder;
         let mut open: Option<usize> = None;
         let mut action: Option<(usize, u8)> = None;
+        let mut asked: Option<setpick::Ask> = None;
         let mut moved = None;
         let mut child_open: Option<usize> = None;
         let children: Vec<(usize, String, usize)> = if set.folder {
@@ -873,6 +855,7 @@ impl PalcoApp {
                     open = Some(i);
                 }
                 resp.context_menu(|ui| {
+                    setpick::song_menu(ui, &self.lib, si, set.songs[i], &mut asked);
                     if !set.folder {
                         let own = set.keys.contains_key(&set.songs[i]);
                         ui.menu_button(if own { tr("Tom neste alinhamento (próprio)") } else { tr("Tom neste alinhamento") }, |ui| {
@@ -926,7 +909,9 @@ impl PalcoApp {
             }
             ui.add_space(16.0);
             Frame::NONE.inner_margin(Margin::symmetric(14, 0)).show(ui, |ui| {
-                if ui.button(RichText::new(crate::tf!("Apagar {what}")).color(Color32::from_rgb(0xFF, 0x5A, 0x50))).clicked() {
+                let red = |ui: &mut Ui, t: &str| ui.button(RichText::new(t).color(Color32::from_rgb(0xFF, 0x5A, 0x50)));
+                // a set does not go to the recycle bin
+                if asks_first(ui, Id::new(("delete-set", &set.uid)), &crate::tf!("Apagar {what}"), tr("Tem a certeza? Apagar"), red) {
                     action = Some((usize::MAX, 0));
                 }
             });
@@ -934,16 +919,7 @@ impl PalcoApp {
         });
         if let Some((f, t)) = moved {
             library::move_item(&mut self.lib.sets[si].songs, f, t);
-            if self.active_set == Some(si) {
-                // keep the song being played selected
-                if self.set_pos == f {
-                    self.set_pos = t;
-                } else if f < self.set_pos && t >= self.set_pos {
-                    self.set_pos -= 1;
-                } else if f > self.set_pos && t <= self.set_pos {
-                    self.set_pos += 1;
-                }
-            }
+            self.follow_set_move(si, f, Some(t));
             self.dirty = true;
         }
         if let Some(ci) = child_open {
@@ -958,6 +934,11 @@ impl PalcoApp {
             self.open_song(set.songs[i], now);
             if !wide {
                 *close = true;
+            }
+        }
+        if let Some(ask) = asked {
+            if self.song_asked(ui.ctx(), ask, now) {
+                return;
             }
         }
         if let Some((i, a)) = action {
@@ -980,6 +961,7 @@ impl PalcoApp {
                 let base = self.lib.song(id).map(|s| s.transpose).unwrap_or(0);
                 let set = &mut self.lib.sets[si];
                 let list = &mut set.songs;
+                let last = list.len() - 1;
                 match a {
                     3 | 4 => {
                         let t = set.keys.get(&id).copied().unwrap_or(base) + if a == 3 { -1 } else { 1 };
@@ -995,10 +977,13 @@ impl PalcoApp {
                         }
                     }
                     1 => library::move_item(list, i, 0),
-                    _ => {
-                        let last = list.len() - 1;
-                        library::move_item(list, i, last)
-                    }
+                    _ => library::move_item(list, i, last),
+                }
+                match a {
+                    3..=5 => {}
+                    0 => self.follow_set_move(si, i, None),
+                    1 => self.follow_set_move(si, i, Some(0)),
+                    _ => self.follow_set_move(si, i, Some(last)),
                 }
             }
             self.dirty = true;

@@ -56,6 +56,8 @@ fn stage_plan(parsed: &Parsed) -> (Vec<usize>, Vec<(String, String)>) {
                 }
                 blank += 1;
             }
+            // (a staff has no words: it is not what names the part)
+            Block::Tab(_) => cur.get_or_insert_with(Default::default).2 += 1,
             Block::Line(_) | Block::Comment(_) => {
                 let t: String = match b {
                     Block::Line(l) => l.segs.iter().map(|(_, t)| t.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "),
@@ -118,21 +120,28 @@ impl PalcoApp {
         let blocks1 = stage_blocks(&l1, &cuts);
         let n = blocks1.len().max(1);
         self.page_count = n;
+        if self.page_starts.len() != n {
+            self.keep_place(blocks1.iter().map(|b| b.1 + 4.0).collect(), l1.sections.clone()); // coming from pages
+        }
         self.page = self.page.min(n - 1);
         let sec = self.page;
+        // the height at normal size is part of the key: on the very first frame the
+        // chart's own font is not loaded yet, and a size measured then is wrong
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (song.text.as_str(), song.zoom.map(f32::to_bits), sec, area.width() as i32, area.height() as i32, serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
+            (song.text.as_str(), song.zoom.map(f32::to_bits), sec, area.width() as i32, area.height() as i32, l1.height.to_bits(), ui.ctx().pixels_per_point().to_bits(), serde_json::to_string(self.s()).unwrap_or_default()).hash(&mut h);
             h.finish()
         };
         let mul = match self.stage_cache {
             Some((k, m)) if k == key => m,
             _ => {
-                // largest size (0.25×–2.6×) at which the whole section fits the box
+                // largest size (0.25×–2.6×) at which the whole section fits the box, with no
+                // word broken in two to make it larger than usual
                 let fits = |m: f32| -> bool {
-                    let l = self.layout_song(ui, song, parsed, (area.width() - 24.0) / 1.0, m);
-                    stage_blocks(&l, &cuts).get(sec).map(|b| b.2 - b.1 <= area.height() - 20.0).unwrap_or(true)
+                    let l = self.layout_song(ui, song, parsed, area.width() - 24.0, m);
+                    let whole = |b: &(String, f32, f32)| m <= 1.0 || !l.torn.iter().any(|y| *y >= b.1 && *y < b.2);
+                    stage_blocks(&l, &cuts).get(sec).is_none_or(|b| b.2 - b.1 <= area.height() - 20.0 && whole(b))
                 };
                 let (mut lo, mut hi) = (0.25_f32, 2.6_f32);
                 if fits(hi) {
@@ -157,21 +166,25 @@ impl PalcoApp {
         // section buttons in the bottom bar jump to sections here
         self.page_starts = blocks.iter().map(|b| b.1 + 4.0).collect();
         let mut painter = ui.painter_at(full);
-        let (opacity, slide) = self.page_entrance(ui.ctx());
+        let (slide, opacity) = self.section_motion(ui.ctx(), full.width(), now);
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let sub = if low { DARK_LABEL } else { Color32::from_rgb(0x5E, 0x59, 0x6B) };
         let head_y = full.top() + head / 2.0;
         cue_bars(&painter, pos2(area.center().x, head_y), area.width() * 0.3, n, sec, low);
         // the title keeps clear of the bars in the middle
-        let left = Rect::from_min_max(pos2(area.left(), full.top()), pos2(area.left() + area.width() * 0.32, area.top()));
-        bold_text(&painter.with_clip_rect(left), pos2(area.left(), head_y), Align2::LEFT_CENTER, &parsed.meta.title, 15.0, sub);
-        painter.text(pos2(area.right(), head_y), Align2::RIGHT_CENTER, format!("{} / {}", sec + 1, n), FontId::proportional(15.0), sub);
+        let mut job = egui::text::LayoutJob::simple_singleline(parsed.meta.title.clone(), bold(15.0), sub);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(area.width() * 0.32);
+        let g = painter.layout_job(job);
+        painter.galley(pos2(area.left(), head_y - g.size().y / 2.0), g, sub);
+        // (and the count, of the × that leaves full screen)
+        let right = if self.full_screen { area.right().min(full.right() - 62.0) } else { area.right() };
+        painter.text(pos2(right, head_y), Align2::RIGHT_CENTER, format!("{} / {}", sec + 1, n), FontId::proportional(15.0), sub);
         let still = painter.clone();
         painter.multiply_opacity(opacity);
         if let Some((_, y0, y1)) = blocks.get(sec).cloned() {
             let h = y1 - y0;
             let top = area.top() + ((area.height() - h) / 2.0).max(0.0);
-            let boxr = Rect::from_min_size(pos2(area.left(), top - 8.0), vec2(area.width(), h + 16.0));
+            let boxr = Rect::from_min_size(pos2(area.left() + slide, top - 8.0), vec2(area.width(), h + 16.0));
             let clip = painter.with_clip_rect(boxr.shrink(2.0));
             let off = vec2(area.left() + 12.0 + slide, top - y0);
             for op in &l.ops {
@@ -234,19 +247,19 @@ impl PalcoApp {
                 } else if rel > 0.7 {
                     self.turn_page(1, now);
                 } else {
-                    self.full_screen = !self.full_screen;
+                    self.toggle_full_screen();
                 }
             }
         }
         self.swipe(ui.ctx(), full, now);
-        self.auto.running = false;
+        let total: f32 = blocks.iter().map(|b| b.2 - b.1).sum();
+        let share = blocks.get(self.page).map_or(1.0, |b| b.2 - b.1) / total.max(1.0);
+        self.auto_pages(ui.ctx(), share, now);
     }
 
     /// Title of the next song in the playing set, if any.
     fn next_in_set_title(&self) -> Option<String> {
-        let set = self.lib.sets.get(self.active_set?)?;
-        let id = *set.songs.get(self.set_pos + 1)?;
-        self.lib.song(id).map(library::song_title)
+        self.next_in_set().map(library::song_title)
     }
 }
 
@@ -255,7 +268,7 @@ mod tests {
     use super::*;
 
     fn lay(sections: Vec<(String, f32, f32)>, rows: Vec<f32>, breaks: Vec<f32>) -> SongLayout {
-        SongLayout { ops: Vec::new(), height: 520.0, sections, diagrams: Vec::new(), rows, breaks }
+        SongLayout { ops: Vec::new(), height: 520.0, sections, diagrams: Vec::new(), rows, breaks, key_rect: None, torn: Vec::new() }
     }
 
     #[test]

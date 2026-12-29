@@ -21,6 +21,31 @@ pub(crate) struct ToolsState {
 const PERIODS: [(&str, u64); 4] = [("1 mês", 31), ("3 meses", 92), ("1 ano", 366), ("Tudo", 0)];
 
 impl PalcoApp {
+    /// Send a song to the recycle bin. The set in use goes on from the same place.
+    pub(super) fn remove_song(&mut self, id: u64, now: f64) {
+        let before: Vec<Vec<u64>> = self.lib.sets.iter().map(|s| s.songs.clone()).collect();
+        self.lib.delete_song(id);
+        for (si, old) in before.iter().enumerate() {
+            self.follow_set_pos(si, old);
+        }
+        if self.active_set.is_some_and(|i| self.lib.sets.get(i).is_none_or(|s| s.songs.is_empty())) {
+            self.active_set = None;
+        }
+        if self.current == Some(id) {
+            self.current = None;
+            let next = self.active_set.and_then(|i| {
+                let songs = &self.lib.sets[i].songs;
+                self.set_pos = self.set_pos.min(songs.len().saturating_sub(1)); // the last one deleted: the one before
+                songs.get(self.set_pos).copied()
+            });
+            if let Some(next) = next.or_else(|| self.sorted_ids().first().map(|a| a.0)) {
+                let mode = self.desk.mode;
+                self.open_song(next, now);
+                self.desk.mode = mode;
+            }
+        }
+    }
+
     pub(super) fn replace_panel(&mut self, ui: &mut Ui, now: f64) {
         let w = ui.available_width();
         ui.label(RichText::new(tr("Troca uma palavra ou frase em todas as músicas de uma vez (por exemplo um erro repetido, ou um nome).")).color(DARK_LABEL));
@@ -92,7 +117,7 @@ impl PalcoApp {
         }
         let (mut use_i, mut del) = (None, None);
         for (i, (name, _)) in self.lib.profiles.iter().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(name).size(18.0));
                 if ui.button(tr("Usar")).clicked() {
                     use_i = Some(i);
@@ -115,14 +140,18 @@ impl PalcoApp {
         ui.label(RichText::new(tr("A conta da nuvem, o nome na banda e os pedais MIDI não mudam com o perfil.")).size(12.0).color(DARK_LABEL));
     }
 
-    fn report_text(&self, rows: &[(u64, String, String, usize, u64)], csv: bool) -> String {
+    pub(super) fn report_text(&self, rows: &[(u64, String, String, usize, u64)], csv: bool) -> String {
         let mut out = String::new();
         if csv {
+            // the mark at the start makes Excel read the accents right
+            out.push('\u{feff}');
             out += tr("Título;CCLI;Vezes (dias);Última vez\n");
         }
         for (_, t, c, n, last) in rows {
             if csv {
-                out += &format!("{};{};{};{}\n", t.replace(';', ","), c, n, library::format_date(*last));
+                // in quotes when it has what separates the columns
+                let cell = |s: &str| if s.contains([';', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
+                out += &format!("{};{};{};{}\n", cell(t), cell(c), n, library::format_date(*last));
             } else {
                 out += t;
                 if !c.is_empty() {
@@ -167,22 +196,16 @@ impl PalcoApp {
         }
         if save {
             let text = self.report_text(&rows, true);
-            let msg = match &self.export_dir {
-                Some(dir) => {
-                    let path = dir.join(crate::tf!("Utilização {}.csv", PERIODS[self.tools.period.min(3)].0));
-                    match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, text)) {
-                        Ok(_) => crate::tf!("Guardado em {}", path.display()),
-                        Err(e) => crate::tf!("Não foi possível guardar: {e}"),
-                    }
-                }
-                None => tr("Sem pasta para guardar").to_string(),
-            };
-            self.toast(msg, now);
+            let name = crate::tf!("Utilização {}.csv", tr(PERIODS[self.tools.period.min(3)].0));
+            self.save_text_as(&name, &text, "text/csv", now);
         }
         if let Some(id) = open {
             if self.lib.song(id).is_some() {
                 self.panel = None;
+                self.pause_set();
                 self.open_song(id, now);
+            } else {
+                self.toast(tr("Esta música já não está na biblioteca"), now);
             }
         }
     }

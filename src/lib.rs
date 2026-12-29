@@ -2,8 +2,11 @@
 //! metronome, autoscroll). The same code runs on desktop and Android
 //! (see README.md for phone builds).
 
+mod above;
+pub mod anim;
 pub mod app;
 pub mod audio;
+pub mod chordpro;
 pub mod chords;
 pub mod cloud;
 pub mod ime;
@@ -11,21 +14,38 @@ pub mod library;
 pub mod light;
 pub mod login;
 mod motion;
+pub mod names;
+pub mod lyrics;
+pub mod lyricsites;
+pub mod overlyrics;
 pub mod pages;
 pub mod drums;
 mod examples;
+pub mod flow;
 pub mod formats;
+pub mod groups;
+mod header;
 pub mod i18n;
 pub mod importer;
+mod intake;
 pub mod pdfout;
 pub mod pdftext;
+pub mod lan;
+pub mod studio;
+#[cfg(feature = "studio")]
+pub mod studio_engine;
 pub mod player;
 pub mod sheet;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod single;
 pub mod song;
+pub mod tab;
 pub mod storage;
 pub mod sync;
 pub mod theme;
 pub mod webimport;
+#[cfg(windows)]
+pub mod webwindow;
 pub mod widgets;
 
 use std::path::PathBuf;
@@ -39,6 +59,10 @@ pub struct Launch {
     pub screenshot: Option<PathBuf>,
     /// Open a screen at start (songs, sets, style, playback, ...) — for checks.
     pub open: Option<String>,
+    /// Files to open at start (double-clicked, or "open with").
+    pub files: Vec<PathBuf>,
+    /// Why nobody can tell whether another Palco is writing the library: open it, save nothing.
+    pub unlocked: Option<String>,
 }
 
 #[cfg(target_os = "android")]
@@ -94,6 +118,16 @@ fn android_log(msg: &str) {
     }
 }
 
+/// End the process, without the farewells of threads still drawing.
+#[cfg(target_os = "android")]
+fn leave(why: &str) -> ! {
+    extern "C" {
+        fn _exit(code: i32) -> !;
+    }
+    android_log(&format!("Palco leaves: {why}"));
+    unsafe { _exit(0) }
+}
+
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(android: winit::platform::android::activity::AndroidApp) {
@@ -111,6 +145,7 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
     }));
     android_log("Palco starting");
     let _ = ANDROID_APP.set(android.clone());
+    ime::leave_when_destroyed(android.clone());
     // eframe 0.31 needs the Android app handle in `android_app`; without it it refuses to
     // start ("NativeOptions is missing required android_app") and the app closes at once.
     let options = eframe::NativeOptions {
@@ -118,7 +153,11 @@ fn android_main(android: winit::platform::android::activity::AndroidApp) {
         android_app: Some(android),
         ..Default::default()
     };
-    if let Err(e) = run(options, Launch { data_dir, export_dir: None, login_file, screenshot: None, open: None }) {
+    if let Err(e) = run(options, Launch { data_dir, export_dir: None, login_file, screenshot: None, open: None, files: Vec::new(), unlocked: None }) {
         android_log(&format!("Palco could not start: {e}"));
     }
+    // the event loop cannot be made twice in one process: the next start needs a new one
+    leave("the window was closed");
 }
+pub mod concert;
+pub mod invite;

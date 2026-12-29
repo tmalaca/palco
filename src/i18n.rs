@@ -211,6 +211,34 @@ macro_rules! tf {
 mod tests {
     use super::*;
 
+    /// A symbol the fonts lack shows as an empty box. Texts and the sources' own
+    /// labels are checked with both typefaces.
+    #[test]
+    fn every_symbol_can_be_drawn() {
+        let mut used: std::collections::BTreeSet<char> = TABLE.lines().filter(|l| !l.starts_with('#')).flat_map(str::chars).collect();
+        let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.file_name().is_some_and(|n| n == "panels.rs") || p.parent().is_some_and(|d| d.ends_with("app")) {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+                    used.extend(code.lines().map(|l| l.split("//").next().unwrap()).flat_map(str::chars));
+                }
+            }
+        }
+        for classic in [false, true] {
+            let ctx = eframe::egui::Context::default();
+            crate::theme::set_fonts(&ctx, classic);
+            let _ = ctx.run(Default::default(), |_| {});
+            let font = eframe::egui::FontId::proportional(16.0);
+            let missing: Vec<char> = used.iter().copied().filter(|c| !c.is_control() && !ctx.fonts(|f| f.has_glyph(&font, *c))).collect();
+            assert!(missing.is_empty(), "classic={classic}: {missing:?}");
+        }
+    }
+
     #[test]
     fn table_is_well_formed() {
         // every line: four columns, no duplicate keys, same holes in each language

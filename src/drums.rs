@@ -14,7 +14,7 @@ pub struct Style {
     pub hat: &'static str,
 }
 
-pub const STYLES: [Style; 7] = [
+pub const STYLES: [Style; 9] = [
     Style { name: "Pop / rock", beats: 4, per_beat: 4, kick: "x.......x.x.....", snare: "....x.......x...", rim: "................", hat: "x.o.x.o.x.o.x.o." },
     Style { name: "Balada", beats: 4, per_beat: 4, kick: "x.........x.....", snare: "................", rim: "....x.......x...", hat: "o...o...o...o..." },
     Style { name: "Pop animado", beats: 4, per_beat: 4, kick: "x.....x.x.......", snare: "....x.......x...", rim: "................", hat: "xoxoxoxoxoxoxoxo" },
@@ -22,15 +22,25 @@ pub const STYLES: [Style; 7] = [
     Style { name: "6/8", beats: 2, per_beat: 3, kick: "x.....", snare: "...x..", rim: "......", hat: "xooxoo" },
     Style { name: "Bossa nova", beats: 4, per_beat: 4, kick: "x..xx..xx..xx..x", snare: "................", rim: "x..x..x...x..x..", hat: "oooooooooooooooo" },
     Style { name: "Reggae", beats: 4, per_beat: 4, kick: "........x.......", snare: "................", rim: "........x.......", hat: "..x...x...x...x." },
+    Style { name: "5/4", beats: 5, per_beat: 4, kick: "x.......x.x.........", snare: "....x.......x...x...", rim: "....................", hat: "x.o.x.o.x.o.x.o.x.o." },
+    Style { name: "7/8", beats: 7, per_beat: 1, kick: "x...x..", snare: "..x...x", rim: ".......", hat: "xoxoxoo" },
 ];
 
-/// Groove that suits a time signature: 3/4 waltz, 6/8 or 12/8, else pop/rock.
+/// Groove that suits a time signature, so that its bars start with the song's: 3/4 waltz (and
+/// 9/8, three groups of three), 6/8 or 12/8, 5/4, 7/8, else pop/rock.
 pub fn style_for_time(time: Option<(u32, u32)>) -> usize {
     match time {
-        Some((3, _)) => 3,
-        Some((6, 8)) | Some((12, 8)) | Some((9, 8)) => 4,
+        Some((3 | 9, _)) | Some((6, 2 | 4)) => 3,
+        Some((6 | 12, 8)) => 4,
+        Some((5 | 10, _)) => 7,
+        Some((7 | 14, _)) => 8,
         _ => 0,
     }
+}
+
+/// The beats of this time go in groups of three (6/8, 9/8, 12/8).
+pub fn in_threes(time: Option<(u32, u32)>) -> bool {
+    matches!(time, Some((6 | 9 | 12, 8)))
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -150,7 +160,7 @@ impl Drums {
             self.playing = false;
         }
         if self.playing {
-            let step_len = rate * 60.0 / bpm.clamp(30.0, 300.0) / st.per_beat as f32;
+            let step_len = rate * 60.0 / bpm.clamp(10.0, 1000.0) / st.per_beat as f32;
             self.pos += 1.0;
             if self.pos >= step_len {
                 self.pos -= step_len;

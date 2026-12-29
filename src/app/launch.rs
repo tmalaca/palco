@@ -5,12 +5,22 @@ use super::*;
 impl PalcoApp {
     /// The library to start with, the file to save it in (none: do not save) and what the
     /// person must be told about it.
-    pub(super) fn open_library(file: Option<PathBuf>, export_dir: Option<&std::path::Path>) -> (Library, Option<PathBuf>, Option<String>) {
+    pub(super) fn open_library(file: Option<PathBuf>, export_dir: Option<&std::path::Path>, unlocked: Option<&str>) -> (Library, Option<PathBuf>, Option<String>) {
         use crate::storage::Opened;
         let Some(path) = file else { return (Library::seeded(), None, None) };
+        if let Some(e) = unlocked {
+            // another Palco may be writing it: only to look at
+            let mut lib = Library::load(&path).or_else(|| Library::load(&crate::storage::previous_file(&path))).unwrap_or_else(Library::seeded);
+            lib.upgrade();
+            lib.settings.cloud_auto = false;
+            lib.settings.allow_nothing(); // it may be the version before a revocation
+            crate::i18n::set_language(lib.settings.language);
+            let msg = crate::tf!("Não consegui confirmar que este é o único Palco aberto ({e}). Pode ver as músicas, mas nada do que fizer agora será guardado.");
+            return (lib, None, Some(msg));
+        }
         let backup = export_dir.map(|d| d.join(BACKUP_FILE));
         // older versions wrote the cloud password in them
-        for name in [BACKUP_FILE, "palco-antes-de-restaurar.json", "palco-antes-da-nuvem.json"] {
+        for name in [BACKUP_FILE, "palco-antes-de-restaurar.json", "palco-antes-da-nuvem.json", "palco-antes-de-sincronizar.json"] {
             if let Some(Err(e)) = export_dir.map(|d| crate::storage::clean_backup(&d.join(name))) {
                 eprintln!("could not clean {name}: {e}");
             }
@@ -40,6 +50,42 @@ impl PalcoApp {
         out
     }
 
+    /// The very first start: which language.
+    pub(super) fn language_question(&mut self, ctx: &egui::Context) {
+        if !self.ask_language {
+            return;
+        }
+        egui::Modal::new(egui::Id::new("palco-language")).show(ctx, |ui| {
+            ui.set_width(300.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Palco").font(crate::theme::title(30.0)).color(APP_COLOR));
+                ui.add_space(4.0);
+                // before the choice there is no language to write in
+                for t in ["Choose your language", "Escolha a língua", "Choisissez la langue", "Elija el idioma"] {
+                    ui.label(RichText::new(t).size(14.0).color(DARK_LABEL));
+                }
+                ui.add_space(10.0);
+                for (i, name) in crate::i18n::LANGUAGES.iter().enumerate() {
+                    if ui.add(egui::Button::new(RichText::new(*name).size(18.0)).min_size(vec2(260.0, 46.0))).clicked() {
+                        let all = |l: &Library| crate::sync::versions(l).into_maps();
+                        let untouched = all(&self.lib) == all(&Library::seeded()) && self.lib.trash.is_empty() && self.lib.profiles.is_empty();
+                        self.lib.settings.language = i;
+                        self.lib.settings.language_chosen = true;
+                        crate::i18n::set_language(i);
+                        self.ask_language = false;
+                        self.dirty = true;
+                        // the examples were written before there was a language
+                        if untouched {
+                            let settings = std::mem::take(&mut self.lib.settings);
+                            self.lib = Library { settings, ..Library::seeded() };
+                        }
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+        });
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>, launch: Launch) -> Self {
         apply(&cc.egui_ctx);
         crate::theme::set_fonts(&cc.egui_ctx, false);
@@ -48,17 +94,25 @@ impl PalcoApp {
         let export_dir = if shot {
             None
         } else {
-            launch.export_dir.clone().or_else(|| dirs::document_dir().map(|d| d.join("Palco"))).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
+            launch.export_dir.clone().or_else(|| dirs::document_dir().map(|d| d.join("Palco Beta"))).or_else(|| launch.data_dir.clone().map(|d| d.join("exports")))
         };
-        let (mut lib, data_file, notice) = Self::open_library(data_file, export_dir.as_deref());
-        if let Some(login) = launch.login_file.as_deref().and_then(crate::storage::read_login) {
-            lib.restore_login(login);
+        let wanted = data_file.is_some();
+        let (mut lib, data_file, notice) = Self::open_library(data_file, export_dir.as_deref(), launch.unlocked.as_deref());
+        if let Some(file) = launch.login_file.as_deref() {
+            // Old backups can contain permissions from another device. Trust only no_backup.
+            lib.settings.clear_lan();
+            match crate::storage::read_login(file) {
+                Some(login) => lib.restore_login(login),
+                None => lib.lan_bases.clear(),
+            }
         }
         let dirty = data_file.is_some();
         let bpm = lib.settings.metronome_bpm;
         let mut app = Self {
+            desk: Default::default(),
             current: None,
             lib,
+            look_only: wanted && data_file.is_none(),
             data_file,
             login_file: launch.login_file,
             export_dir,
@@ -76,17 +130,28 @@ impl PalcoApp {
             set_view: None,
             new_set_name: String::new(),
             editor_text: String::new(),
+            editor_drag: false,
+            editor_above: Default::default(),
+            editor_hist: Default::default(),
+            key_pick: None,
             editor_song: None,
             import_text: String::new(),
+            words_new: Default::default(),
             import_convert: true,
             message_text: String::new(),
             recent_messages: Vec::new(),
             flash: None,
             toast: None,
-            metro: Metronome { running: false, bpm, start: 0.0, taps: Vec::new(), beats_per_bar: 4, epoch: 0 },
-            auto: Autoscroll { running: false, start: 0.0, from: 0.0, duration: 300, delay: 0.0 },
+            metro: Metronome { running: false, bpm, start: 0.0, paced: bpm, last: 0.0, since: 0.0, taps: Vec::new(), beats_per_bar: 4, epoch: 0 },
+            auto: Autoscroll { running: false, start: 0.0, from: 0.0, duration: 300, delay: 0.0, page: None, long: false, progress: 0.0 },
             scroll_offset: 0.0,
             set_scroll: None,
+            scroll_to: None,
+            page_shown: None,
+            page_slide: None,
+            page_dir: 1.0,
+            drag_x: 0.0,
+            metas: Default::default(),
             content_h: 0.0,
             view_h: 0.0,
             sections_y: Vec::new(),
@@ -101,11 +166,13 @@ impl PalcoApp {
             accent_seen: -10.0,
             ime_on: false,
             set_pick: false,
+            pick_folder: None,
             set_search: String::new(),
             set_undo: None,
             placeholder_name: String::new(),
             lib_filter: None,
             paused_set: None,
+            import_sets: Vec::new(),
             tag_input: String::new(),
             sheet: Default::default(),
             picks: Default::default(),
@@ -114,14 +181,22 @@ impl PalcoApp {
             fonts_classic: None,
             next_token: 0,
             desktop_pick: None,
+            picking: None,
+            saving: None,
+            printing: None,
+            to_open: launch.files,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            handed: launch.data_dir.as_ref().filter(|_| !shot).map(|d| {
+                let ctx = cc.egui_ctx.clone();
+                crate::single::watch(d, move || ctx.request_repaint())
+            }),
+            awake: false,
+            // a window closed while filling the screen opens as a window
+            window_full: true,
             pdf_set: None,
             pick_path: String::new(),
             player: None,
-            player_failed: false,
-            track_gain: 0.8,
-            pad_gain: 0.5,
             drum_style: None,
-            drum_gain: 0.6,
             recorder: None,
             rec_song: None,
             link_input: String::new(),
@@ -129,6 +204,11 @@ impl PalcoApp {
             battery_at: None,
             files_dir: if shot { Some(std::env::temp_dir().join("palco-shot-anexos")) } else { launch.data_dir.clone().map(|d| d.join("anexos")) },
             conn: Default::default(),
+            sync: Default::default(),
+            pending_restore: None,
+            ask_language: false,
+            #[cfg(feature = "studio")]
+            studio: Default::default(),
             present: Default::default(),
             tools: Default::default(),
             page: 0,
@@ -140,10 +220,7 @@ impl PalcoApp {
             frame_no: 0,
             shot_requested: false,
             sound: None,
-            sound_failed: false,
-            sound_on: true,
-            metro_gain: 1.0,
-            metro_pan: 0.0,
+            tone_last: 0.0,
             tuner: None,
             tuner_error: None,
             tuner_smooth: Default::default(),
@@ -154,13 +231,13 @@ impl PalcoApp {
             tone: None,
             tone_on: false,
             tone_midi: 69,
-            tone_gain: 0.5,
             tone_error: None,
             history_tab: 0,
-            confirm_clear_history: false,
+            draft_kept: Default::default(),
             flow_song: None,
             flow_text: String::new(),
             drawing: false,
+            draw_from: None,
             pen_color: 1,
             pen_width: 1,
             pen_stroke: None,
@@ -168,9 +245,14 @@ impl PalcoApp {
             web_url: String::new(),
             web_job: None,
             web_status: String::new(),
+            web_page: None,
+            web_failed: false,
+            web_paste: String::new(),
             web_hits: Vec::new(),
             web_preview: String::new(),
+            web_one_tap: false,
         };
+        app.recover_draft();
         let first = app.lib.last_song.filter(|id| app.lib.song(*id).is_some()).or(app.lib.songs.first().map(|s| s.id));
         if let Some(id) = first {
             app.open_song(id, 0.0);
@@ -192,10 +274,28 @@ impl PalcoApp {
         if let Ok(l) = std::env::var("PALCO_LANG") {
             if let Some(i) = ["en", "pt", "fr", "es"].iter().position(|c| *c == l) {
                 app.lib.settings.language = i;
+                app.lib.settings.language_chosen = true;
                 crate::i18n::set_language(i);
             }
         }
+        app.ask_language = !shot && !app.lib.settings.language_chosen;
         match launch.open.as_deref() {
+            Some("language") => app.ask_language = true,
+            Some("sync") => app.panel = Some(Panel::Sync),
+            #[cfg(feature = "studio")]
+            Some("studio") => app.open_studio(None),
+            // the band link from the start: leading, or following the leader at an address
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Some("lead") => app.band_lead(0.0),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Some(o) if o.starts_with("follow:") => app.band_follow(o["follow:".len()..].to_string()),
+            #[cfg(feature = "studio")]
+            Some("studioparts") | Some("studiochords") if shot => app.studio_example(launch.open.as_deref() == Some("studiochords")),
+            None if !shot && !app.s().start_in_song => app.go_home(),
+            Some("home") => app.go_home(),
+            Some("check") if shot => app.inspect_set(0),
+            Some("live") if shot => app.desk.mode=desk::Mode::Live,
+            Some("rehearse") if shot => {app.desk.mode=desk::Mode::Practice;app.desk.bars=4;},
             Some("songs") => app.songs_open = true,
             Some("sets") => {
                 app.songs_open = true;
@@ -238,7 +338,7 @@ impl PalcoApp {
                     Some((p, n)) if kind == "importstage" => (p, n.parse().unwrap_or(0)),
                     _ => (path, 0),
                 };
-                app.handle_picked(media::PickFor::NewSongs, &[std::path::PathBuf::from(path)], false, 0.0);
+                app.handle_picked(files::PickFor::NewSongs, &[std::path::PathBuf::from(path)], false, 0.0);
                 app.songs_open = kind == "importlist";
                 if kind == "importstage" {
                     app.lib.settings.stage_mode = true;
@@ -248,11 +348,15 @@ impl PalcoApp {
             }
             Some("files") => app.panel = Some(Panel::Attachments),
             Some("band") => app.panel = Some(Panel::Band),
-            Some("replace") => {
+            // something to show in the pictures; the person's library is only looked at
+            Some("replace") if shot => {
                 app.panel = Some(Panel::Replace);
                 app.tools.find = "grace".into();
                 app.tools.with = "graça".into();
             }
+            Some("replace") => app.panel = Some(Panel::Replace),
+            Some("profiles") if !shot => app.panel = Some(Panel::Profiles),
+            Some("usage") if !shot => app.panel = Some(Panel::Usage),
             Some("profiles") => {
                 app.panel = Some(Panel::Profiles);
                 app.lib.save_profile("Voz");
@@ -286,6 +390,10 @@ impl PalcoApp {
             Some("chords") => {
                 app.panel = Some(Panel::Style);
                 app.style_tab = 1;
+            }
+            Some("styletext") => {
+                app.panel = Some(Panel::Style);
+                app.style_tab = 2;
             }
             Some("organizer") => app.panel = Some(Panel::Organizer),
             Some("messages") => app.panel = Some(Panel::Messages),
@@ -347,10 +455,65 @@ impl PalcoApp {
             Some("flow") => app.panel = Some(Panel::Flow),
             Some("restore") => app.panel = Some(Panel::Restore),
             Some("web") => app.panel = Some(Panel::WebImport),
-            Some("drawing") => app.drawing = true,
-            Some("editor") => {
+            Some("import") => app.panel = Some(Panel::Import),
+            // "Só a letra": empty, or with the answer to a search ("lyricsadd:<title>|<artist>")
+            Some("lyricsadd") => app.panel = Some(Panel::LyricsOnly),
+            Some(o) if o.starts_with("lyricsadd:") => {
+                let (t, a) = o["lyricsadd:".len()..].split_once('|').unwrap_or((&o["lyricsadd:".len()..], ""));
+                app.words_new.title = t.into();
+                app.words_new.artist = a.into();
+                app.words_new.search.show(crate::lyrics::search(t, a));
+                app.panel = Some(Panel::LyricsOnly);
+            }
+            // Estúdio IA with a recording chosen and its lyrics looked for ("studiolyrics:<recording>|<title>|<artist>")
+            #[cfg(feature = "studio")]
+            Some(o) if o.starts_with("studiolyrics:") => {
+                let p: Vec<&str> = o["studiolyrics:".len()..].split('|').collect();
+                app.open_studio(Some(std::path::PathBuf::from(p[0])));
+                app.studio_lyrics_shown(p.get(1).unwrap_or(&""), p.get(2).unwrap_or(&""));
+            }
+            // a chart with tablature, scrolling and in pages
+            Some(o @ ("tab" | "tabpages")) if shot => {
+                let staff = "e|--0---3---0---2---3---2---0-------|\nB|----1---1---3---3---3---3---1--3--|\nG|------0-------2-----------2-------|\nD|----------------------------------|\nA|--3-------3-----------------------|\nE|----------------------------------|\n";
+                let text = format!("Noite de verão\nBanda Exemplo\nKey: C\n\nIntro:\n[C]            [G]\n{staff}\n[Am] [F] x2\n\nVerso 1:\n[C]Uma noite de [G]verão sobre a cidade\n[Am]e a guitarra à es[F]pera\n\nSolo:\n[C]            [G]\n{staff}");
+                let id = app.lib.add_song(text);
+                app.lib.settings.page_mode = o == "tabpages";
+                app.active_set = None;
+                app.open_song(id, 0.0);
+            }
+            // the internet panel after a site refused the page
+            Some("webrefused") => {
+                app.panel = Some(Panel::WebImport);
+                app.web_page = Some(("https://www.cifraclub.com.br/banda-exemplo/noite-de-verao/".into(), "Noite De Verão".into(), "Banda Exemplo".into()));
+                app.web_failed = true;
+                let e = tr("o site recusou o pedido (bloqueia aplicações)");
+                app.web_status = crate::tf!("Não foi possível importar: {e}");
+            }
+            Some("drawing") => app.start_drawing(0.0),
+            Some("about") => app.panel = Some(Panel::About),
+            Some("setpick") => {
+                if let Some(i) = app.lib.sets.iter().position(|s| !s.folder && s.parent.is_none()) {
+                    app.songs_open = true;
+                    app.songs_tab = 1;
+                    app.set_view = Some(i);
+                    app.set_pick = true;
+                    app.pick_folder = app.lib.sets.iter().find(|s| s.folder && !s.songs.is_empty()).map(|s| s.name.clone());
+                }
+            }
+            Some("keypick") if shot => app.key_pick = Some(pos2(380.0, 200.0)),
+            Some("importsets") if shot => {
+                let from = app.lib.sets.len();
+                let songs: Vec<u64> = app.lib.songs.iter().map(|s| s.id).collect();
+                for name in ["Domingo de manhã", "Casamento", "Ensaio"] {
+                    app.lib.push_set(name, false, songs.clone());
+                }
+                app.after_import(&songs, from, None, Vec::new(), Vec::new(), 0.0);
+            }
+            Some("editor") | Some("editorinline") | Some("editordrag") => {
                 let c = app.current;
+                app.lib.settings.editor_chords_above = launch.open.as_deref() != Some("editorinline");
                 app.begin_edit(c);
+                app.editor_drag = launch.open.as_deref() == Some("editordrag");
             }
             Some("practice") => {
                 if let Some(id) = app.lib.songs.iter().find(|s| s.text.starts_with("Canção")).map(|s| s.id) {
@@ -366,6 +529,14 @@ impl PalcoApp {
                 }
             }
             _ => {}
+        }
+        #[cfg(target_os = "android")]
+        if !shot {
+            crate::ime::init(&cc.egui_ctx);
+            if let Some(ip)=crate::ime::invitation(){
+                app.conn.ip_text=ip;
+                app.panel=Some(Panel::Band);
+            }
         }
         app
     }
