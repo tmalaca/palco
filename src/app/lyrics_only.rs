@@ -107,6 +107,15 @@ impl LyricSearch {
     }
 }
 
+/// What is being written in the "Só a letra" panel, kept beside the library so that closing
+/// the panel or the app before the song is added does not lose it.
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct WordsDraft {
+    title: String,
+    artist: String,
+    text: String,
+}
+
 /// The song being written in the "Só a letra" panel.
 #[derive(Default)]
 pub(crate) struct LyricsDraft {
@@ -114,9 +123,71 @@ pub(crate) struct LyricsDraft {
     pub artist: String,
     pub text: String,
     pub search: LyricSearch,
+    /// what is already on the disk as a draft
+    kept: Option<WordsDraft>,
+    failed: bool,
 }
 
 impl PalcoApp {
+    fn words_draft_file(&self) -> Option<PathBuf> {
+        self.data_file.as_ref().map(|p| p.with_file_name("rascunho-letra.json"))
+    }
+
+    pub(super) fn recover_words_draft(&mut self) {
+        let Some(bytes) = self.words_draft_file().and_then(|f| std::fs::read(f).ok()) else { return };
+        let Ok(d) = serde_json::from_slice::<WordsDraft>(&bytes) else { return };
+        self.words_new.title = d.title.clone();
+        self.words_new.artist = d.artist.clone();
+        self.words_new.text = d.text.clone();
+        self.words_new.kept = Some(d);
+    }
+
+    /// Every frame, and after the last save: keep what is being written, and take the draft
+    /// away once the song has it or it was given up.
+    pub(super) fn keep_words_draft(&mut self, now: f64) {
+        let Some(file) = self.words_draft_file() else { return };
+        let cur = WordsDraft { title: self.words_new.title.clone(), artist: self.words_new.artist.clone(), text: self.words_new.text.clone() };
+        let empty = cur.title.trim().is_empty() && cur.artist.trim().is_empty() && cur.text.trim().is_empty();
+        if empty {
+            if self.words_new.kept.is_some() || file.exists() {
+                match std::fs::remove_file(&file) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        self.toast(crate::tf!("Não consegui remover o rascunho: {e}"), now);
+                        return;
+                    }
+                    _ => self.words_new.kept = None,
+                }
+            }
+            return;
+        }
+        if self.words_new.kept.as_ref() == Some(&cur) {
+            return;
+        }
+        match crate::storage::write_beside(&cur, &file).and_then(|tmp| std::fs::rename(tmp, &file)) {
+            Ok(()) => {
+                self.words_new.kept = Some(cur);
+                self.words_new.failed = false;
+            }
+            Err(e) => {
+                if !self.words_new.failed {
+                    self.toast(crate::tf!("Não consegui guardar o rascunho: {e}"), now);
+                }
+                self.words_new.failed = true;
+            }
+        }
+    }
+
+    fn retire_words_draft(&mut self) {
+        let Some(file) = self.words_draft_file() else { return };
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                let msg = crate::tf!("Não consegui remover o rascunho: {e}");
+                self.notice = Some(self.notice.take().map_or(msg.clone(), |n| format!("{n}\n\n{msg}")));
+            }
+            _ => self.words_new.kept = None,
+        }
+    }
+
     pub(super) fn lyrics_only_panel(&mut self, ui: &mut Ui, now: f64) {
         self.words_new.search.tick(ui.ctx());
         let d = &mut self.words_new;
@@ -148,6 +219,7 @@ impl PalcoApp {
             } else if lyrics::words_only(&d.text).trim().is_empty() {
                 self.toast(tr("Escreva ou cole a letra"), now);
             } else {
+                self.retire_words_draft();
                 let d = std::mem::take(&mut self.words_new);
                 let id = self.lib.add_song(lyrics::song_text(&d.title, &d.artist, &d.text));
                 self.dirty = true;

@@ -1,6 +1,6 @@
 [package]
 name = "palco"
-version = "0.7.3-beta.2"
+version = "0.7.3-beta.3"
 edition = "2021"
 rust-version = "1.89"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
@@ -39,8 +39,10 @@ hayro = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # Local time for the clock in the top bar and dated files.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# Backing tracks: MP3, WAV, OGG, FLAC, AAC/M4A decoded in pure Rust.
-symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis", "flac", "aac", "isomp4"] }
+# Backing tracks: MP3, WAV, OGG, FLAC, AAC/M4A and ALAC decoded in pure Rust.
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis", "flac", "aac", "alac", "isomp4"] }
+# Opus in Ogg, pure Rust with no dependencies (symphonia 0.5 has no Opus decoder).
+opus-pure = "0.2"
 # Studio: spectra for tempo, chords and parts (pure Rust).
 rustfft = "6"
 # Every network of this device: the sync also goes over a USB cable.

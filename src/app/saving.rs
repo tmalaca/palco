@@ -13,6 +13,7 @@ impl PalcoApp {
         }
         self.hold_unsaved(ctx);
         self.keep_draft_file(ctx, now);
+        self.keep_words_draft(now);
         if !self.dirty {
             return;
         }

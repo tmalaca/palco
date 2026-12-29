@@ -253,6 +253,7 @@ impl PalcoApp {
             web_one_tap: false,
         };
         app.recover_draft();
+        app.recover_words_draft();
         let first = app.lib.last_song.filter(|id| app.lib.song(*id).is_some()).or(app.lib.songs.first().map(|s| s.id));
         if let Some(id) = first {
             app.open_song(id, 0.0);
@@ -457,9 +458,13 @@ impl PalcoApp {
             Some("web") => app.panel = Some(Panel::WebImport),
             Some("import") => app.panel = Some(Panel::Import),
             // "Só a letra": empty, or with the answer to a search ("lyricsadd:<title>|<artist>")
-            Some("lyricsadd") => app.panel = Some(Panel::LyricsOnly),
+            Some("lyricsadd") => {
+                app.words_new = Default::default();
+                app.panel = Some(Panel::LyricsOnly);
+            }
             Some(o) if o.starts_with("lyricsadd:") => {
                 let (t, a) = o["lyricsadd:".len()..].split_once('|').unwrap_or((&o["lyricsadd:".len()..], ""));
+                app.words_new = Default::default();
                 app.words_new.title = t.into();
                 app.words_new.artist = a.into();
                 app.words_new.search.show(crate::lyrics::search(t, a));

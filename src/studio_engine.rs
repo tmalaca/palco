@@ -136,15 +136,17 @@ pub fn download_models(dir: PathBuf, cancel: Arc<AtomicBool>) -> Receiver<Result
 
 /// A whole file as stereo at 44.1 kHz.
 pub fn decode(path: &Path) -> Result<(Vec<f32>, Vec<f32>), String> {
-    decode_whole(path).map(|(l, r, _)| (l, r))
+    decode_whole(path).map(|(l, r, _, _)| (l, r))
 }
 
 /// Minutes of sound kept in memory at once (a small file can hold hours of silence).
 const LONGEST: usize = 30;
 
-/// The same, and how many seconds the file says it has (0 = it does not say).
-fn decode_whole(path: &Path) -> Result<(Vec<f32>, Vec<f32>, f32), String> {
+/// The same, how many seconds the file says it has (0 = it does not say), and whether that
+/// is its own length or an estimate from the bitrate.
+fn decode_whole(path: &Path) -> Result<(Vec<f32>, Vec<f32>, f32, bool), String> {
     let (mut src, says) = crate::player::open_source(path, RATE)?;
+    let exact = src.length_exact;
     let mut frames: Vec<[f32; 2]> = Vec::new();
     while src.next(&mut frames).is_some() {
         if frames.len() > LONGEST * 60 * RATE as usize {
@@ -154,7 +156,7 @@ fn decode_whole(path: &Path) -> Result<(Vec<f32>, Vec<f32>, f32), String> {
     if frames.is_empty() {
         return Err(tr("sem som no ficheiro").into());
     }
-    Ok((frames.iter().map(|f| f[0]).collect(), frames.iter().map(|f| f[1]).collect(), says))
+    Ok((frames.iter().map(|f| f[0]).collect(), frames.iter().map(|f| f[1]).collect(), says, exact))
 }
 
 /// Seconds of music needed to hear a tempo, a key and chords.
@@ -163,7 +165,7 @@ const SHORTEST: f32 = 5.0;
 /// The recording to analyse, and what to tell the person when it is cut short.
 #[allow(clippy::type_complexity)]
 fn read_song(path: &Path) -> Result<(Vec<f32>, Vec<f32>, Option<String>), String> {
-    let (l, r, says) = decode_whole(path)?;
+    let (l, r, says, exact) = decode_whole(path)?;
     if l.iter().chain(&r).all(|v| v.abs() < 0.002) {
         return Err(tr("sem som no ficheiro").into());
     }
@@ -171,14 +173,19 @@ fn read_song(path: &Path) -> Result<(Vec<f32>, Vec<f32>, Option<String>), String
     if secs < SHORTEST {
         return Err(crate::tf!("a gravação é curta demais: são precisos pelo menos {} segundos", SHORTEST));
     }
-    // (an MP3 does not always say how long it is: the length is then a guess)
-    let guess = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
-    let cut = (!guess && says - secs > (0.02 * says).max(2.0)).then(|| {
+    let cut = cut_message(secs, says, exact);
+    Ok((l, r, cut))
+}
+
+/// What to tell the person when the file stopped short of the length it states. `exact` is
+/// false when that length is only a guess (an MP3 without a Xing, Info or VBRI tag), where a
+/// cut cannot be told.
+fn cut_message(secs: f32, says: f32, exact: bool) -> Option<String> {
+    (exact && says - secs > (0.02 * says).max(2.0)).then(|| {
         let time = |t: f32| format!("{}:{:02}", t.round() as u32 / 60, t.round() as u32 % 60);
         let (has, all) = (time(secs), time(says));
         crate::tf!("Este ficheiro está cortado: tem {has} dos {all} que devia ter. Só essa parte foi analisada.")
-    });
-    Ok((l, r, cut))
+    })
 }
 
 /// 16-bit stereo WAV.
@@ -1026,6 +1033,20 @@ mod voiced_tests {
         let (l, _, cut) = read_song(&d.join("cut.wav")).unwrap();
         assert!((l.len() as f32 / RATE as f32 - 10.0).abs() < 0.2);
         assert!(cut.as_deref().is_some_and(|c| c.contains("0:10") && c.contains("0:20")), "{cut:?}");
+        // an MP3 that says how long it is (Xing tag), cut short: the frames it has, and a word about it
+        let mut mp3 = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/tone.mp3")).unwrap();
+        let xing = mp3.windows(4).position(|w| w == b"Xing").unwrap();
+        mp3[xing + 8..xing + 12].copy_from_slice(&400u32.to_be_bytes());
+        let body = mp3[20..].to_vec();
+        mp3.extend_from_slice(&body);
+        std::fs::write(d.join("cut.mp3"), &mp3).unwrap();
+        let (l, _, cut) = read_song(&d.join("cut.mp3")).unwrap();
+        assert!(l.len() as f32 / RATE as f32 > 5.0, "{}", l.len() as f32 / RATE as f32);
+        assert!(cut.as_deref().is_some_and(|c| c.contains("0:06") && c.contains("0:10")), "{cut:?}");
+        // an MP3 without such a tag: the length is a guess, so nothing is said about a cut
+        assert_eq!(cut_message(6.0, 10.0, false), None);
+        assert_eq!(cut_message(1.5, 3.0, true), None);
+        assert!(cut_message(6.0, 10.0, true).is_some_and(|c| c.contains("0:06") && c.contains("0:10")));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

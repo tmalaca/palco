@@ -282,7 +282,6 @@ impl PalcoApp {
         }
         self.present.shared = None;
         self.present.on = false;
-        self.present.window = false;
     }
 
     /// OpenSong "Hybrid mode": the section shown in stage mode (or tapped in
@@ -415,9 +414,14 @@ impl PalcoApp {
         let _ = ctx;
     }
 
+    /// True while the small control under the toolbar is shown.
+    pub(super) fn present_bar_visible(&self) -> bool {
+        (self.present.on || self.present.window) && !self.present.slides.is_empty() && self.panel.is_none() && !self.songs_open && !self.drawing
+    }
+
     /// Small control under the toolbar while the projector is on.
     pub(super) fn present_bar(&mut self, ctx: &egui::Context) {
-        if !(self.present.on || self.present.window) || self.present.slides.is_empty() || self.panel.is_some() || self.songs_open || self.drawing {
+        if !self.present_bar_visible() {
             return;
         }
         let screen = safe_rect(ctx);

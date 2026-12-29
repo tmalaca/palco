@@ -2,7 +2,8 @@
 //! "Play/Pause Backing Track", "Restart Backing Track"; MobileSheets "Audio").
 //!
 //! A track is decoded a little ahead of time by a worker thread (MP3, WAV,
-//! OGG, FLAC, AAC/M4A through `symphonia`) so even long files use little
+//! OGG, FLAC, AAC/M4A and ALAC through `symphonia`; Opus through `opus-pure`)
+//! so even long files use little
 //! memory; the sound card pulls from that queue. A pad is a soft sustained
 //! chord on the song's key, made here (no files), fading in and out.
 
@@ -423,14 +424,134 @@ impl Player {
 
 /// One open file being decoded.
 pub struct Source {
-    format: Box<dyn symphonia::core::formats::FormatReader>,
-    decoder: Box<dyn symphonia::core::codecs::Decoder>,
-    track: u32,
+    inner: Decoding,
     rate: u32,
     rs: Resample,
+    /// whether the stated length comes from the file itself, not an estimate from its bitrate
+    #[cfg_attr(not(feature = "studio"), allow(dead_code))]
+    pub(crate) length_exact: bool,
+}
+
+enum Decoding {
+    Symphonia { format: Box<dyn symphonia::core::formats::FormatReader>, decoder: Box<dyn symphonia::core::codecs::Decoder>, track: u32 },
+    Opus(Box<OpusTrack>),
+}
+
+struct OpusTrack {
+    reader: opus_pure::OggOpusReader<std::fs::File>,
+    decoder: opus_pure::OpusDecoder,
+    trim: opus_pure::Trim,
+    head: opus_pure::OpusHead,
+    channels: usize,
+    block: Vec<f32>,
+}
+
+impl OpusTrack {
+    fn open(path: &Path) -> Result<(Self, f32), String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let reader = opus_pure::OggOpusReader::new(file).map_err(|e| crate::tf!("formato não reconhecido: {e}"))?;
+        let head = reader.head().clone();
+        let channels = head.channel_count as usize;
+        let decoder = head.decoder(48_000).map_err(|e| crate::tf!("formato não reconhecido: {e}"))?;
+        let trim = opus_pure::Trim::new(&head, 48_000, channels).map_err(|e| crate::tf!("formato não reconhecido: {e}"))?;
+        let total = ogg_opus_duration(path, head.pre_skip).unwrap_or(0.0);
+        let block = vec![0.0f32; opus_pure::MAX_PACKET_SAMPLES * channels];
+        Ok((Self { reader, decoder, trim, head, channels, block }, total))
+    }
+
+    fn next(&mut self) -> Option<Vec<[f32; 2]>> {
+        loop {
+            let packet = self.reader.read_packet().ok()??;
+            let n = match self.decoder.decode(&packet.data, opus_pure::MAX_PACKET_SAMPLES, &mut self.block) {
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+            let ch = self.channels;
+            let kept = self.trim.keep(&packet, &self.block[..n * ch]);
+            if kept.is_empty() {
+                continue;
+            }
+            return Some(kept.chunks_exact(ch).map(|c| if ch == 1 { [c[0], c[0]] } else { [c[0], c[1]] }).collect());
+        }
+    }
+
+    fn rewind(&mut self) -> Result<(), String> {
+        self.reader.rewind().map_err(|e| e.to_string())?;
+        self.decoder.reset_state().map_err(|e| e.to_string())?;
+        self.trim = opus_pure::Trim::new(&self.head, 48_000, self.channels).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+/// Opus in Ogg is read by `opus-pure`, not symphonia; its identification header sits near the start.
+fn is_ogg_opus(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut head = [0u8; 4096];
+    let n = f.read(&mut head).unwrap_or(0);
+    head[..n].windows(8).any(|w| w == b"OpusHead")
+}
+
+/// Length of an Ogg Opus file from the granule position of its last page.
+fn ogg_opus_duration(path: &Path, pre_skip: u16) -> Option<f32> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(131_072))).ok()?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail).ok()?;
+    if tail.len() < 27 {
+        return None;
+    }
+    for i in (0..=tail.len() - 27).rev() {
+        if &tail[i..i + 4] != b"OggS" {
+            continue;
+        }
+        let segs = tail[i + 26] as usize;
+        if i + 27 + segs > tail.len() {
+            continue;
+        }
+        let body: usize = tail[i + 27..i + 27 + segs].iter().map(|b| *b as usize).sum();
+        if i + 27 + segs + body > tail.len() {
+            continue;
+        }
+        let granule = i64::from_le_bytes(tail[i + 6..i + 14].try_into().ok()?);
+        if granule > 0 {
+            let samples = (granule as u64).saturating_sub(pre_skip as u64);
+            return Some(samples as f32 / 48_000.0);
+        }
+    }
+    None
+}
+
+/// An MP3 says its length in a Xing, Info or VBRI tag in the first frame; without one the
+/// reader guesses it from the bitrate and the size of the file, so a cut cannot be told.
+#[cfg(feature = "studio")]
+fn mp3_has_length_tag(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut head = [0u8; 10];
+    if f.read_exact(&mut head).is_err() {
+        return false;
+    }
+    let mut start = 0u64;
+    if &head[..3] == b"ID3" {
+        let size = ((head[6] as u64 & 0x7f) << 21) | ((head[7] as u64 & 0x7f) << 14) | ((head[8] as u64 & 0x7f) << 7) | (head[9] as u64 & 0x7f);
+        start = 10 + size + if head[5] & 0x10 != 0 { 10 } else { 0 };
+    }
+    if f.seek(SeekFrom::Start(start)).is_err() {
+        return false;
+    }
+    let mut buf = vec![0u8; 4096];
+    let n = f.read(&mut buf).unwrap_or(0);
+    buf[..n].windows(4).any(|w| w == b"Xing" || w == b"Info" || w == b"VBRI")
 }
 
 pub fn open_source(path: &Path, out_rate: u32) -> Result<(Source, f32), String> {
+    if is_ogg_opus(path) {
+        let (track, total) = OpusTrack::open(path)?;
+        return Ok((Source { inner: Decoding::Opus(Box::new(track)), rate: 48_000, rs: Resample::new(48_000, out_rate), length_exact: true }, total));
+    }
     use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
     use symphonia::core::formats::FormatOptions;
     use symphonia::core::io::MediaSourceStream;
@@ -455,7 +576,11 @@ pub fn open_source(path: &Path, out_rate: u32) -> Result<(Source, f32), String> 
     let total = track.codec_params.n_frames.map(|n| n as f32 / rate as f32).unwrap_or(0.0);
     let decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(|e| crate::tf!("formato não reconhecido: {e}"))?;
     let id = track.id;
-    Ok((Source { format, decoder, track: id, rate, rs: Resample::new(rate, out_rate) }, total))
+    #[cfg(feature = "studio")]
+    let length_exact = !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3")) || mp3_has_length_tag(path);
+    #[cfg(not(feature = "studio"))]
+    let length_exact = true;
+    Ok((Source { inner: Decoding::Symphonia { format, decoder, track: id }, rate, rs: Resample::new(rate, out_rate), length_exact }, total))
 }
 
 impl Source {
@@ -463,28 +588,36 @@ impl Source {
     pub(crate) fn next(&mut self, out: &mut Vec<[f32; 2]>) -> Option<()> {
         use symphonia::core::audio::SampleBuffer;
         use symphonia::core::errors::Error;
-        loop {
-            let packet = match self.format.next_packet() {
-                Ok(p) => p,
-                Err(Error::ResetRequired) => return None,
-                Err(_) => return None,
-            };
-            if packet.track_id() != self.track {
-                continue;
+        let Self { inner, rs, .. } = self;
+        match inner {
+            Decoding::Opus(o) => {
+                let frames = o.next()?;
+                rs.push(&frames, out);
+                Some(())
             }
-            match self.decoder.decode(&packet) {
-                Ok(buf) => {
-                    let spec = *buf.spec();
-                    let ch = spec.channels.count().max(1);
-                    let mut sb = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
-                    sb.copy_interleaved_ref(buf);
-                    let frames: Vec<[f32; 2]> = sb.samples().chunks(ch).map(|c| if ch == 1 { [c[0], c[0]] } else { [c[0], c[1]] }).collect();
-                    self.rs.push(&frames, out);
-                    return Some(());
+            Decoding::Symphonia { format, decoder, track } => loop {
+                let packet = match format.next_packet() {
+                    Ok(p) => p,
+                    Err(Error::ResetRequired) => return None,
+                    Err(_) => return None,
+                };
+                if packet.track_id() != *track {
+                    continue;
                 }
-                Err(Error::DecodeError(_)) => continue,
-                Err(_) => return None,
-            }
+                match decoder.decode(&packet) {
+                    Ok(buf) => {
+                        let spec = *buf.spec();
+                        let ch = spec.channels.count().max(1);
+                        let mut sb = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
+                        sb.copy_interleaved_ref(buf);
+                        let frames: Vec<[f32; 2]> = sb.samples().chunks(ch).map(|c| if ch == 1 { [c[0], c[0]] } else { [c[0], c[1]] }).collect();
+                        rs.push(&frames, out);
+                        return Some(());
+                    }
+                    Err(Error::DecodeError(_)) => continue,
+                    Err(_) => return None,
+                }
+            },
         }
     }
 
@@ -492,11 +625,29 @@ impl Source {
     fn seek(&mut self, secs: f32) -> Option<f32> {
         use symphonia::core::formats::{SeekMode, SeekTo};
         use symphonia::core::units::Time;
-        let t = Time { seconds: secs as u64, frac: secs.fract() as f64 };
-        let r = self.format.seek(SeekMode::Coarse, SeekTo::Time { time: t, track_id: Some(self.track) });
-        self.decoder.reset();
-        self.rs = Resample::new(self.rate, self.rs.dst);
-        r.ok().map(|s| s.actual_ts as f32 / self.rate as f32)
+        let Self { inner, rate, rs, .. } = self;
+        match inner {
+            Decoding::Symphonia { format, decoder, track } => {
+                let t = Time { seconds: secs as u64, frac: secs.fract() as f64 };
+                let r = format.seek(SeekMode::Coarse, SeekTo::Time { time: t, track_id: Some(*track) });
+                decoder.reset();
+                let dst = rs.dst;
+                *rs = Resample::new(*rate, dst);
+                r.ok().map(|s| s.actual_ts as f32 / *rate as f32)
+            }
+            Decoding::Opus(o) => {
+                // Opus has no index to jump to: decode from the start and drop what comes before.
+                o.rewind().ok()?;
+                let target = (secs.max(0.0) * 48_000.0) as usize;
+                let mut skipped = 0usize;
+                while skipped < target {
+                    skipped += o.next()?.len();
+                }
+                let dst = rs.dst;
+                *rs = Resample::new(*rate, dst);
+                Some(skipped as f32 / *rate as f32)
+            }
+        }
     }
 }
 
@@ -718,6 +869,64 @@ mod tests {
 
     fn media(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media").join(name)
+    }
+
+    #[test]
+    fn alac_in_an_m4a_decodes() {
+        let (mut s, total) = open_source(&media("lossless.m4a"), 48_000).unwrap();
+        assert!((total - 0.1).abs() < 0.02, "{total}");
+        let mut out = Vec::new();
+        while s.next(&mut out).is_some() {}
+        assert!((out.len() as i64 - 4800).abs() < 300, "{}", out.len());
+    }
+
+    /// 3 seconds of stereo 48 kHz: 500 Hz, then 800 Hz, then 1100 Hz, as Ogg Opus.
+    fn opus_file(dir: &Path) -> PathBuf {
+        use opus_pure::{Application, OpusEncoder};
+        let rate = 48_000usize;
+        let mut pcm = vec![0.0f32; rate * 3 * 2];
+        for (seg, hz) in [500.0f32, 800.0, 1100.0].into_iter().enumerate() {
+            for i in 0..rate {
+                let t = i as f32 / rate as f32;
+                let v = 0.3 * (std::f32::consts::TAU * hz * t).sin();
+                let at = (seg * rate + i) * 2;
+                pcm[at] = v;
+                pcm[at + 1] = v;
+            }
+        }
+        let mut enc = OpusEncoder::new(rate as i32, 2, Application::Audio).unwrap();
+        enc.bitrate_bps = 96_000;
+        let path = dir.join("tone.opus");
+        std::fs::write(&path, enc.encode_ogg(&pcm, Vec::new()).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn opus_plays_at_its_pitch_and_can_be_searched() {
+        let dir = std::env::temp_dir().join(format!("palco-opus-{}", crate::sync::new_uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = opus_file(&dir);
+        let (mut s, total) = open_source(&p, 48_000).unwrap();
+        assert!((total - 3.0).abs() < 0.05, "{total}");
+        let mut out = Vec::new();
+        while s.next(&mut out).is_some() {}
+        assert!((out.len() as i64 - 144_000).abs() < 600, "{}", out.len());
+        let left: Vec<f32> = out.iter().map(|f| f[0]).collect();
+        assert!((hz(&left[..4096]) - 500.0).abs() < 15.0, "{}", hz(&left[..4096]));
+        // seek to the middle
+        let at = s.seek(1.5).unwrap();
+        assert!((at - 1.5).abs() < 0.03, "{at}");
+        let mut buf = Vec::new();
+        while buf.len() < 4096 && s.next(&mut buf).is_some() {}
+        let left: Vec<f32> = buf.iter().map(|f| f[0]).collect();
+        assert!((hz(&left[..4096]) - 800.0).abs() < 15.0, "{}", hz(&left[..4096]));
+        // and through the player's worker thread
+        let (mut player, _m) = Player::silent(48_000);
+        player.load(&p);
+        ready(&player);
+        assert!(!player.failed(), "{:?}", player.error.lock().unwrap());
+        assert!((player.position().1 - 3.0).abs() < 0.05, "{:?}", player.position());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn hz(v: &[f32]) -> f32 {
@@ -942,7 +1151,7 @@ mod tests {
         std::fs::write(dir.join("junk.mp3"), vec![7u8; 40_000]).unwrap();
         std::fs::write(dir.join("empty.wav"), b"").unwrap();
         std::fs::write(dir.join("nothing.wav"), crate::audio::wav_header(44_100, 0)).unwrap();
-        for path in [dir.join("gone.mp3"), dir.join("junk.mp3"), dir.join("empty.wav"), dir.join("nothing.wav"), media("lossless.m4a")] {
+        for path in [dir.join("gone.mp3"), dir.join("junk.mp3"), dir.join("empty.wav"), dir.join("nothing.wav"), dir.join("nothing.m4a")] {
             let (mut p, mut m) = Player::silent(48_000);
             p.load(&path);
             p.set_playing(true);

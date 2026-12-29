@@ -358,6 +358,17 @@ impl PalcoApp {
                     if ui.button(if learning { tr("Carregue no pedal ou tecla…") } else { tr("Aprender") }).clicked() {
                         self.conn.midi_learn = if learning { 0 } else { which };
                     }
+                    if val.is_some() && ui.button(tr("Limpar")).clicked() {
+                        if which == 1 {
+                            self.lib.settings.midi_next = None;
+                        } else {
+                            self.lib.settings.midi_prev = None;
+                        }
+                        if learning {
+                            self.conn.midi_learn = 0;
+                        }
+                        self.dirty = true;
+                    }
                 });
             }
             if !self.conn.midi_last.is_empty() {
