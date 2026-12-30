@@ -1111,3 +1111,15 @@ Meio tempo	Half tempo	Moitié du tempo	La mitad del tempo
 Dobro do tempo	Double tempo	Double du tempo	El doble del tempo
 Diminuir um BPM	One BPM slower	Un BPM de moins	Un BPM menos
 Aumentar um BPM	One BPM faster	Un BPM de plus	Un BPM más
+Duração total {t}	Total time {t}	Durée totale {t}	Duración total {t}
+{n} música(s) sem duração	{n} song(s) without duration	{n} chanson(s) sans durée	{n} canción(es) sin duración
+Decorrido {t}	Elapsed {t}	Écoulé {t}	Transcurrido {t}
+Restam {t}	{t} left	Reste {t}	Quedan {t}
+Restam {t} (+{n} sem duração)	{t} left (+{n} without duration)	Reste {t} (+{n} sans durée)	Quedan {t} (+{n} sin duración)
+Fim previsto {t}	Expected end {t}	Fin prévue {t}	Fin previsto {t}
+Hora de início	Start time	Heure de début	Hora de inicio
+Início previsto {t}	Planned start {t}	Début prévu {t}	Inicio previsto {t}
+Adiantado {t}	{t} ahead	{t} d'avance	{t} adelantado
+Atrasado {t}	{t} behind	{t} de retard	{t} de retraso
+À hora	On time	À l'heure	A tiempo
+HH:MM	HH:MM	HH:MM	HH:MM

@@ -295,7 +295,7 @@ impl PalcoApp {
             None if !shot && !app.s().start_in_song => app.go_home(),
             Some("home") => app.go_home(),
             Some("check") if shot => app.inspect_set(0),
-            Some("live") if shot => app.desk.mode=desk::Mode::Live,
+            Some("live") if shot => { app.lib.sets[0].start_time = "21:05".into(); app.desk.mode=desk::Mode::Live; }
             Some("rehearse") if shot => {app.desk.mode=desk::Mode::Practice;app.desk.bars=4;},
             Some("songs") => app.songs_open = true,
             Some("sets") => {

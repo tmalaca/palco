@@ -23,6 +23,9 @@ pub(super) struct Desk {
     pub favorite: bool,
     pub looping: Option<Pass>,
     pub bars: u32,
+    /// Show clock: when "Em palco" began and when the current song began.
+    pub show_start: Option<f64>,
+    pub song_start: Option<f64>,
 }
 
 fn action(ui: &mut Ui, label: &str, primary: bool) -> bool {
@@ -95,6 +98,8 @@ impl PalcoApp {
         self.desk.exit = false;
         self.desk.repeat = false;
         self.desk.looping = None;
+        self.desk.show_start = None;
+        self.desk.song_start = None;
         self.panel = None;
         self.songs_open = false;
         self.view_menu = None;
@@ -152,8 +157,28 @@ impl PalcoApp {
         self.set_pos = 0;
         self.paused_set = None;
         self.desk.inspection = None;
-        self.open_song(id, now);
         self.desk.mode = mode;
+        if mode == Mode::Live {
+            self.desk.show_start = Some(now);
+            self.desk.song_start = Some(now);
+        } else {
+            self.desk.show_start = None;
+            self.desk.song_start = None;
+        }
+        self.open_song(id, now);
+    }
+
+    /// Time since the show began and what is still to play in the active set.
+    pub(crate) fn stage_clock(&self, now: f64) -> Option<crate::concert::StageClock> {
+        let si = self.active_set?;
+        let set = self.lib.sets.get(si)?;
+        let start = self.desk.show_start?;
+        if set.songs.is_empty() || self.set_pos >= set.songs.len() {
+            return None;
+        }
+        let song_start = self.desk.song_start.unwrap_or(start);
+        let durations: Vec<Option<u32>> = set.songs.iter().map(|id| self.lib.song(*id).and_then(|s| self.meta_of(s).duration)).collect();
+        Some(crate::concert::stage_clock(&durations, self.set_pos, (now - song_start).max(0.0), (now - start).max(0.0)))
     }
     pub(super) fn home(&mut self, ctx: &egui::Context, now: f64) {
         let t = crate::motion::enter(ctx, Id::new("home_in"), 0, 0, crate::motion::PANEL).0;
@@ -275,6 +300,16 @@ impl PalcoApp {
                                 }
                                 if let Some((_, rows)) = self.desk.inspection.as_ref().filter(|(k, _)| *k == uid) {
                                     heading(ui, tr("Antes do concerto"));
+                                    let (secs, missing) = self.lib.set_duration(i);
+                                    let total = if secs > 0 { song::format_duration(secs) } else { "—".to_string() };
+                                    ui.label(RichText::new(crate::tf!("Duração total {t}", t = total)).size(15.).color(LIST_TEXT));
+                                    if let Some(planned) = crate::concert::parse_hhmm(&self.lib.sets[i].start_time) {
+                                        ui.label(RichText::new(crate::tf!("Início previsto {t}", t = crate::concert::hhmm(planned))).size(14.).color(DARK_LABEL));
+                                    }
+                                    if missing > 0 {
+                                        ui.label(RichText::new(crate::tf!("{n} música(s) sem duração", n = missing)).size(13.).color(APP_COLOR));
+                                        ui.add_space(4.);
+                                    }
                                     for (name, notes) in rows {
                                         ui.label(RichText::new(name).font(bold(16.)).color(LIST_TEXT));
                                         ui.label(RichText::new(notes).size(14.).color(APP_COLOR));
@@ -358,6 +393,52 @@ impl PalcoApp {
         egui::TopBottomPanel::bottom("onstage")
             .frame(Frame::NONE.fill(MENUBAR_BG).inner_margin(Margin::symmetric(10, 14)))
             .show(ctx, |ui| {
+                if !practice {
+                    if self.active_set.is_some() && self.desk.show_start.is_none() {
+                        self.desk.show_start = Some(now);
+                        self.desk.song_start = Some(now);
+                    }
+                    if let Some(clock) = self.stage_clock(now) {
+                        use chrono::Timelike;
+                        let now_secs = chrono::Local::now().time().num_seconds_from_midnight();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(crate::tf!("Decorrido {t}", t = song::format_duration(clock.elapsed))).size(13.).color(DARK_LABEL));
+                            ui.label(RichText::new("·").size(13.).color(DARK_LABEL));
+                            let unknown_only = clock.remaining == 0 && clock.unknown > 0;
+                            let left = if unknown_only {
+                                crate::tf!("{n} música(s) sem duração", n = clock.unknown)
+                            } else if clock.unknown > 0 {
+                                crate::tf!("Restam {t} (+{n} sem duração)", t = song::format_duration(clock.remaining), n = clock.unknown)
+                            } else {
+                                crate::tf!("Restam {t}", t = song::format_duration(clock.remaining))
+                            };
+                            ui.label(RichText::new(left).size(13.).color(APP_COLOR));
+                            ui.label(RichText::new("·").size(13.).color(DARK_LABEL));
+                            let end = if unknown_only {
+                                "—".to_string()
+                            } else {
+                                let end = crate::concert::hhmm(crate::concert::ends_at(now_secs, clock.remaining));
+                                if clock.unknown > 0 { format!("~{end}") } else { end }
+                            };
+                            ui.label(RichText::new(crate::tf!("Fim previsto {t}", t = end)).size(13.).color(DARK_LABEL));
+                            if let Some(planned) = self.active_set.and_then(|i| self.lib.sets.get(i)).and_then(|s| crate::concert::parse_hhmm(&s.start_time)) {
+                                ui.label(RichText::new("·").size(13.).color(DARK_LABEL));
+                                ui.label(RichText::new(crate::tf!("Início previsto {t}", t = crate::concert::hhmm(planned))).size(13.).color(DARK_LABEL));
+                                ui.label(RichText::new("·").size(13.).color(DARK_LABEL));
+                                let off = crate::concert::schedule_offset(planned, now_secs, clock.elapsed);
+                                let (text, color) = if off == 0 {
+                                    (tr("À hora").to_string(), DARK_LABEL)
+                                } else if off < 0 {
+                                    (crate::tf!("Adiantado {t}", t = crate::concert::format_span((-off) as u32)), Color32::from_rgb(0x8F, 0xE0, 0xA0))
+                                } else {
+                                    (crate::tf!("Atrasado {t}", t = crate::concert::format_span(off as u32)), Color32::from_rgb(0xFF, 0x9A, 0x50))
+                                };
+                                ui.label(RichText::new(text).size(13.).color(color));
+                            }
+                        });
+                        ui.add_space(4.);
+                    }
+                }
                 if practice {
                     ui.horizontal_wrapped(|ui| {
                         if action(ui, if self.metro.running { tr("Parar") } else { tr("Iniciar") }, true) {
