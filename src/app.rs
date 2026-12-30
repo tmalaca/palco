@@ -220,6 +220,8 @@ pub struct PalcoApp {
     flash: Option<(String, f64)>,
     toast: Option<(String, f64)>,
     metro: Metronome,
+    /// A count-in bar before the backing track or autoscroll starts.
+    count_in: Option<metronome::CountIn>,
     auto: Autoscroll,
     scroll_offset: f32,
     set_scroll: Option<f32>,

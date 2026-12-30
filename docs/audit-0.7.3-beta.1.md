@@ -44,6 +44,7 @@ Synthetic voice (`say`), one word a beat; not real singing.
 - A set can have a planned start time ("HH:MM"); the stage clock then says whether the show is ahead, on time or behind the plan.
 - MIDI pedals can also play/pause the backing track, toggle the metronome, cycle the A–B loop, and go to the next/previous song of the set.
 - On stage, the position button opens a quick jump to any song of the set, with search, without leaving the show.
+- Count-in: with the option on, the backing track or autoscroll starts after one bar of metronome clicks (and a running metronome stays on).
 
 ## Not proven: needs the real device
 

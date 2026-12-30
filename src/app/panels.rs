@@ -225,6 +225,10 @@ impl PalcoApp {
                     }
                 }
             });
+            if toggle_row(ui, tr("Contagem de entrada (1 compasso)"), &mut self.lib.settings.count_in) {
+                self.dirty = true;
+            }
+            ui.label(RichText::new(tr("Um compasso de click antes de a faixa ou a rolagem arrancarem.")).size(12.0).color(DARK_LABEL));
             let (beat, on) = self.metro_state(now).unwrap_or((u32::MAX, false));
             ui.horizontal_wrapped(|ui| {
                 for b in 0..self.metro.beats_per_bar {

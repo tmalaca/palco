@@ -721,7 +721,9 @@ fn the_stage_clock_starts_with_the_show_and_shows_what_is_left() {
     let after = a.stage_clock(next).unwrap();
     assert_eq!(after.elapsed, (next - start).round() as u32);
     assert_eq!(after.remaining, durations.iter().skip(1).flatten().copied().sum::<u32>());
+}
 
+#[test]
 fn quick_jump_opens_the_setlist_finds_a_song_and_moves_the_stage() {
     let mut h = app();
     crate::i18n::set_language(h.state().lib.settings.language);

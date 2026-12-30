@@ -89,6 +89,7 @@ impl PalcoApp {
         self.sheet.link_mode = false;
         self.sheet.link_first = None;
         self.metro.running = false;
+        self.count_in = None;
         self.sync_sound();
         if let Some(player) = &self.player {
             player.set_playing(false);
