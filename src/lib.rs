@@ -31,6 +31,7 @@ mod intake;
 pub mod pdfout;
 pub mod pdftext;
 pub mod lan;
+pub mod looptrack;
 pub mod studio;
 #[cfg(feature = "studio")]
 pub mod studio_engine;

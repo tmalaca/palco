@@ -8,8 +8,8 @@ use palco::{app::PalcoApp, library::Library, Launch};
 use std::path::{Path, PathBuf};
 
 /// No screen here may use the microphone, MIDI or the network.
-const SCREENS: [&str; 74] = [
-    "share", "playback", "pedals", "organizer", "messages", "tuner", "tunerguitar", "diagrams", "cavaquinho", "tones", "flow",
+const SCREENS: [&str; 75] = [
+    "share", "playback", "loop", "pedals", "organizer", "messages", "tuner", "tunerguitar", "diagrams", "cavaquinho", "tones", "flow",
     "restore", "web", "drawing", "files", "usage", "projector", "band", "midi", "lyricsonly", "chordsonly", "sectioncolors",
     "solfege", "fitpage", "practice", "welcome", "folderpick", "bandset", "sheet", "sheethalf", "styletext",
     "import", "lyricsadd", "webrefused", "tab", "tabpages",
