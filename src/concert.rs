@@ -58,6 +58,44 @@ pub(crate) fn rehearse(current: Option<Pass>, page: usize, now: f64, length: f64
     }
 }
 
+/// What the stage clock shows: time since the show began, time still to play
+/// from the current song onwards (known durations only), and how many songs
+/// still have no duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StageClock {
+    pub elapsed: u32,
+    pub remaining: u32,
+    pub unknown: usize,
+}
+
+/// `durations` in set order, `pos` the current song, `in_song` seconds already
+/// played of it, `since_start` seconds since the show began.
+pub(crate) fn stage_clock(durations: &[Option<u32>], pos: usize, in_song: f64, since_start: f64) -> StageClock {
+    let elapsed = since_start.max(0.0).round() as u32;
+    let mut remaining = 0.0;
+    let mut unknown = 0;
+    for (i, d) in durations.iter().enumerate().skip(pos) {
+        match d {
+            Some(d) => {
+                let d = *d as f64;
+                remaining += if i == pos { (d - in_song.max(0.0)).max(0.0) } else { d };
+            }
+            None => unknown += 1,
+        }
+    }
+    StageClock { elapsed, remaining: remaining.round() as u32, unknown }
+}
+
+/// A clock face "HH:MM" for a time of day in seconds (wraps at midnight).
+pub(crate) fn hhmm(secs: u32) -> String {
+    format!("{:02}:{:02}", (secs / 3600) % 24, (secs % 3600) / 60)
+}
+
+/// Seconds since midnight when a show ends, from now and what is left.
+pub(crate) fn ends_at(now_secs: u32, remaining: u32) -> u32 {
+    (now_secs + remaining) % 86_400
+}
+
 impl Library {
     /// The set the person chose (a folder too), else the next concert, else the first set with songs.
     pub(crate) fn featured_set(&self, selected: Option<&str>, today: &str) -> Option<usize> {
@@ -263,6 +301,30 @@ mod tests {
         assert_eq!(step_tempo(120., 5.), 125.);
         assert_eq!(step_tempo(32., -5.), 30.);
         assert_eq!(step_tempo(258., 5.), 260.);
+    }
+
+    #[test]
+    fn the_stage_clock_counts_what_is_left_from_the_current_song() {
+        let d = [Some(180), None, Some(120)];
+        let c = stage_clock(&d, 0, 30., 35.);
+        assert_eq!(c, StageClock { elapsed: 35, remaining: 270, unknown: 1 });
+        let c = stage_clock(&d, 2, 30., 720.);
+        assert_eq!(c, StageClock { elapsed: 720, remaining: 90, unknown: 0 });
+        // a song that ran long leaves nothing of itself, but the next ones still count
+        let c = stage_clock(&d, 0, 999., 10.);
+        assert_eq!((c.remaining, c.unknown), (120, 1));
+        // a show that has not started yet does not count backwards
+        assert_eq!(stage_clock(&d, 0, 0., -5.).elapsed, 0);
+        // past the end there is nothing left to play
+        assert_eq!(stage_clock(&d, 3, 0., 999.).remaining, 0);
+    }
+
+    #[test]
+    fn the_expected_end_wraps_at_midnight() {
+        let now = 23 * 3600 + 50 * 60;
+        assert_eq!(hhmm(ends_at(now, 20 * 60)), "00:10");
+        assert_eq!(hhmm(ends_at(9 * 3600 + 5 * 60, 65 * 60)), "10:10");
+        assert_eq!(hhmm(3725), "01:02");
     }
     #[test]
     fn a_pass_lasts_whole_bars() {
