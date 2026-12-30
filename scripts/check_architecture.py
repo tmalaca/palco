@@ -13,12 +13,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 LINE_BUDGETS: dict[str, int] = {
     "src/app.rs": 900,
-    "src/app/media.rs": 1400,
-    "src/app/panels.rs": 1250,
-    "src/app/connect.rs": 1000,
-    "src/app/songs.rs": 1050,
-    "src/library.rs": 1300,
-    "src/song.rs": 1050,
+    "src/app/media.rs": 760,
+    "src/app/panels.rs": 820,
+    "src/app/connect.rs": 820,
+    "src/app/songs.rs": 700,
+    "src/library.rs": 950,
+    "src/song.rs": 980,
 }
 
 # Rules without screen or network: they may not use these.
@@ -36,6 +36,12 @@ def main() -> int:
         lines = len(path.read_text(encoding="utf-8").splitlines())
         if lines > maximum:
             failures.append(f"{rel_path}: {lines} lines (budget {maximum})")
+    # No source or test file may grow past one thousand lines.
+    for folder in ("src", "tests"):
+        for path in sorted((ROOT / folder).rglob("*.rs")):
+            lines = len(path.read_text(encoding="utf-8").splitlines())
+            if lines > 1000:
+                failures.append(f"{path.relative_to(ROOT)}: {lines} lines (limit 1000)")
     if failures:
         print("Architecture checks failed:", file=sys.stderr)
         for failure in failures:
