@@ -515,7 +515,18 @@ impl PalcoApp {
                             self.turn_page(-1, now);
                         }
                         if let Some(s) = self.active_set.and_then(|i| self.lib.sets.get(i)).filter(|_| !asking) {
-                            ui.label(format!("{} / {}", (self.set_pos + 1).min(s.songs.len()), s.songs.len()));
+                            let label = format!("{} / {} · {}", (self.set_pos + 1).min(s.songs.len()), s.songs.len(), tr("Ir para"));
+                            let resp = ui
+                                .add(
+                                    egui::Button::new(RichText::new(label).font(bold(15.)).color(MENUBAR_FG))
+                                        .fill(SEGMENTED_TRACK)
+                                        .corner_radius(12)
+                                        .min_size(vec2(46., 42.)),
+                                )
+                                .on_hover_text(tr("Ir para outra música do alinhamento"));
+                            if resp.clicked() {
+                                self.open_jump();
+                            }
                         }
                     });
                 });

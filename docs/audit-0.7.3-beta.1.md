@@ -43,6 +43,7 @@ Synthetic voice (`say`), one word a beat; not real singing.
 - The backing track can repeat an A–B stretch: mark A and B on the track bar, see the region on the progress bar, and playback wraps from B back to A.
 - A set can have a planned start time ("HH:MM"); the stage clock then says whether the show is ahead, on time or behind the plan.
 - MIDI pedals can also play/pause the backing track, toggle the metronome, cycle the A–B loop, and go to the next/previous song of the set.
+- On stage, the position button opens a quick jump to any song of the set, with search, without leaving the show.
 
 ## Not proven: needs the real device
 

@@ -721,6 +721,42 @@ fn the_stage_clock_starts_with_the_show_and_shows_what_is_left() {
     let after = a.stage_clock(next).unwrap();
     assert_eq!(after.elapsed, (next - start).round() as u32);
     assert_eq!(after.remaining, durations.iter().skip(1).flatten().copied().sum::<u32>());
+
+fn quick_jump_opens_the_setlist_finds_a_song_and_moves_the_stage() {
+    let mut h = app();
+    crate::i18n::set_language(h.state().lib.settings.language);
+    h.set_size(vec2(430.0, 900.0));
+    h.state_mut().go_home();
+    h.run_steps(4);
+    tap_text(&mut h, tr("Entrar em palco"));
+    let si = h.state().active_set.expect("a set on stage");
+    let ids = h.state().lib.sets[si].songs.clone();
+    let second = ids[1];
+    let second_title = song::parse(&h.state().lib.song(second).unwrap().text).meta.title;
+    // the counter is the way into the setlist
+    let counter = texts(&h).into_iter().find(|(t, _)| t.contains(tr("Ir para")) && t.contains(" / ")).expect("the position button").0;
+    tap_text(&mut h, &counter);
+    assert!(h.state().jump.open);
+    assert!(texts(&h).iter().any(|t| t.0 == tr("Salto rápido")));
+    // a search with no match says so
+    h.state_mut().jump.query = "zzzzzz".into();
+    h.run_steps(2);
+    assert!(texts(&h).iter().any(|t| t.0 == tr("Sem resultados")));
+    h.state_mut().jump.query = second_title.clone();
+    h.run_steps(2);
+    assert!(texts(&h).iter().any(|t| t.0 == second_title), "{:?}", texts(&h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    tap_text(&mut h, &second_title);
+    let a = h.state();
+    assert!(!a.jump.open);
+    assert_eq!((a.set_pos, a.current), (1, Some(second)));
+    assert!(a.desk.mode == desk::Mode::Live, "still on stage");
+    // Esc / Back closes the list without leaving the stage
+    let counter = texts(&h).into_iter().find(|(t, _)| t.contains(tr("Ir para")) && t.contains(" / ")).expect("the position button").0;
+    tap_text(&mut h, &counter);
+    assert!(h.state().jump.open);
+    key(&mut h, Key::Escape);
+    let a = h.state();
+    assert!(!a.jump.open && a.desk.mode == desk::Mode::Live && !a.desk.exit);
 }
 
 #[test]
