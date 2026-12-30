@@ -592,6 +592,14 @@ impl PalcoApp {
                         changed = true;
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label(tr("Hora de início"));
+                    changed |= ui.add(egui::TextEdit::singleline(&mut set.start_time).margin(FIELD_MARGIN).hint_text("HH:MM").desired_width(70.0)).changed();
+                    if !set.start_time.is_empty() && ui.button("×").clicked() {
+                        set.start_time.clear();
+                        changed = true;
+                    }
+                });
             }
             changed |= ui
                 .add(egui::TextEdit::multiline(&mut set.notes).margin(FIELD_MARGIN).hint_text(tr("Notas (ex.: hora de chegada, quem leva o quê)")).desired_rows(2).desired_width(f32::INFINITY))
