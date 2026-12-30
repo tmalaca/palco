@@ -1111,3 +1111,16 @@ Meio tempo	Half tempo	Moitié du tempo	La mitad del tempo
 Dobro do tempo	Double tempo	Double du tempo	El doble del tempo
 Diminuir um BPM	One BPM slower	Un BPM de moins	Un BPM menos
 Aumentar um BPM	One BPM faster	Un BPM de plus	Un BPM más
+Marcar o início do loop (A) aqui	Mark the loop start (A) here	Marquer le début de la boucle (A) ici	Marcar el inicio del bucle (A) aquí
+Marcar o fim do loop (B) aqui	Mark the loop end (B) here	Marquer la fin de la boucle (B) ici	Marcar el final del bucle (B) aquí
+Limpar o loop A–B	Clear the A–B loop	Effacer la boucle A–B	Borrar el bucle A–B
+O fim do loop tem de ficar depois do início	The loop end must come after its start	La fin de la boucle doit venir après le début	El final del bucle debe ir después del inicio
+Loop A–B · {t}	A–B loop · {t}	Boucle A–B · {t}	Bucle A–B · {t}
+Marque A e B na barra da faixa para repetir esse troço.	Mark A and B on the track bar to repeat that stretch.	Marquez A et B sur la barre de la piste pour répéter ce passage.	Marque A y B en la barra de la pista para repetir ese tramo.
+Tocar / pausar a faixa	Play / pause the track	Lire / mettre en pause la piste	Reproducir / pausar la pista
+Ligar / desligar metrónomo	Metronome on / off	Métronome marche / arrêt	Metrónomo encendido / apagado
+Loop A–B (marcar A, B ou limpar)	A–B loop (mark A, B or clear)	Boucle A–B (marquer A, B ou effacer)	Bucle A–B (marcar A, B o borrar)
+Ações dos pedais MIDI	MIDI pedal actions	Actions des pédales MIDI	Acciones de los pedales MIDI
+Loop A em {t}	Loop A at {t}	Boucle A à {t}	Bucle A en {t}
+Loop A–B ligado	A–B loop on	Boucle A–B activée	Bucle A–B activado
+Loop A–B limpo	A–B loop cleared	Boucle A–B effacée	Bucle A–B borrado

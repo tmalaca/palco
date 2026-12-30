@@ -196,6 +196,7 @@ impl PalcoApp {
             pdf_set: None,
             pick_path: String::new(),
             player: None,
+            track_loop: Default::default(),
             drum_style: None,
             recorder: None,
             rec_song: None,
@@ -296,6 +297,23 @@ impl PalcoApp {
             Some("home") => app.go_home(),
             Some("check") if shot => app.inspect_set(0),
             Some("live") if shot => app.desk.mode=desk::Mode::Live,
+            Some("loop") if shot => {
+                let dir = std::env::temp_dir().join("palco-shot-anexos");
+                let _ = std::fs::create_dir_all(&dir);
+                let file = dir.join("loop.wav");
+                let n = 44_100u32;
+                let mut bytes = crate::audio::wav_header(44_100, n).to_vec();
+                bytes.extend((0..n).flat_map(|i| (((i as f32 * 0.06).sin() * 4000.0) as i16).to_le_bytes()));
+                let _ = std::fs::write(&file, bytes);
+                if let Some(id) = app.current {
+                    if let Some(song) = app.lib.song_mut(id) {
+                        song.files.push(crate::song::Attachment { name: "loop.wav".into(), path: file.to_string_lossy().into(), kind: crate::sheet::FileKind::Audio });
+                        let path = file.to_string_lossy().to_string();
+                        app.track_loop.mark_a(&path, 1.0);
+                        app.track_loop.mark_b(&path, 3.2);
+                    }
+                }
+            }
             Some("rehearse") if shot => {app.desk.mode=desk::Mode::Practice;app.desk.bars=4;},
             Some("songs") => app.songs_open = true,
             Some("sets") => {

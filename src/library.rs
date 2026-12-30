@@ -177,6 +177,16 @@ pub struct Settings {
     // MIDI: next/previous song or page from these notes/controllers
     pub midi_next: Option<u8>,
     pub midi_prev: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_play: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_metro: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_loop: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_next_song: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_prev_song: Option<u8>,
     // MIDI channel 1-16 for messages sent when a song opens
     pub midi_channel: u8,
     // send them, and also those of the system: only this device's person decides (`copy_lan`)
@@ -279,6 +289,11 @@ impl Default for Settings {
             band_name: String::new(),
             midi_next: None,
             midi_prev: None,
+            midi_play: None,
+            midi_metro: None,
+            midi_loop: None,
+            midi_next_song: None,
+            midi_prev_song: None,
             midi_channel: 1,
             midi_songs: false,
             midi_sysex: false,
@@ -805,6 +820,11 @@ impl Library {
             band_name: keep.band_name.clone(),
             midi_next: keep.midi_next,
             midi_prev: keep.midi_prev,
+            midi_play: keep.midi_play,
+            midi_metro: keep.midi_metro,
+            midi_loop: keep.midi_loop,
+            midi_next_song: keep.midi_next_song,
+            midi_prev_song: keep.midi_prev_song,
             language: keep.language,
             language_chosen: keep.language_chosen,
             ..p
