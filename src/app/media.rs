@@ -90,63 +90,6 @@ const SHEET_BG: Color32 = WINDOW_BG;
 /// Height of the backing track's bar.
 pub(super) const TRACK_H: f32 = 44.0;
 
-/// A–B loop points for the backing track that is loaded, with the time of the
-/// last wrap so a slow seek is not asked for twice in a row.
-#[derive(Default)]
-pub(crate) struct TrackLoop {
-    path: Option<String>,
-    points: crate::looptrack::LoopPoints,
-    last_wrap: f64,
-}
-
-impl TrackLoop {
-    pub(super) fn clear(&mut self) {
-        self.path = None;
-        self.points.clear();
-        self.last_wrap = 0.0;
-    }
-
-    fn adopt(&mut self, path: &str) {
-        if self.path.as_deref() != Some(path) {
-            self.path = Some(path.to_string());
-            self.points.clear();
-            self.last_wrap = 0.0;
-        }
-    }
-
-    pub(super) fn region(&self, path: &str) -> Option<(f32, f32)> {
-        (self.path.as_deref() == Some(path)).then(|| self.points.region()).flatten()
-    }
-
-    pub(super) fn a(&self, path: &str) -> Option<f32> {
-        (self.path.as_deref() == Some(path)).then_some(self.points.a).flatten()
-    }
-
-    pub(super) fn mark_a(&mut self, path: &str, pos: f32) {
-        self.adopt(path);
-        self.points.mark_a(pos);
-    }
-
-    pub(super) fn mark_b(&mut self, path: &str, pos: f32) -> bool {
-        self.adopt(path);
-        self.points.mark_b(pos)
-    }
-
-    pub(super) fn clear_points(&mut self) {
-        self.points.clear();
-        self.last_wrap = 0.0;
-    }
-
-    pub(super) fn wrap_to(&mut self, path: &str, pos: f32, now: f64) -> Option<f32> {
-        if self.path.as_deref() != Some(path) || now - self.last_wrap < 0.3 {
-            return None;
-        }
-        let to = self.points.wrap_to(pos)?;
-        self.last_wrap = now;
-        Some(to)
-    }
-}
-
 /// A microphone that gives nothing at all.
 pub(super) const DEAF: &str = "O microfone não dá som nenhum: autorize o Palco nas definições de privacidade do sistema";
 
@@ -791,6 +734,48 @@ impl PalcoApp {
             if p.loaded.as_deref() != Some(Path::new(&path)) || p.failed() {
                 p.load(Path::new(&path));
             }
+        }
+    }
+
+    /// Play or pause the current song's backing track (a pedal can do this).
+    pub(super) fn toggle_track_playback(&mut self, now: f64) {
+        let Some(song) = self.current_song() else { return };
+        if Self::track_of(&song).is_none() {
+            self.toast(tr("Esta música não tem faixa."), now);
+            return;
+        }
+        if !self.ensure_player(now) {
+            return;
+        }
+        self.load_track_for(song.id);
+        if let Some(p) = &self.player {
+            p.set_playing(!p.playing());
+        }
+    }
+
+    /// One pedal for the A–B loop: first marks A, then B, then clears it.
+    pub(super) fn toggle_track_loop(&mut self, now: f64) {
+        let Some(song) = self.current_song() else { return };
+        let Some(path) = Self::track_of(&song) else {
+            self.toast(tr("Esta música não tem faixa."), now);
+            return;
+        };
+        let pos = self
+            .player
+            .as_ref()
+            .filter(|p| p.loaded.as_deref() == Some(Path::new(&path)))
+            .map(|p| p.position().0)
+            .unwrap_or(0.0);
+        if self.track_loop.region(&path).is_some() {
+            self.track_loop.clear_points();
+            self.toast(tr("Loop A–B limpo"), now);
+        } else if self.track_loop.a(&path).is_none() {
+            self.track_loop.mark_a(&path, pos);
+            self.toast(crate::tf!("Loop A em {t}", t = song::format_duration(pos as u32)), now);
+        } else if self.track_loop.mark_b(&path, pos) {
+            self.toast(tr("Loop A–B ligado"), now);
+        } else {
+            self.toast(tr("O fim do loop tem de ficar depois do início"), now);
         }
     }
 

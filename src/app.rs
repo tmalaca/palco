@@ -36,6 +36,7 @@ mod stage;
 #[cfg(feature = "studio")]
 mod studio;
 mod tools;
+mod trackloop;
 mod turning;
 mod viewer;
 use bars::{PILL_H, PILL_W};
@@ -341,7 +342,7 @@ pub struct PalcoApp {
     pick_path: String,
     player: Option<crate::player::Player>,
     /// A–B loop of the backing track on screen.
-    track_loop: media::TrackLoop,
+    track_loop: trackloop::TrackLoop,
     /// drum groove chosen by hand (None = from the time signature)
     drum_style: Option<usize>,
     /// microphone recording in progress, and the song it belongs to (its uid)

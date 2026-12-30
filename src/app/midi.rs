@@ -103,6 +103,84 @@ fn trigger_name(t: u8) -> String {
     if t >= 128 { crate::tf!("controlador {}", t - 128) } else { crate::tf!("nota {t}") }
 }
 
+/// What a learned pedal can do on stage or in a rehearsal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Next,
+    Prev,
+    Play,
+    Metro,
+    Loop,
+    NextSong,
+    PrevSong,
+}
+
+impl Action {
+    const ALL: [Action; 7] = [Action::Next, Action::Prev, Action::Play, Action::Metro, Action::Loop, Action::NextSong, Action::PrevSong];
+
+    fn code(self) -> u8 {
+        match self {
+            Action::Next => 1,
+            Action::Prev => 2,
+            Action::Play => 3,
+            Action::Metro => 4,
+            Action::Loop => 5,
+            Action::NextSong => 6,
+            Action::PrevSong => 7,
+        }
+    }
+
+    fn from_code(c: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.code() == c)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Action::Next => "Avançar",
+            Action::Prev => "Recuar",
+            Action::Play => "Tocar / pausar a faixa",
+            Action::Metro => "Ligar / desligar metrónomo",
+            Action::Loop => "Loop A–B (marcar A, B ou limpar)",
+            Action::NextSong => "Música seguinte",
+            Action::PrevSong => "Música anterior",
+        }
+    }
+
+    fn trigger(self, s: &crate::library::Settings) -> Option<u8> {
+        match self {
+            Action::Next => s.midi_next,
+            Action::Prev => s.midi_prev,
+            Action::Play => s.midi_play,
+            Action::Metro => s.midi_metro,
+            Action::Loop => s.midi_loop,
+            Action::NextSong => s.midi_next_song,
+            Action::PrevSong => s.midi_prev_song,
+        }
+    }
+
+    fn set(self, s: &mut crate::library::Settings, t: Option<u8>) {
+        match self {
+            Action::Next => s.midi_next = t,
+            Action::Prev => s.midi_prev = t,
+            Action::Play => s.midi_play = t,
+            Action::Metro => s.midi_metro = t,
+            Action::Loop => s.midi_loop = t,
+            Action::NextSong => s.midi_next_song = t,
+            Action::PrevSong => s.midi_prev_song = t,
+        }
+    }
+}
+
+/// One pedal does one thing: the same note or controller is taken from the others.
+fn assign(s: &mut crate::library::Settings, action: Action, t: u8) {
+    for a in Action::ALL {
+        if a != action && a.trigger(s) == Some(t) {
+            a.set(s, None);
+        }
+    }
+    action.set(s, Some(t));
+}
+
 /// Messages of a song that opened before the instruments did: on Android they open one by
 /// one, some time after being asked.
 #[derive(Default)]
@@ -227,7 +305,7 @@ impl PalcoApp {
     pub(super) fn midi_at_start(&mut self, now: f64) {
         let s = &self.lib.settings;
         let sends = |x: &Song| !midi_messages(&x.text, s.midi_channel).is_empty();
-        if s.midi_next.is_some() || s.midi_prev.is_some() || s.midi_songs && self.lib.songs.iter().any(sends) {
+        if Action::ALL.iter().any(|a| a.trigger(s).is_some()) || s.midi_songs && self.lib.songs.iter().any(sends) {
             self.midi_start(now);
         }
         if let Some(song) = self.current_song() {
@@ -284,31 +362,31 @@ impl PalcoApp {
     pub(super) fn on_midi(&mut self, msg: &[u8], now: f64) {
         let Some(t) = midi_trigger(msg) else { return };
         self.conn.midi_last = trigger_name(t);
-        match self.conn.midi_learn {
-            1 => {
-                self.lib.settings.midi_next = Some(t);
-                // one pedal does one thing
-                self.lib.settings.midi_prev = self.lib.settings.midi_prev.filter(|p| *p != t);
-                self.conn.midi_learn = 0;
-                self.dirty = true;
-                self.toast(crate::tf!("Avançar: {}", trigger_name(t)), now);
-            }
-            2 => {
-                self.lib.settings.midi_prev = Some(t);
-                self.lib.settings.midi_next = self.lib.settings.midi_next.filter(|p| *p != t);
-                self.conn.midi_learn = 0;
-                self.dirty = true;
-                self.toast(crate::tf!("Recuar: {}", trigger_name(t)), now);
-            }
-            // The song behind the home screen is not being read.
-            _ if self.desk.mode == desk::Mode::Home => {}
-            _ => {
-                if Some(t) == self.lib.settings.midi_next {
-                    self.turn_or_scroll(1, now);
-                } else if Some(t) == self.lib.settings.midi_prev {
-                    self.turn_or_scroll(-1, now);
-                }
-            }
+        if let Some(action) = Action::from_code(self.conn.midi_learn) {
+            assign(&mut self.lib.settings, action, t);
+            self.conn.midi_learn = 0;
+            self.dirty = true;
+            self.toast(format!("{}: {}", tr(action.label()), trigger_name(t)), now);
+            return;
+        }
+        // The song behind the home screen is not being read.
+        if self.desk.mode == desk::Mode::Home {
+            return;
+        }
+        if let Some(action) = Action::ALL.into_iter().find(|a| a.trigger(&self.lib.settings) == Some(t)) {
+            self.midi_action(action, now);
+        }
+    }
+
+    fn midi_action(&mut self, action: Action, now: f64) {
+        match action {
+            Action::Next => self.turn_or_scroll(1, now),
+            Action::Prev => self.turn_or_scroll(-1, now),
+            Action::Play => self.toggle_track_playback(now),
+            Action::Metro => self.toggle_metronome(now),
+            Action::Loop => self.toggle_track_loop(now),
+            Action::NextSong => self.step_song(1, now),
+            Action::PrevSong => self.step_song(-1, now),
         }
     }
 
@@ -349,9 +427,12 @@ impl PalcoApp {
         if self.conn.midi_devices.is_empty() {
             ui.label(RichText::new(tr("Nenhum aparelho MIDI ligado (USB ou Bluetooth).")).color(DARK_LABEL));
         }
-        group_label(ui, tr("Virar páginas com MIDI"));
+        group_label(ui, tr("Ações dos pedais MIDI"));
         card(ui, |ui| {
-            for (label, which, val) in [(tr("Avançar"), 1u8, self.lib.settings.midi_next), (tr("Recuar"), 2u8, self.lib.settings.midi_prev)] {
+            for action in Action::ALL {
+                let label = tr(action.label());
+                let which = action.code();
+                let val = action.trigger(&self.lib.settings);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("{label}: {}", val.map(trigger_name).unwrap_or_else(|| "—".into())));
                     let learning = self.conn.midi_learn == which;
@@ -359,11 +440,7 @@ impl PalcoApp {
                         self.conn.midi_learn = if learning { 0 } else { which };
                     }
                     if val.is_some() && ui.button(tr("Limpar")).clicked() {
-                        if which == 1 {
-                            self.lib.settings.midi_next = None;
-                        } else {
-                            self.lib.settings.midi_prev = None;
-                        }
+                        action.set(&mut self.lib.settings, None);
                         if learning {
                             self.conn.midi_learn = 0;
                         }
@@ -558,5 +635,55 @@ mod tests {
         assert_eq!(midi_trigger(&[0x90, 60, 90]), Some(60));
         assert_eq!(midi_trigger(&[0x90, 60, 0]), None);
         assert_eq!(midi_trigger(&[0xB0, 64, 127]), Some(192));
+    }
+
+    #[test]
+    fn new_pedal_actions_are_learned_and_run() {
+        let mut h = crate::app::tests::app();
+        let a = h.state_mut();
+        a.shot_mode = false;
+        a.desk.mode = desk::Mode::Read;
+        let press = [0x90, 60, 100];
+        // Metro: learn and toggle
+        a.conn.midi_learn = Action::Metro.code();
+        a.on_midi(&press, 1.0);
+        assert_eq!(a.lib.settings.midi_metro, Some(60));
+        let before = a.metro.running;
+        a.on_midi(&press, 2.0);
+        assert_ne!(a.metro.running, before);
+        // one pedal does one thing: learning NextSong takes the note from Metro
+        a.conn.midi_learn = Action::NextSong.code();
+        a.on_midi(&press, 3.0);
+        assert_eq!((a.lib.settings.midi_metro, a.lib.settings.midi_next_song), (None, Some(60)));
+        // NextSong moves within the set on stage
+        a.active_set = Some(0);
+        a.set_pos = 0;
+        let first = a.lib.sets[0].songs[0];
+        a.open_song(first, 4.0);
+        a.on_midi(&press, 5.0);
+        assert_eq!(a.set_pos, 1);
+        // Play/pause a track through the pedal, without opening sound in a test
+        let wav = std::env::temp_dir().join(format!("palco-midi-{}.wav", crate::sync::new_uid()));
+        let mut bytes = crate::audio::wav_header(44_100, 4410).to_vec();
+        bytes.extend((0..4410).flat_map(|i| (((i as f32 * 0.06).sin() * 4000.0) as i16).to_le_bytes()));
+        std::fs::write(&wav, bytes).unwrap();
+        let id = a.lib.add_song("Play\n\nla".into());
+        a.lib.song_mut(id).unwrap().files.push(crate::song::Attachment { name: "a.wav".into(), path: wav.to_string_lossy().into(), kind: crate::sheet::FileKind::Audio });
+        a.current = Some(id);
+        a.player = Some(crate::player::Player::silent(48_000).0);
+        a.lib.settings.midi_play = Some(61);
+        a.on_midi(&[0x90, 61, 100], 6.0);
+        assert!(a.player.as_ref().unwrap().playing());
+        a.on_midi(&[0x90, 61, 100], 6.1);
+        assert!(!a.player.as_ref().unwrap().playing());
+        // Loop pedal: marks A, then clears a region
+        let path = wav.to_string_lossy().to_string();
+        a.lib.settings.midi_loop = Some(62);
+        a.on_midi(&[0x90, 62, 100], 7.0);
+        assert_eq!(a.track_loop.a(&path), Some(0.0));
+        a.track_loop.mark_b(&path, 3.0);
+        a.on_midi(&[0x90, 62, 100], 8.0);
+        assert_eq!(a.track_loop.region(&path), None);
+        let _ = std::fs::remove_file(&wav);
     }
 }
