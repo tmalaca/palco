@@ -667,6 +667,51 @@ fn from_home_to_the_stage_and_back() {
 }
 
 #[test]
+fn the_stage_clock_starts_with_the_show_and_shows_what_is_left() {
+    let mut h = app();
+    crate::i18n::set_language(h.state().lib.settings.language);
+    h.state_mut().go_home();
+    h.run_steps(4);
+    tap_text(&mut h, tr("Preparar"));
+    let total = crate::tf!("Duração total {t}", t = "").trim_end().to_string();
+    assert!(texts(&h).iter().any(|t| t.0.starts_with(&total)), "{:?}", texts(&h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    tap_text(&mut h, tr("Entrar em palco"));
+    let a = h.state();
+    let start = a.desk.show_start.expect("the show clock starts on entering");
+    assert_eq!(a.desk.song_start, Some(start));
+    let si = a.active_set.unwrap();
+    let set = &a.lib.sets[si];
+    let durations: Vec<Option<u32>> = set.songs.iter().map(|id| a.lib.song(*id).and_then(|s| song::parse(&s.text).meta.duration)).collect();
+    let now = h.ctx.input(|i| i.time);
+    let clock = a.stage_clock(now).expect("a clock while a set is on stage");
+    let planned = crate::concert::stage_clock(&durations, 0, (now - start).max(0.0), (now - start).max(0.0));
+    assert_eq!(clock.elapsed, planned.elapsed);
+    assert_eq!(clock.remaining, planned.remaining);
+    let elapsed = crate::tf!("Decorrido {t}", t = "").trim_end().to_string();
+    assert!(texts(&h).iter().any(|t| t.0.starts_with(&elapsed)), "elapsed label");
+    let left = if clock.remaining == 0 && clock.unknown > 0 {
+        crate::tf!("{n} música(s) sem duração", n = "\u{1}")
+    } else if clock.unknown > 0 {
+        crate::tf!("Restam {t} (+{n} sem duração)", t = "\u{1}", n = clock.unknown)
+    } else {
+        crate::tf!("Restam {t}", t = "\u{1}")
+    };
+    let (pre, post) = left.split_once('\u{1}').expect("the remaining template has its time");
+    assert!(texts(&h).iter().any(|t| t.0.starts_with(pre) && t.0.ends_with(post)), "remaining label: {:?}", texts(&h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    // changing song starts its own time but keeps the show running
+    let next = h.ctx.input(|i| i.time) + 5.0;
+    h.state_mut().step_song(1, next);
+    h.run_steps(2);
+    let a = h.state();
+    assert_eq!(a.set_pos, 1);
+    assert_eq!(a.desk.song_start, Some(next));
+    assert_eq!(a.desk.show_start, Some(start));
+    let after = a.stage_clock(next).unwrap();
+    assert_eq!(after.elapsed, (next - start).round() as u32);
+    assert_eq!(after.remaining, durations.iter().skip(1).flatten().copied().sum::<u32>());
+}
+
+#[test]
 fn the_song_opens_scrolling_after_the_time_asked_for() {
     let mut h = app();
     let id = open(&mut h, &long());

@@ -441,6 +441,9 @@ impl PalcoApp {
         // coming back from the next song lands on this one's last page
         let back = self.page == usize::MAX;
         self.page = if back { usize::MAX - 1 } else { 0 };
+        if self.desk.mode == desk::Mode::Live && self.desk.show_start.is_some() {
+            self.desk.song_start = Some(now);
+        }
         self.current = Some(id);
         self.page_starts.clear();
         self.set_scroll = Some(0.0);
