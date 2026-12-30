@@ -90,6 +90,63 @@ const SHEET_BG: Color32 = WINDOW_BG;
 /// Height of the backing track's bar.
 pub(super) const TRACK_H: f32 = 44.0;
 
+/// A–B loop points for the backing track that is loaded, with the time of the
+/// last wrap so a slow seek is not asked for twice in a row.
+#[derive(Default)]
+pub(crate) struct TrackLoop {
+    path: Option<String>,
+    points: crate::looptrack::LoopPoints,
+    last_wrap: f64,
+}
+
+impl TrackLoop {
+    pub(super) fn clear(&mut self) {
+        self.path = None;
+        self.points.clear();
+        self.last_wrap = 0.0;
+    }
+
+    fn adopt(&mut self, path: &str) {
+        if self.path.as_deref() != Some(path) {
+            self.path = Some(path.to_string());
+            self.points.clear();
+            self.last_wrap = 0.0;
+        }
+    }
+
+    pub(super) fn region(&self, path: &str) -> Option<(f32, f32)> {
+        (self.path.as_deref() == Some(path)).then(|| self.points.region()).flatten()
+    }
+
+    pub(super) fn a(&self, path: &str) -> Option<f32> {
+        (self.path.as_deref() == Some(path)).then_some(self.points.a).flatten()
+    }
+
+    pub(super) fn mark_a(&mut self, path: &str, pos: f32) {
+        self.adopt(path);
+        self.points.mark_a(pos);
+    }
+
+    pub(super) fn mark_b(&mut self, path: &str, pos: f32) -> bool {
+        self.adopt(path);
+        self.points.mark_b(pos)
+    }
+
+    pub(super) fn clear_points(&mut self) {
+        self.points.clear();
+        self.last_wrap = 0.0;
+    }
+
+    pub(super) fn wrap_to(&mut self, path: &str, pos: f32, now: f64) -> Option<f32> {
+        if self.path.as_deref() != Some(path) || now - self.last_wrap < 0.3 {
+            return None;
+        }
+        let to = self.points.wrap_to(pos)?;
+        self.last_wrap = now;
+        Some(to)
+    }
+}
+
 /// A microphone that gives nothing at all.
 pub(super) const DEAF: &str = "O microfone não dá som nenhum: autorize o Palco nas definições de privacidade do sistema";
 
@@ -725,6 +782,10 @@ impl PalcoApp {
 
     pub(super) fn load_track_for(&mut self, id: u64) {
         let Some(path) = self.lib.song(id).and_then(Self::track_of) else { return };
+        let switching = self.player.as_ref().is_some_and(|p| p.loaded.as_deref() != Some(Path::new(&path)));
+        if switching {
+            self.track_loop.clear();
+        }
         if let Some(p) = self.player.as_mut() {
             // (again, if it could not be played: it may be there now)
             if p.loaded.as_deref() != Some(Path::new(&path)) || p.failed() {
@@ -736,6 +797,7 @@ impl PalcoApp {
     /// A song was opened: its backing track, the pad's key, MIDI messages.
     pub(super) fn on_song_opened(&mut self, id: u64, now: f64) {
         self.sheet.half = false;
+        self.track_loop.clear();
         let Some(song) = self.lib.song(id).cloned() else { return };
         let track = Self::track_of(&song);
         match (&track, self.player.is_some()) {
@@ -859,6 +921,16 @@ impl PalcoApp {
         if self.player.as_ref().is_some_and(|p| p.lost()) {
             self.player = None;
             self.toast(crate::tf!("Sem som: {e}", e = tr("a saída de som desligou-se")), now);
+        }
+        let now_song = self.current_song();
+        let track_now = now_song.as_ref().and_then(Self::track_of);
+        if let (Some(p), Some(path)) = (&self.player, &track_now) {
+            if p.playing() && p.loaded.as_deref() == Some(Path::new(path)) {
+                let (pos, _) = p.position();
+                if let Some(to) = self.track_loop.wrap_to(path, pos, now) {
+                    p.seek(to);
+                }
+            }
         }
         if let Some(p) = &self.player {
             p.set_gain(self.s().levels.track);
@@ -999,6 +1071,11 @@ impl PalcoApp {
         let mut toggle = false;
         let mut restart = false;
         let mut seek: Option<f32> = None;
+        let region = self.track_loop.region(&path);
+        let a_set = self.track_loop.a(&path);
+        let mut mark_a = false;
+        let mut mark_b = false;
+        let mut clear_loop = false;
         egui::Area::new(Id::new("track_bar")).order(Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
             let p = ui.painter();
             p.rect_filled(rect, CornerRadius::same(22), RAISED_BG);
@@ -1033,6 +1110,16 @@ impl PalcoApp {
             p.rect_filled(bar, CornerRadius::same(2), Color32::from_gray(80));
             if total > 0.0 {
                 p.rect_filled(Rect::from_min_size(bar.min, vec2(tw * (pos / total).clamp(0.0, 1.0), 4.0)), CornerRadius::same(2), APP_COLOR);
+                if let Some((a, b)) = region {
+                    let x1 = bar.left() + tw * (a / total).clamp(0.0, 1.0);
+                    let x2 = bar.left() + tw * (b / total).clamp(0.0, 1.0);
+                    if x2 > x1 + 1.0 {
+                        p.rect_filled(Rect::from_min_size(pos2(x1, bar.top()), vec2(x2 - x1, 4.0)), CornerRadius::same(2), Color32::from_rgb(0xFF, 0xE0, 0xA0));
+                        for x in [x1, x2] {
+                            p.line_segment([pos2(x, bar.top() - 3.0), pos2(x, bar.bottom() + 3.0)], Stroke::new(1.5_f32, Color32::WHITE));
+                        }
+                    }
+                }
                 let hit = bar.expand2(vec2(0.0, 10.0));
                 let r = ui.interact(hit, Id::new("tb_seek"), Sense::click());
                 if r.clicked() {
@@ -1042,6 +1129,56 @@ impl PalcoApp {
                 }
             }
         });
+        let strip = Rect::from_min_size(pos2(rect.left(), rect.top() - 38.0), vec2(size.x, 34.0));
+        egui::Area::new(Id::new("track_loop")).order(Order::Foreground).fixed_pos(strip.min).show(ctx, |ui| {
+            Frame::default().fill(RAISED_BG).corner_radius(CornerRadius::same(17)).inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
+                ui.set_width(size.x - 16.0);
+                ui.horizontal(|ui| {
+                    let a_label = match a_set {
+                        Some(a) => format!("A {}", song::format_duration(a as u32)),
+                        None => "A".into(),
+                    };
+                    let a_color = if a_set.is_some() { APP_COLOR } else { MENUBAR_FG };
+                    if ui
+                        .add(egui::Button::new(RichText::new(a_label).size(12.0).color(a_color)).small())
+                        .on_hover_text(tr("Marcar o início do loop (A) aqui"))
+                        .clicked()
+                    {
+                        mark_a = true;
+                    }
+                    let b_label = match region {
+                        Some((_, b)) => format!("B {}", song::format_duration(b as u32)),
+                        None => "B".into(),
+                    };
+                    let b_color = if region.is_some() { APP_COLOR } else { MENUBAR_FG };
+                    if ui
+                        .add_enabled_ui(a_set.is_some(), |ui| {
+                            ui.add(egui::Button::new(RichText::new(b_label).size(12.0).color(b_color)).small())
+                                .on_hover_text(tr("Marcar o fim do loop (B) aqui"))
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        mark_b = true;
+                    }
+                    if (a_set.is_some() || region.is_some()) && ui.small_button("×").on_hover_text(tr("Limpar o loop A–B")).clicked() {
+                        clear_loop = true;
+                    }
+                    if let Some((a, b)) = region {
+                        ui.label(RichText::new(crate::tf!("Loop A–B · {t}", t = song::format_duration((b - a) as u32))).size(12.0).color(APP_COLOR));
+                    }
+                });
+            });
+        });
+        if mark_a {
+            self.track_loop.mark_a(&path, pos);
+        }
+        if mark_b && !self.track_loop.mark_b(&path, pos) {
+            self.toast(tr("O fim do loop tem de ficar depois do início"), now);
+        }
+        if clear_loop {
+            self.track_loop.clear_points();
+        }
         if playing {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
@@ -1071,6 +1208,7 @@ impl PalcoApp {
             match song.as_ref().and_then(Self::track_of) {
                 Some(_) => {
                     ui.label(RichText::new(tr("Use a barra redonda em baixo, à esquerda, para tocar, voltar ao início ou saltar.")).size(12.0).color(DARK_LABEL));
+                    ui.label(RichText::new(tr("Marque A e B na barra da faixa para repetir esse troço.")).size(12.0).color(DARK_LABEL));
                 }
                 None => {
                     ui.label(RichText::new(tr("Esta música não tem faixa.")).color(DARK_LABEL));

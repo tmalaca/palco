@@ -1117,3 +1117,9 @@ Decorrido {t}	Elapsed {t}	Écoulé {t}	Transcurrido {t}
 Restam {t}	{t} left	Reste {t}	Quedan {t}
 Restam {t} (+{n} sem duração)	{t} left (+{n} without duration)	Reste {t} (+{n} sans durée)	Quedan {t} (+{n} sin duración)
 Fim previsto {t}	Expected end {t}	Fin prévue {t}	Fin previsto {t}
+Marcar o início do loop (A) aqui	Mark the loop start (A) here	Marquer le début de la boucle (A) ici	Marcar el inicio del bucle (A) aquí
+Marcar o fim do loop (B) aqui	Mark the loop end (B) here	Marquer la fin de la boucle (B) ici	Marcar el final del bucle (B) aquí
+Limpar o loop A–B	Clear the A–B loop	Effacer la boucle A–B	Borrar el bucle A–B
+O fim do loop tem de ficar depois do início	The loop end must come after its start	La fin de la boucle doit venir après le début	El final del bucle debe ir después del inicio
+Loop A–B · {t}	A–B loop · {t}	Boucle A–B · {t}	Bucle A–B · {t}
+Marque A e B na barra da faixa para repetir esse troço.	Mark A and B on the track bar to repeat that stretch.	Marquez A et B sur la barre de la piste pour répéter ce passage.	Marque A y B en la barra de la pista para repetir ese tramo.

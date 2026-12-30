@@ -695,3 +695,23 @@ fn a_set_is_printed_beside_the_screen_and_says_what_is_missing() {
     }
     assert!(h.state().notice.is_none());
 }
+
+#[test]
+fn the_backing_track_loop_keeps_its_points_per_track_and_wraps() {
+    let mut l = media::TrackLoop::default();
+    l.mark_a("a.mp3", 12.0);
+    assert!(!l.mark_b("a.mp3", 12.1), "too close to A");
+    assert!(l.mark_b("a.mp3", 25.0));
+    assert_eq!(l.region("a.mp3"), Some((12.0, 25.0)));
+    assert_eq!(l.a("a.mp3"), Some(12.0));
+    assert_eq!(l.wrap_to("a.mp3", 24.9, 1.0), None);
+    assert_eq!(l.wrap_to("a.mp3", 25.0, 1.0), Some(12.0));
+    assert_eq!(l.wrap_to("a.mp3", 25.0, 1.1), None, "one seek while it is on its way");
+    assert_eq!(l.wrap_to("a.mp3", 30.0, 2.0), Some(12.0));
+    assert_eq!(l.region("b.mp3"), None);
+    l.mark_a("b.mp3", 3.0);
+    assert_eq!(l.region("a.mp3"), None);
+    assert_eq!(l.a("a.mp3"), None);
+    l.clear_points();
+    assert_eq!(l.a("b.mp3"), None);
+}
