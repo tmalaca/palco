@@ -42,6 +42,7 @@ Synthetic voice (`say`), one word a beat; not real singing.
 - On stage, the show clock shows elapsed time, time left and the expected end; "Before the show" shows the set's total time and how many songs still have no duration.
 - The backing track can repeat an A–B stretch: mark A and B on the track bar, see the region on the progress bar, and playback wraps from B back to A.
 - A set can have a planned start time ("HH:MM"); the stage clock then says whether the show is ahead, on time or behind the plan.
+- MIDI pedals can also play/pause the backing track, toggle the metronome, cycle the A–B loop, and go to the next/previous song of the set.
 
 ## Not proven: needs the real device
 

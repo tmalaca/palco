@@ -698,7 +698,7 @@ fn a_set_is_printed_beside_the_screen_and_says_what_is_missing() {
 
 #[test]
 fn the_backing_track_loop_keeps_its_points_per_track_and_wraps() {
-    let mut l = media::TrackLoop::default();
+    let mut l = trackloop::TrackLoop::default();
     l.mark_a("a.mp3", 12.0);
     assert!(!l.mark_b("a.mp3", 12.1), "too close to A");
     assert!(l.mark_b("a.mp3", 25.0));
