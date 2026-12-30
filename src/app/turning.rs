@@ -35,6 +35,16 @@ impl Autoscroll {
 
 impl PalcoApp {
     pub(super) fn start_autoscroll(&mut self, now: f64, delay: f32) {
+        if delay <= 0.0 && self.lib.settings.count_in && self.count_in.is_none() {
+            if self.auto.duration > 0 {
+                self.begin_count_in(now, metronome::CountInAction::Scroll);
+            }
+            return;
+        }
+        self.start_autoscroll_now(now, delay);
+    }
+
+    pub(super) fn start_autoscroll_now(&mut self, now: f64, delay: f32) {
         if self.auto.duration == 0 {
             return;
         }
@@ -51,6 +61,8 @@ impl PalcoApp {
     pub(super) fn toggle_autoscroll(&mut self, now: f64) {
         if self.auto.running {
             self.auto.running = false;
+        } else if self.count_in.as_ref().is_some_and(|c| c.action == metronome::CountInAction::Scroll) {
+            self.cancel_count_in(now);
         } else {
             self.start_autoscroll(now, 0.0);
         }

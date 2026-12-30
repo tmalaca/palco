@@ -16,6 +16,7 @@ mod follower;
 mod glow;
 mod history;
 mod importsets;
+mod jump;
 mod keypick;
 mod keys;
 mod launch;
@@ -36,6 +37,7 @@ mod stage;
 #[cfg(feature = "studio")]
 mod studio;
 mod tools;
+mod trackloop;
 mod turning;
 mod viewer;
 use bars::{PILL_H, PILL_W};
@@ -218,6 +220,8 @@ pub struct PalcoApp {
     flash: Option<(String, f64)>,
     toast: Option<(String, f64)>,
     metro: Metronome,
+    /// A count-in bar before the backing track or autoscroll starts.
+    count_in: Option<metronome::CountIn>,
     auto: Autoscroll,
     scroll_offset: f32,
     set_scroll: Option<f32>,
@@ -340,6 +344,8 @@ pub struct PalcoApp {
     pdf_set: Option<(Vec<u64>, String)>,
     pick_path: String,
     player: Option<crate::player::Player>,
+    /// A–B loop of the backing track on screen.
+    track_loop: trackloop::TrackLoop,
     /// drum groove chosen by hand (None = from the time signature)
     drum_style: Option<usize>,
     /// microphone recording in progress, and the song it belongs to (its uid)
@@ -354,6 +360,8 @@ pub struct PalcoApp {
     pub(crate) sync: pcsync::SyncState,
     pub(crate) present: present::PresentState,
     pub(crate) tools: tools::ToolsState,
+    /// Quick jump to another song of the set on stage.
+    pub(crate) jump: jump::JumpState,
     /// Tag being typed in the star (organizer) panel.
     pub(crate) tag_input: String,
     /// Page view: page shown, how many pages, and the text size found by
@@ -441,6 +449,9 @@ impl PalcoApp {
         // coming back from the next song lands on this one's last page
         let back = self.page == usize::MAX;
         self.page = if back { usize::MAX - 1 } else { 0 };
+        if self.desk.mode == desk::Mode::Live && self.desk.show_start.is_some() {
+            self.desk.song_start = Some(now);
+        }
         self.current = Some(id);
         self.page_starts.clear();
         self.set_scroll = Some(0.0);
@@ -818,6 +829,7 @@ impl eframe::App for PalcoApp {
             self.songs_menu(ctx, now);
         }
         self.panels(ctx, now);
+        self.stage_jump(ctx, now);
         self.overlays(ctx, now);
         self.drawing_toolbar(ctx);
         self.accent_bar(ctx, now);

@@ -58,6 +58,71 @@ pub(crate) fn rehearse(current: Option<Pass>, page: usize, now: f64, length: f64
     }
 }
 
+/// What the stage clock shows: time since the show began, time still to play
+/// from the current song onwards (known durations only), and how many songs
+/// still have no duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StageClock {
+    pub elapsed: u32,
+    pub remaining: u32,
+    pub unknown: usize,
+}
+
+/// `durations` in set order, `pos` the current song, `in_song` seconds already
+/// played of it, `since_start` seconds since the show began.
+pub(crate) fn stage_clock(durations: &[Option<u32>], pos: usize, in_song: f64, since_start: f64) -> StageClock {
+    let elapsed = since_start.max(0.0).round() as u32;
+    let mut remaining = 0.0;
+    let mut unknown = 0;
+    for (i, d) in durations.iter().enumerate().skip(pos) {
+        match d {
+            Some(d) => {
+                let d = *d as f64;
+                remaining += if i == pos { (d - in_song.max(0.0)).max(0.0) } else { d };
+            }
+            None => unknown += 1,
+        }
+    }
+    StageClock { elapsed, remaining: remaining.round() as u32, unknown }
+}
+
+/// A clock face "HH:MM" for a time of day in seconds (wraps at midnight).
+pub(crate) fn hhmm(secs: u32) -> String {
+    format!("{:02}:{:02}", (secs / 3600) % 24, (secs % 3600) / 60)
+}
+
+/// Seconds since midnight when a show ends, from now and what is left.
+pub(crate) fn ends_at(now_secs: u32, remaining: u32) -> u32 {
+    (now_secs + remaining) % 86_400
+}
+
+/// Reads a planned start "HH:MM" as seconds since midnight.
+pub(crate) fn parse_hhmm(s: &str) -> Option<u32> {
+    let (h, m) = s.trim().split_once(':')?;
+    let h: u32 = h.trim().parse().ok()?;
+    let m: u32 = m.trim().parse().ok()?;
+    (h < 24 && m < 60).then_some(h * 3600 + m * 60)
+}
+
+/// How far the show is from its planned start at `now`: positive when it is
+/// behind the plan (less played than the hour says), negative when ahead.
+pub(crate) fn schedule_offset(planned: u32, now: u32, elapsed: u32) -> i64 {
+    let mut expected = (now as i64 - planned as i64).rem_euclid(86_400);
+    if expected > 12 * 3600 {
+        expected -= 86_400;
+    }
+    expected - elapsed as i64
+}
+
+/// A time span for the schedule: "3h05", "12:30" or "0:08".
+pub(crate) fn format_span(secs: u32) -> String {
+    if secs >= 3600 {
+        format!("{}h{:02}", secs / 3600, (secs % 3600) / 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
+}
+
 impl Library {
     /// The set the person chose (a folder too), else the next concert, else the first set with songs.
     pub(crate) fn featured_set(&self, selected: Option<&str>, today: &str) -> Option<usize> {
@@ -263,6 +328,51 @@ mod tests {
         assert_eq!(step_tempo(120., 5.), 125.);
         assert_eq!(step_tempo(32., -5.), 30.);
         assert_eq!(step_tempo(258., 5.), 260.);
+    }
+
+    #[test]
+    fn the_stage_clock_counts_what_is_left_from_the_current_song() {
+        let d = [Some(180), None, Some(120)];
+        let c = stage_clock(&d, 0, 30., 35.);
+        assert_eq!(c, StageClock { elapsed: 35, remaining: 270, unknown: 1 });
+        let c = stage_clock(&d, 2, 30., 720.);
+        assert_eq!(c, StageClock { elapsed: 720, remaining: 90, unknown: 0 });
+        // a song that ran long leaves nothing of itself, but the next ones still count
+        let c = stage_clock(&d, 0, 999., 10.);
+        assert_eq!((c.remaining, c.unknown), (120, 1));
+        // a show that has not started yet does not count backwards
+        assert_eq!(stage_clock(&d, 0, 0., -5.).elapsed, 0);
+        // past the end there is nothing left to play
+        assert_eq!(stage_clock(&d, 3, 0., 999.).remaining, 0);
+    }
+
+    #[test]
+    fn the_expected_end_wraps_at_midnight() {
+        let now = 23 * 3600 + 50 * 60;
+        assert_eq!(hhmm(ends_at(now, 20 * 60)), "00:10");
+        assert_eq!(hhmm(ends_at(9 * 3600 + 5 * 60, 65 * 60)), "10:10");
+        assert_eq!(hhmm(3725), "01:02");
+    }
+
+    #[test]
+    fn the_planned_start_tells_if_the_show_is_ahead_or_behind() {
+        assert_eq!(parse_hhmm("21:05"), Some(21 * 3600 + 5 * 60));
+        assert_eq!(parse_hhmm(" 9:30 "), Some(9 * 3600 + 30 * 60));
+        assert_eq!(parse_hhmm("24:00"), None);
+        assert_eq!(parse_hhmm("21:60"), None);
+        assert_eq!(parse_hhmm("noite"), None);
+        let planned = 21 * 3600;
+        // ten minutes past the planned start, only three played: two behind
+        assert_eq!(schedule_offset(planned, planned + 300, 180), 120);
+        // started ten minutes early
+        assert_eq!(schedule_offset(planned, planned - 600, 0), -600);
+        // exactly on time
+        assert_eq!(schedule_offset(planned, planned + 600, 600), 0);
+        // after midnight, still behind by ten minutes
+        assert_eq!(schedule_offset(23 * 3600 + 50 * 60, 10 * 60, 10 * 60), 600);
+        assert_eq!(format_span(3 * 3600 + 5 * 60), "3h05");
+        assert_eq!(format_span(12 * 60 + 30), "12:30");
+        assert_eq!(format_span(8), "0:08");
     }
     #[test]
     fn a_pass_lasts_whole_bars() {

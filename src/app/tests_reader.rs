@@ -667,6 +667,101 @@ fn from_home_to_the_stage_and_back() {
 }
 
 #[test]
+fn the_stage_clock_starts_with_the_show_and_shows_what_is_left() {
+    let mut h = app();
+    crate::i18n::set_language(h.state().lib.settings.language);
+    h.state_mut().lib.sets[0].start_time = "21:05".into();
+    h.state_mut().go_home();
+    h.run_steps(4);
+    tap_text(&mut h, tr("Preparar"));
+    let total = crate::tf!("Duração total {t}", t = "").trim_end().to_string();
+    assert!(texts(&h).iter().any(|t| t.0.starts_with(&total)), "{:?}", texts(&h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    let planned_label = crate::tf!("Início previsto {t}", t = "21:05");
+    assert!(texts(&h).iter().any(|t| t.0 == planned_label), "planned start before the show: {:?}", texts(&h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    tap_text(&mut h, tr("Entrar em palco"));
+    let a = h.state();
+    let start = a.desk.show_start.expect("the show clock starts on entering");
+    assert_eq!(a.desk.song_start, Some(start));
+    let si = a.active_set.unwrap();
+    let set = &a.lib.sets[si];
+    let durations: Vec<Option<u32>> = set.songs.iter().map(|id| a.lib.song(*id).and_then(|s| song::parse(&s.text).meta.duration)).collect();
+    let now = h.ctx.input(|i| i.time);
+    let clock = a.stage_clock(now).expect("a clock while a set is on stage");
+    let planned = crate::concert::stage_clock(&durations, 0, (now - start).max(0.0), (now - start).max(0.0));
+    assert_eq!(clock.elapsed, planned.elapsed);
+    assert_eq!(clock.remaining, planned.remaining);
+    let elapsed = crate::tf!("Decorrido {t}", t = "").trim_end().to_string();
+    assert!(texts(&h).iter().any(|t| t.0.starts_with(&elapsed)), "elapsed label");
+    let left = if clock.remaining == 0 && clock.unknown > 0 {
+        crate::tf!("{n} música(s) sem duração", n = "\u{1}")
+    } else if clock.unknown > 0 {
+        crate::tf!("Restam {t} (+{n} sem duração)", t = "\u{1}", n = clock.unknown)
+    } else {
+        crate::tf!("Restam {t}", t = "\u{1}")
+    };
+    let (pre, post) = left.split_once('\u{1}').expect("the remaining template has its time");
+    let shown = texts(&h);
+    assert!(shown.iter().any(|t| t.0.starts_with(pre) && t.0.ends_with(post)), "remaining label: {:?}", shown.iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    assert!(shown.iter().any(|t| t.0 == planned_label), "planned start on stage");
+    let status = [crate::tf!("Adiantado {t}", t = "\u{1}"), crate::tf!("Atrasado {t}", t = "\u{1}")];
+    let on_time = tr("À hora");
+    assert!(
+        shown.iter().any(|t| t.0 == on_time || status.iter().any(|s| s.split_once('\u{1}').is_some_and(|(p, q)| t.0.starts_with(p) && t.0.ends_with(q)))),
+        "ahead/behind/on-time label: {:?}",
+        shown.iter().map(|t| t.0.as_str()).collect::<Vec<_>>()
+    );
+    // changing song starts its own time but keeps the show running
+    let next = h.ctx.input(|i| i.time) + 5.0;
+    h.state_mut().step_song(1, next);
+    h.run_steps(2);
+    let a = h.state();
+    assert_eq!(a.set_pos, 1);
+    assert_eq!(a.desk.song_start, Some(next));
+    assert_eq!(a.desk.show_start, Some(start));
+    let after = a.stage_clock(next).unwrap();
+    assert_eq!(after.elapsed, (next - start).round() as u32);
+    assert_eq!(after.remaining, durations.iter().skip(1).flatten().copied().sum::<u32>());
+}
+
+#[test]
+fn quick_jump_opens_the_setlist_finds_a_song_and_moves_the_stage() {
+    let mut h = app();
+    crate::i18n::set_language(h.state().lib.settings.language);
+    h.set_size(vec2(430.0, 900.0));
+    h.state_mut().go_home();
+    h.run_steps(4);
+    tap_text(&mut h, tr("Entrar em palco"));
+    let si = h.state().active_set.expect("a set on stage");
+    let ids = h.state().lib.sets[si].songs.clone();
+    let second = ids[1];
+    let second_title = song::parse(&h.state().lib.song(second).unwrap().text).meta.title;
+    // the counter is the way into the setlist
+    let counter = texts(&h).into_iter().find(|(t, _)| t.contains(tr("Ir para")) && t.contains(" / ")).expect("the position button").0;
+    tap_text(&mut h, &counter);
+    assert!(h.state().jump.open);
+    assert!(texts(&h).iter().any(|t| t.0 == tr("Salto rápido")));
+    // a search with no match says so
+    h.state_mut().jump.query = "zzzzzz".into();
+    h.run_steps(2);
+    assert!(texts(&h).iter().any(|t| t.0 == tr("Sem resultados")));
+    h.state_mut().jump.query = second_title.clone();
+    h.run_steps(2);
+    assert!(texts(&h).iter().any(|t| t.0 == second_title), "{:?}", texts(&h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    tap_text(&mut h, &second_title);
+    let a = h.state();
+    assert!(!a.jump.open);
+    assert_eq!((a.set_pos, a.current), (1, Some(second)));
+    assert!(a.desk.mode == desk::Mode::Live, "still on stage");
+    // Esc / Back closes the list without leaving the stage
+    let counter = texts(&h).into_iter().find(|(t, _)| t.contains(tr("Ir para")) && t.contains(" / ")).expect("the position button").0;
+    tap_text(&mut h, &counter);
+    assert!(h.state().jump.open);
+    key(&mut h, Key::Escape);
+    let a = h.state();
+    assert!(!a.jump.open && a.desk.mode == desk::Mode::Live && !a.desk.exit);
+}
+
+#[test]
 fn the_song_opens_scrolling_after_the_time_asked_for() {
     let mut h = app();
     let id = open(&mut h, &long());
@@ -828,165 +923,4 @@ fn the_metronome_does_what_its_panel_says() {
     assert!(!h.state().metro.running, "stops by itself after a minute");
 }
 
-#[test]
-fn the_bottom_bar_follows_the_set() {
-    let mut h = app();
-    let a = h.state_mut();
-    let ids: Vec<u64> = ["Z", "Y", "X"].iter().map(|t| a.lib.add_song(format!("{t}\nAna\nKey: C\n\n{}", long().split_once("1:00\n\n").unwrap().1))).collect();
-    let other = a.lib.add_song("Fora\nAna\n\nla\n".into());
-    let si = a.lib.push_set("Concerto", false, ids.clone());
-    a.active_set = Some(si);
-    a.set_pos = 0;
-    a.desk.mode = desk::Mode::Read;
-    a.lib.settings.show_next_song = true;
-    a.open_song(ids[0], 1.);
-    for (w, wide) in [(360., false), (1280., true)] {
-        h.set_size(vec2(w, 780.));
-        h.run_steps(4);
-        assert_eq!(find(&h, &crate::tf!("A seguir: {t}", t = "Y (C)")).is_some(), wide, "{w}");
-        tap_text(&mut h, "›");
-        assert_eq!((h.state().current, h.state().set_pos), (Some(ids[1]), 1));
-        tap_text(&mut h, "‹");
-        assert_eq!((h.state().current, h.state().set_pos), (Some(ids[0]), 0));
-        // the button of a part goes there, in the long page and in pages
-        for paged in [false, true] {
-            h.state_mut().lib.settings.page_mode = paged;
-            h.run_steps(4);
-            tap_text(&mut h, "V2");
-            h.run_steps(8);
-            let v = find(&h, "Verso 2").unwrap();
-            assert!(v.top() > 50. && v.bottom() < 700., "{w} {paged}: {v:?}");
-            h.state_mut().page = 0;
-            h.state_mut().set_scroll = Some(0.);
-            h.run_steps(2);
-        }
-        h.state_mut().lib.settings.page_mode = false;
-    }
-    // a song from outside, and back to the set
-    h.state_mut().pause_set();
-    h.state_mut().open_song(other, 1.);
-    h.run_steps(4);
-    let back = texts(&h).into_iter().find(|t| t.0.contains("Concerto")).expect("the way back to the set").1;
-    tap(&mut h, back.center());
-    assert_eq!((h.state().active_set, h.state().current), (Some(si), Some(ids[0])));
-}
-
-#[test]
-fn turning_the_device_keeps_the_place() {
-    let mut h = app();
-    let id = open(&mut h, &long());
-    h.state_mut().lib.settings.page_mode = true;
-    h.set_size(vec2(360., 780.));
-    h.run_steps(4);
-    h.state_mut().page = h.state().page_count - 1;
-    h.run_steps(4);
-    let shows = |h: &App, name: &str| find(h, name).is_some();
-    assert!(shows(&h, "Verso 7"));
-    let page = h.state().page;
-    h.set_size(vec2(780., 360.));
-    h.run_steps(4);
-    assert!(shows(&h, "Verso 7"), "page {} of {}", h.state().page, h.state().page_count);
-    h.set_size(vec2(360., 780.));
-    h.run_steps(4);
-    assert_eq!(h.state().page, page, "and back");
-    // another size of text, and the stage
-    h.state_mut().lib.song_mut(id).unwrap().zoom = Some(1.6);
-    h.run_steps(4);
-    assert!(shows(&h, "Verso 7"));
-    h.state_mut().lib.settings.stage_mode = true;
-    h.run_steps(8);
-    assert!(shows(&h, "Verso 7"));
-    // the next song starts at its beginning
-    let now = time(&h);
-    let other = h.state().lib.songs[0].id;
-    h.state_mut().open_song(other, now);
-    h.run_steps(4);
-    assert_eq!(h.state().page, 0);
-}
-
-#[test]
-fn details_without_a_colon_or_in_meta_change_where_they_are() {
-    for (line, after) in [("{capo 2}", "{capo 1}"), ("{meta: capo 2}", "{meta: capo 1}"), ("{meta capo: 2}", "{meta capo: 1}")] {
-        let mut h = app();
-        open(&mut h, &format!("{{title: Amor}}\n{line}\n\n[G]la la\n"));
-        panel(&mut h, Panel::Style);
-        tap_beside(&mut h, "−", &crate::tf!("Capo {capo}", capo = 2));
-        assert_eq!(text_of(&h), format!("{{title: Amor}}\n{after}\n\n[G]la la\n"));
-        tap_beside(&mut h, "−", &crate::tf!("Capo {capo}", capo = 1));
-        assert_eq!(text_of(&h), "{title: Amor}\n\n[G]la la\n");
-    }
-    // the last label goes too
-    let mut h = app();
-    open(&mut h, "{title: Amor}\n{keywords a}\n\n[G]la\n");
-    h.state_mut().edit_meta("Keywords", "");
-    assert_eq!(text_of(&h), "{title: Amor}\n\n[G]la\n");
-}
-
-#[test]
-fn what_is_sent_is_in_the_key_on_the_screen() {
-    let mut h = app();
-    let id = open(&mut h, "Amor\nAna\nKey: G\n\n[G]la\n");
-    crate::i18n::set_language(crate::i18n::PORTUGUESE);
-    let a = h.state_mut();
-    a.lib.song_mut(id).unwrap().transpose = 2;
-    let si = a.lib.push_set("Baile", false, vec![id]);
-    let sent = |a: &PalcoApp| a.shared_text(&a.current_song().unwrap());
-    let printed = |a: &PalcoApp, set| String::from_utf8_lossy(&std::fs::read(a.make_pdf(set).unwrap().1).unwrap()).into_owned();
-    let dir = std::env::temp_dir().join(format!("palco-key-{}", crate::sync::new_uid()));
-    a.files_dir = Some(dir.clone());
-    assert!(sent(a).contains("[A]la"), "{}", sent(a));
-    assert!(printed(a, None).contains("Tom: A"), "{}", printed(a, None));
-    a.lib.settings.perform_transposition = false;
-    assert_eq!(sent(a), "Amor\nAna\nKey: G\n\n[G]la\n");
-    for set in [None, Some(si)] {
-        let pdf = printed(a, set);
-        assert!(pdf.contains("Tom: G") && !pdf.contains("Tom: A") && !pdf.contains("\\(A\\)"), "{pdf}");
-    }
-    // led by the band, the leader's key is on the screen whatever the switch says
-    a.conn.lead_key = Some((id, a.lib.song(id).unwrap().text.clone(), 5));
-    assert!(sent(a).contains("[C]la"));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// The key each set plays the song in, and the song outside them.
-fn keys(h: &mut App, id: u64) -> Vec<String> {
-    let a = h.state_mut();
-    let (set, pos) = (a.active_set, a.current);
-    a.current = Some(id);
-    let song = a.lib.song(id).unwrap().clone();
-    let key = song::parse(&song.text).meta.key.unwrap();
-    let holds: Vec<usize> = (0..a.lib.sets.len()).filter(|i| a.lib.sets[*i].songs.contains(&id)).collect();
-    let mut out = Vec::new();
-    for si in [None].into_iter().chain(holds.into_iter().map(Some)) {
-        a.active_set = si;
-        out.push(song::transpose_key(&key, a.song_transpose(&song), Enharmonic::Auto));
-    }
-    (a.active_set, a.current) = (set, pos);
-    out
-}
-
-#[test]
-fn writing_the_key_in_the_song_leaves_every_set_in_its_key() {
-    let mut h = app();
-    let id = open(&mut h, "Amor\nAna\nKey: C\n\n[C]la\n");
-    let a = h.state_mut();
-    a.lib.sets.clear();
-    a.lib.song_mut(id).unwrap().transpose = 2;
-    for (name, key) in [("Missa", Some(5)), ("Baile", None), ("Festa", Some(0))] {
-        let si = a.lib.push_set(name, false, vec![id]);
-        a.lib.sets[si].keys.extend(key.map(|k| (id, k)));
-    }
-    a.active_set = Some(0);
-    assert_eq!(keys(&mut h, id), ["D", "F", "D", "C"]);
-    panel(&mut h, Panel::Style);
-    tap_text(&mut h, tr("Gravar na música"));
-    assert!(text_of(&h).contains("Key: F\n\n[F]la"));
-    assert_eq!(keys(&mut h, id), ["F", "F", "D", "C"]);
-    // in a set that plays it as it is written there is nothing to write: the song keeps its key
-    let a = h.state_mut();
-    a.lib.song_mut(id).unwrap().transpose = 2;
-    a.lib.sets[0].keys.insert(id, 0);
-    let before = keys(&mut h, id);
-    tap_text(&mut h, tr("Gravar na música"));
-    assert_eq!(keys(&mut h, id), before);
-}
+include!("tests_reader_part2.rs");

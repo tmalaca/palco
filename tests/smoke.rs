@@ -8,13 +8,13 @@ use palco::{app::PalcoApp, library::Library, Launch};
 use std::path::{Path, PathBuf};
 
 /// No screen here may use the microphone, MIDI or the network.
-const SCREENS: [&str; 74] = [
-    "share", "playback", "pedals", "organizer", "messages", "tuner", "tunerguitar", "diagrams", "cavaquinho", "tones", "flow",
+const SCREENS: [&str; 76] = [
+    "share", "playback", "loop", "pedals", "organizer", "messages", "tuner", "tunerguitar", "diagrams", "cavaquinho", "tones", "flow",
     "restore", "web", "drawing", "files", "usage", "projector", "band", "midi", "lyricsonly", "chordsonly", "sectioncolors",
     "solfege", "fitpage", "practice", "welcome", "folderpick", "bandset", "sheet", "sheethalf", "styletext",
     "import", "lyricsadd", "webrefused", "tab", "tabpages",
     "importsets", "editorinline",
-    "keypick","editordrag","setpick","about","home","check","live","rehearse","sync","language",
+    "keypick","editordrag","setpick","about","home","check","live","jump","rehearse","sync","language",
     "", "songs", "sets", "folder", "groups", "artist", "settings", "style", "chords", "profiles", "cloud", "trash", "history", "replace", "stage",
     "stage2", "paper", "paperstage", "noset", "stagenoset", "classic", "scroll", "editor", "page2", "viewmenu", "zoommenu",
 ];

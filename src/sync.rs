@@ -158,7 +158,13 @@ pub(crate) fn uids(lib: &Library) -> HashMap<u64, &str> {
 pub(crate) fn set_version(s: &SongSet, uids: &HashMap<u64, &str>) -> u64 {
     let songs: Vec<&str> = s.songs.iter().filter_map(|id| uids.get(id).copied()).collect();
     let keys: BTreeMap<&str, i32> = s.keys.iter().filter_map(|(id, k)| uids.get(id).map(|u| (*u, *k))).collect();
-    fnv(&serde_json::to_string(&(&s.name, s.folder, &s.parent, s.pinned, &s.date, &s.notes, songs, keys)).unwrap_or_default())
+    let mut text = serde_json::to_string(&(&s.name, s.folder, &s.parent, s.pinned, &s.date, &s.notes, songs, keys)).unwrap_or_default();
+    // sets without a start time keep the fingerprint they always had
+    if !s.start_time.is_empty() {
+        text.push('|');
+        text.push_str(&s.start_time);
+    }
+    fnv(&text)
 }
 
 pub fn versions(lib: &Library) -> Versions {

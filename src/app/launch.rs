@@ -143,6 +143,7 @@ impl PalcoApp {
             flash: None,
             toast: None,
             metro: Metronome { running: false, bpm, start: 0.0, paced: bpm, last: 0.0, since: 0.0, taps: Vec::new(), beats_per_bar: 4, epoch: 0 },
+            count_in: None,
             auto: Autoscroll { running: false, start: 0.0, from: 0.0, duration: 300, delay: 0.0, page: None, long: false, progress: 0.0 },
             scroll_offset: 0.0,
             set_scroll: None,
@@ -196,6 +197,7 @@ impl PalcoApp {
             pdf_set: None,
             pick_path: String::new(),
             player: None,
+            track_loop: Default::default(),
             drum_style: None,
             recorder: None,
             rec_song: None,
@@ -211,6 +213,7 @@ impl PalcoApp {
             studio: Default::default(),
             present: Default::default(),
             tools: Default::default(),
+            jump: Default::default(),
             page: 0,
             page_count: 1,
             page_starts: Vec::new(),
@@ -295,7 +298,25 @@ impl PalcoApp {
             None if !shot && !app.s().start_in_song => app.go_home(),
             Some("home") => app.go_home(),
             Some("check") if shot => app.inspect_set(0),
-            Some("live") if shot => app.desk.mode=desk::Mode::Live,
+            Some("live") if shot => { app.lib.sets[0].start_time = "21:05".into(); app.desk.mode=desk::Mode::Live; },
+            Some("loop") if shot => {
+                let dir = std::env::temp_dir().join("palco-shot-anexos");
+                let _ = std::fs::create_dir_all(&dir);
+                let file = dir.join("loop.wav");
+                let n = 44_100u32;
+                let mut bytes = crate::audio::wav_header(44_100, n).to_vec();
+                bytes.extend((0..n).flat_map(|i| (((i as f32 * 0.06).sin() * 4000.0) as i16).to_le_bytes()));
+                let _ = std::fs::write(&file, bytes);
+                if let Some(id) = app.current {
+                    if let Some(song) = app.lib.song_mut(id) {
+                        song.files.push(crate::song::Attachment { name: "loop.wav".into(), path: file.to_string_lossy().into(), kind: crate::sheet::FileKind::Audio });
+                        let path = file.to_string_lossy().to_string();
+                        app.track_loop.mark_a(&path, 1.0);
+                        app.track_loop.mark_b(&path, 3.2);
+                    }
+                }
+            }
+            Some("jump") if shot => { app.desk.mode = desk::Mode::Live; app.open_jump(); }
             Some("rehearse") if shot => {app.desk.mode=desk::Mode::Practice;app.desk.bars=4;},
             Some("songs") => app.songs_open = true,
             Some("sets") => {

@@ -39,6 +39,12 @@ Synthetic voice (`say`), one word a beat; not real singing.
 - Text in "Só a letra" is kept beside the library (`rascunho-letra.json`): closing the panel or the app does not lose it, and adding the song removes it.
 - The projector bar has its own strip above the song, so it no longer covers the title; turning the projector off leaves the desktop projection window open.
 - In the Studio review, the tempo (half, double, −1/+1 BPM), key (±1 semitone, relative major/minor) and time signature (3/4 or 4/4) can be corrected before creating the chart, so a half/double beat still produces the right chart.
+- On stage, the show clock shows elapsed time, time left and the expected end; "Before the show" shows the set's total time and how many songs still have no duration.
+- The backing track can repeat an A–B stretch: mark A and B on the track bar, see the region on the progress bar, and playback wraps from B back to A.
+- A set can have a planned start time ("HH:MM"); the stage clock then says whether the show is ahead, on time or behind the plan.
+- MIDI pedals can also play/pause the backing track, toggle the metronome, cycle the A–B loop, and go to the next/previous song of the set.
+- On stage, the position button opens a quick jump to any song of the set, with search, without leaving the show.
+- Count-in: with the option on, the backing track or autoscroll starts after one bar of metronome clicks (and a running metronome stays on).
 
 ## Not proven: needs the real device
 

@@ -27,6 +27,11 @@ impl PalcoApp {
                 return true;
             }
         }
+        if self.jump.open {
+            self.jump.open = false;
+            self.jump.query.clear();
+            return true;
+        }
         if ctx.memory(|m| m.any_popup_open()) {
             ctx.memory_mut(|m| m.close_popup());
         } else if self.notice.is_some() {
@@ -75,6 +80,13 @@ impl PalcoApp {
     }
 
     pub(super) fn keyboard(&mut self, ctx: &egui::Context, now: f64) {
+        if self.jump.open {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.jump.open = false;
+                self.jump.query.clear();
+            }
+            return;
+        }
         // F11: the song fills the whole screen; again, Esc or × goes back
         if ctx.input(|i| i.key_pressed(Key::F11)) {
             self.full_screen = !(self.full_screen && self.window_full);

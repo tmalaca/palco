@@ -11,6 +11,21 @@ fn follow(start: f64, now: f64, bpm: f64, heard: f64) -> f64 {
     if late.abs() > 0.015 { start + late } else { start }
 }
 
+/// What starts when the count-in bar ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CountInAction {
+    Track { from_start: bool },
+    Scroll,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct CountIn {
+    pub until: f64,
+    pub action: CountInAction,
+    /// the metronome was already on before the count-in, so it stays on after
+    pub keep_metro: bool,
+}
+
 /// The time signature to write in a song: its own when it has these beats.
 pub(super) fn time_text(beats: u32, own: Option<(u32, u32)>) -> String {
     match own {
@@ -35,6 +50,10 @@ impl PalcoApp {
     }
 
     pub(super) fn toggle_metronome(&mut self, now: f64) {
+        // stopping it cancels a count-in waiting for the bar
+        if self.metro.running {
+            self.count_in = None;
+        }
         self.metro.running = !self.metro.running;
         self.metro.since = now;
         self.restart_bar(now);
@@ -45,6 +64,36 @@ impl PalcoApp {
             }
         }
         self.sync_sound();
+    }
+
+    /// One bar of clicks before `action`: the track is already loaded so it can
+    /// start on the first beat after the bar.
+    pub(super) fn begin_count_in(&mut self, now: f64, action: CountInAction) {
+        let bpm = self.metro.bpm.max(1.0) as f64;
+        let beats = self.metro.beats_per_bar.max(1) as f64;
+        let keep_metro = self.count_in.as_ref().map(|c| c.keep_metro).unwrap_or(self.metro.running);
+        self.count_in = Some(CountIn { until: now + beats * 60.0 / bpm, action, keep_metro });
+        if !self.metro.running {
+            self.metro.running = true;
+            self.metro.since = now;
+            if self.sound.is_none() && !self.shot_mode {
+                match crate::audio::MetronomeOut::open() {
+                    Ok(o) => self.sound = Some(o),
+                    Err(e) => self.toast(crate::tf!("Metrónomo sem som: {e}"), now),
+                }
+            }
+        }
+        self.restart_bar(now);
+        self.sync_sound();
+    }
+
+    pub(super) fn cancel_count_in(&mut self, now: f64) {
+        let Some(ci) = self.count_in.take() else { return };
+        if !ci.keep_metro && self.metro.running {
+            self.metro.running = false;
+            self.metro.since = now;
+            self.sync_sound();
+        }
     }
 
     /// Count again from the first beat.
@@ -78,6 +127,18 @@ impl PalcoApp {
             self.sound = None;
             self.toast(crate::tf!("Metrónomo sem som: {e}", e = tr("a saída de som desligou-se")), now);
         }
+        if let Some(ci) = self.count_in.filter(|ci| now >= ci.until) {
+            self.count_in = None;
+            if !ci.keep_metro {
+                self.metro.running = false;
+                self.metro.since = now;
+                self.sync_sound();
+            }
+            match ci.action {
+                CountInAction::Track { from_start } => self.play_track_now(now, from_start),
+                CountInAction::Scroll => self.start_autoscroll_now(now, 0.0),
+            }
+        }
         if !self.metro.running {
             self.metro.paced = self.metro.bpm;
             // a stopped metronome gives the audio device back (after its last click)
@@ -106,7 +167,7 @@ impl PalcoApp {
         }
         // SongbookPro "Metronome timeout"
         let limit = self.s().metronome_timeout;
-        if limit > 0 && now - self.metro.since > limit as f64 {
+        if self.count_in.is_none() && limit > 0 && now - self.metro.since > limit as f64 {
             self.toggle_metronome(now);
             self.toast(tr("Metrónomo parado (tempo limite)"), now);
         }
