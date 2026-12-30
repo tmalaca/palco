@@ -303,6 +303,9 @@ impl PalcoApp {
                                     let (secs, missing) = self.lib.set_duration(i);
                                     let total = if secs > 0 { song::format_duration(secs) } else { "—".to_string() };
                                     ui.label(RichText::new(crate::tf!("Duração total {t}", t = total)).size(15.).color(LIST_TEXT));
+                                    if let Some(planned) = crate::concert::parse_hhmm(&self.lib.sets[i].start_time) {
+                                        ui.label(RichText::new(crate::tf!("Início previsto {t}", t = crate::concert::hhmm(planned))).size(14.).color(DARK_LABEL));
+                                    }
                                     if missing > 0 {
                                         ui.label(RichText::new(crate::tf!("{n} música(s) sem duração", n = missing)).size(13.).color(APP_COLOR));
                                         ui.add_space(4.);
@@ -418,6 +421,20 @@ impl PalcoApp {
                                 if clock.unknown > 0 { format!("~{end}") } else { end }
                             };
                             ui.label(RichText::new(crate::tf!("Fim previsto {t}", t = end)).size(13.).color(DARK_LABEL));
+                            if let Some(planned) = self.active_set.and_then(|i| self.lib.sets.get(i)).and_then(|s| crate::concert::parse_hhmm(&s.start_time)) {
+                                ui.label(RichText::new("·").size(13.).color(DARK_LABEL));
+                                ui.label(RichText::new(crate::tf!("Início previsto {t}", t = crate::concert::hhmm(planned))).size(13.).color(DARK_LABEL));
+                                ui.label(RichText::new("·").size(13.).color(DARK_LABEL));
+                                let off = crate::concert::schedule_offset(planned, now_secs, clock.elapsed);
+                                let (text, color) = if off == 0 {
+                                    (tr("À hora").to_string(), DARK_LABEL)
+                                } else if off < 0 {
+                                    (crate::tf!("Adiantado {t}", t = crate::concert::format_span((-off) as u32)), Color32::from_rgb(0x8F, 0xE0, 0xA0))
+                                } else {
+                                    (crate::tf!("Atrasado {t}", t = crate::concert::format_span(off as u32)), Color32::from_rgb(0xFF, 0x9A, 0x50))
+                                };
+                                ui.label(RichText::new(text).size(13.).color(color));
+                            }
                         });
                         ui.add_space(4.);
                     }

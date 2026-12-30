@@ -34,6 +34,9 @@ pub struct SongSet {
     /// Notes for the whole set (SongbookPro "Set Notes").
     #[serde(default)]
     pub notes: String,
+    /// Planned start of the gig or rehearsal, "HH:MM".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub start_time: String,
     /// Semitones for a song in this set only (SongbookPro SetItems.keyOfset).
     #[serde(default)]
     pub keys: std::collections::BTreeMap<u64, i32>,

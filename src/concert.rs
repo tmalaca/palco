@@ -96,6 +96,33 @@ pub(crate) fn ends_at(now_secs: u32, remaining: u32) -> u32 {
     (now_secs + remaining) % 86_400
 }
 
+/// Reads a planned start "HH:MM" as seconds since midnight.
+pub(crate) fn parse_hhmm(s: &str) -> Option<u32> {
+    let (h, m) = s.trim().split_once(':')?;
+    let h: u32 = h.trim().parse().ok()?;
+    let m: u32 = m.trim().parse().ok()?;
+    (h < 24 && m < 60).then_some(h * 3600 + m * 60)
+}
+
+/// How far the show is from its planned start at `now`: positive when it is
+/// behind the plan (less played than the hour says), negative when ahead.
+pub(crate) fn schedule_offset(planned: u32, now: u32, elapsed: u32) -> i64 {
+    let mut expected = (now as i64 - planned as i64).rem_euclid(86_400);
+    if expected > 12 * 3600 {
+        expected -= 86_400;
+    }
+    expected - elapsed as i64
+}
+
+/// A time span for the schedule: "3h05", "12:30" or "0:08".
+pub(crate) fn format_span(secs: u32) -> String {
+    if secs >= 3600 {
+        format!("{}h{:02}", secs / 3600, (secs % 3600) / 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
+}
+
 impl Library {
     /// The set the person chose (a folder too), else the next concert, else the first set with songs.
     pub(crate) fn featured_set(&self, selected: Option<&str>, today: &str) -> Option<usize> {
@@ -325,6 +352,27 @@ mod tests {
         assert_eq!(hhmm(ends_at(now, 20 * 60)), "00:10");
         assert_eq!(hhmm(ends_at(9 * 3600 + 5 * 60, 65 * 60)), "10:10");
         assert_eq!(hhmm(3725), "01:02");
+    }
+
+    #[test]
+    fn the_planned_start_tells_if_the_show_is_ahead_or_behind() {
+        assert_eq!(parse_hhmm("21:05"), Some(21 * 3600 + 5 * 60));
+        assert_eq!(parse_hhmm(" 9:30 "), Some(9 * 3600 + 30 * 60));
+        assert_eq!(parse_hhmm("24:00"), None);
+        assert_eq!(parse_hhmm("21:60"), None);
+        assert_eq!(parse_hhmm("noite"), None);
+        let planned = 21 * 3600;
+        // ten minutes past the planned start, only three played: two behind
+        assert_eq!(schedule_offset(planned, planned + 300, 180), 120);
+        // started ten minutes early
+        assert_eq!(schedule_offset(planned, planned - 600, 0), -600);
+        // exactly on time
+        assert_eq!(schedule_offset(planned, planned + 600, 600), 0);
+        // after midnight, still behind by ten minutes
+        assert_eq!(schedule_offset(23 * 3600 + 50 * 60, 10 * 60, 10 * 60), 600);
+        assert_eq!(format_span(3 * 3600 + 5 * 60), "3h05");
+        assert_eq!(format_span(12 * 60 + 30), "12:30");
+        assert_eq!(format_span(8), "0:08");
     }
     #[test]
     fn a_pass_lasts_whole_bars() {

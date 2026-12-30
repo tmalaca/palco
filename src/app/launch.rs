@@ -296,7 +296,7 @@ impl PalcoApp {
             None if !shot && !app.s().start_in_song => app.go_home(),
             Some("home") => app.go_home(),
             Some("check") if shot => app.inspect_set(0),
-            Some("live") if shot => app.desk.mode=desk::Mode::Live,
+            Some("live") if shot => { app.lib.sets[0].start_time = "21:05".into(); app.desk.mode=desk::Mode::Live; },
             Some("loop") if shot => {
                 let dir = std::env::temp_dir().join("palco-shot-anexos");
                 let _ = std::fs::create_dir_all(&dir);

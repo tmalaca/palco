@@ -1123,3 +1123,9 @@ Limpar o loop A–B	Clear the A–B loop	Effacer la boucle A–B	Borrar el bucle
 O fim do loop tem de ficar depois do início	The loop end must come after its start	La fin de la boucle doit venir après le début	El final del bucle debe ir después del inicio
 Loop A–B · {t}	A–B loop · {t}	Boucle A–B · {t}	Bucle A–B · {t}
 Marque A e B na barra da faixa para repetir esse troço.	Mark A and B on the track bar to repeat that stretch.	Marquez A et B sur la barre de la piste pour répéter ce passage.	Marque A y B en la barra de la pista para repetir ese tramo.
+Hora de início	Start time	Heure de début	Hora de inicio
+Início previsto {t}	Planned start {t}	Début prévu {t}	Inicio previsto {t}
+Adiantado {t}	{t} ahead	{t} d'avance	{t} adelantado
+Atrasado {t}	{t} behind	{t} de retard	{t} de retraso
+À hora	On time	À l'heure	A tiempo
+HH:MM	HH:MM	HH:MM	HH:MM

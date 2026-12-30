@@ -670,11 +670,14 @@ fn from_home_to_the_stage_and_back() {
 fn the_stage_clock_starts_with_the_show_and_shows_what_is_left() {
     let mut h = app();
     crate::i18n::set_language(h.state().lib.settings.language);
+    h.state_mut().lib.sets[0].start_time = "21:05".into();
     h.state_mut().go_home();
     h.run_steps(4);
     tap_text(&mut h, tr("Preparar"));
     let total = crate::tf!("Duração total {t}", t = "").trim_end().to_string();
     assert!(texts(&h).iter().any(|t| t.0.starts_with(&total)), "{:?}", texts(&h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    let planned_label = crate::tf!("Início previsto {t}", t = "21:05");
+    assert!(texts(&h).iter().any(|t| t.0 == planned_label), "planned start before the show: {:?}", texts(&h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
     tap_text(&mut h, tr("Entrar em palco"));
     let a = h.state();
     let start = a.desk.show_start.expect("the show clock starts on entering");
@@ -697,7 +700,16 @@ fn the_stage_clock_starts_with_the_show_and_shows_what_is_left() {
         crate::tf!("Restam {t}", t = "\u{1}")
     };
     let (pre, post) = left.split_once('\u{1}').expect("the remaining template has its time");
-    assert!(texts(&h).iter().any(|t| t.0.starts_with(pre) && t.0.ends_with(post)), "remaining label: {:?}", texts(&h).iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    let shown = texts(&h);
+    assert!(shown.iter().any(|t| t.0.starts_with(pre) && t.0.ends_with(post)), "remaining label: {:?}", shown.iter().map(|t| t.0.as_str()).collect::<Vec<_>>());
+    assert!(shown.iter().any(|t| t.0 == planned_label), "planned start on stage");
+    let status = [crate::tf!("Adiantado {t}", t = "\u{1}"), crate::tf!("Atrasado {t}", t = "\u{1}")];
+    let on_time = tr("À hora");
+    assert!(
+        shown.iter().any(|t| t.0 == on_time || status.iter().any(|s| s.split_once('\u{1}').is_some_and(|(p, q)| t.0.starts_with(p) && t.0.ends_with(q)))),
+        "ahead/behind/on-time label: {:?}",
+        shown.iter().map(|t| t.0.as_str()).collect::<Vec<_>>()
+    );
     // changing song starts its own time but keeps the show running
     let next = h.ctx.input(|i| i.time) + 5.0;
     h.state_mut().step_song(1, next);
