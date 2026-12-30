@@ -211,6 +211,7 @@ impl PalcoApp {
             studio: Default::default(),
             present: Default::default(),
             tools: Default::default(),
+            jump: Default::default(),
             page: 0,
             page_count: 1,
             page_starts: Vec::new(),
@@ -296,6 +297,7 @@ impl PalcoApp {
             Some("home") => app.go_home(),
             Some("check") if shot => app.inspect_set(0),
             Some("live") if shot => app.desk.mode=desk::Mode::Live,
+            Some("jump") if shot => { app.desk.mode = desk::Mode::Live; app.open_jump(); }
             Some("rehearse") if shot => {app.desk.mode=desk::Mode::Practice;app.desk.bars=4;},
             Some("songs") => app.songs_open = true,
             Some("sets") => {

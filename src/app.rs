@@ -16,6 +16,7 @@ mod follower;
 mod glow;
 mod history;
 mod importsets;
+mod jump;
 mod keypick;
 mod keys;
 mod launch;
@@ -354,6 +355,8 @@ pub struct PalcoApp {
     pub(crate) sync: pcsync::SyncState,
     pub(crate) present: present::PresentState,
     pub(crate) tools: tools::ToolsState,
+    /// Quick jump to another song of the set on stage.
+    pub(crate) jump: jump::JumpState,
     /// Tag being typed in the star (organizer) panel.
     pub(crate) tag_input: String,
     /// Page view: page shown, how many pages, and the text size found by
@@ -818,6 +821,7 @@ impl eframe::App for PalcoApp {
             self.songs_menu(ctx, now);
         }
         self.panels(ctx, now);
+        self.stage_jump(ctx, now);
         self.overlays(ctx, now);
         self.drawing_toolbar(ctx);
         self.accent_bar(ctx, now);
