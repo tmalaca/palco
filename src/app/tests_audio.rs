@@ -695,3 +695,36 @@ fn a_set_is_printed_beside_the_screen_and_says_what_is_missing() {
     }
     assert!(h.state().notice.is_none());
 }
+
+#[test]
+fn count_in_starts_the_track_and_autoscroll_after_one_bar() {
+    let d = Folder::new();
+    let (mut h, id) = with_song("Song\nTempo: 120\nTime: 4/4\nDuration: 1:00\n\nla");
+    attach(&mut h, id, &wav(&d.0, "track.wav", 1.0), FileKind::Audio);
+    h.state_mut().player = Some(crate::player::Player::silent(48_000).0);
+    h.state_mut().lib.settings.count_in = true;
+    let t0 = now(&h);
+    h.state_mut().start_track(t0, true);
+    assert!(h.state().count_in.is_some(), "waiting for the count-in bar");
+    assert!(!h.state().player.as_ref().unwrap().playing(), "the track waits for the bar");
+    let until = h.state().count_in.unwrap().until;
+    assert!((until - t0 - 2.0).abs() < 0.05, "4 beats at 120 BPM: {until}");
+    let ctx = h.ctx.clone();
+    h.state_mut().metronome_tick(&ctx, until + 0.01);
+    let a = h.state();
+    assert!(a.count_in.is_none());
+    assert!(a.player.as_ref().unwrap().playing(), "the track starts after the bar");
+    assert!(!a.metro.running, "a metronome that was off goes off again");
+    // autoscroll waits for the same bar, and a second press cancels it
+    h.state_mut().player.as_ref().unwrap().set_playing(false);
+    let t = now(&h);
+    h.state_mut().toggle_autoscroll(t);
+    assert!(h.state().count_in.is_some() && !h.state().auto.running);
+    h.state_mut().toggle_autoscroll(t + 0.1);
+    assert!(h.state().count_in.is_none() && !h.state().auto.running);
+    h.state_mut().toggle_autoscroll(t + 0.2);
+    let until = h.state().count_in.unwrap().until;
+    h.state_mut().metronome_tick(&ctx, until + 0.01);
+    let a = h.state();
+    assert!(a.count_in.is_none() && a.auto.running, "autoscroll starts after the bar");
+}

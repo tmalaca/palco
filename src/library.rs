@@ -172,6 +172,8 @@ pub struct Settings {
     pub sheet_invert: bool,
     // start the backing track with the song
     pub track_autoplay: bool,
+    // one bar of clicks before the track or autoscroll starts
+    pub count_in: bool,
     // band link: name shown to the others, and port
     pub band_name: String,
     // MIDI: next/previous song or page from these notes/controllers
@@ -276,6 +278,7 @@ impl Default for Settings {
             sheet_crop: true,
             sheet_invert: true,
             track_autoplay: false,
+            count_in: false,
             band_name: String::new(),
             midi_next: None,
             midi_prev: None,

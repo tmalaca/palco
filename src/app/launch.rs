@@ -143,6 +143,7 @@ impl PalcoApp {
             flash: None,
             toast: None,
             metro: Metronome { running: false, bpm, start: 0.0, paced: bpm, last: 0.0, since: 0.0, taps: Vec::new(), beats_per_bar: 4, epoch: 0 },
+            count_in: None,
             auto: Autoscroll { running: false, start: 0.0, from: 0.0, duration: 300, delay: 0.0, page: None, long: false, progress: 0.0 },
             scroll_offset: 0.0,
             set_scroll: None,

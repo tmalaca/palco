@@ -733,19 +733,44 @@ impl PalcoApp {
         }
     }
 
+    /// Starts the current song's backing track, with a count-in bar when enabled.
+    pub(super) fn start_track(&mut self, now: f64, from_start: bool) {
+        let Some(song) = self.current_song() else { return };
+        if !self.ensure_player(now) {
+            return;
+        }
+        self.load_track_for(song.id);
+        if self.lib.settings.count_in {
+            self.begin_count_in(now, metronome::CountInAction::Track { from_start });
+        } else {
+            self.play_track_now(now, from_start);
+        }
+    }
+
+    /// Starts the track now, without any count-in.
+    pub(super) fn play_track_now(&mut self, now: f64, from_start: bool) {
+        let Some(song) = self.current_song() else { return };
+        if !self.ensure_player(now) {
+            return;
+        }
+        self.load_track_for(song.id);
+        if let Some(p) = &self.player {
+            if from_start {
+                p.seek(0.0);
+            }
+            p.set_playing(true);
+        }
+    }
+
     /// A song was opened: its backing track, the pad's key, MIDI messages.
     pub(super) fn on_song_opened(&mut self, id: u64, now: f64) {
         self.sheet.half = false;
+        self.cancel_count_in(now);
         let Some(song) = self.lib.song(id).cloned() else { return };
         let track = Self::track_of(&song);
         match (&track, self.player.is_some()) {
             (Some(_), _) if self.s().track_autoplay && now > 0.0 => {
-                if self.ensure_player(now) {
-                    self.load_track_for(id);
-                    if let Some(p) = &self.player {
-                        p.set_playing(true);
-                    }
-                }
+                self.start_track(now, true);
             }
             (Some(_), true) => self.load_track_for(id),
             (None, true) => {
@@ -1022,7 +1047,12 @@ impl PalcoApp {
             // name and time, with a bar to jump
             let tx = rect.left() + 88.0;
             let tw = rect.right() - 16.0 - tx;
-            let t = format!("{} / {}", song::format_duration(pos as u32), if total > 0.0 { song::format_duration(total as u32) } else { "–".into() });
+            let counting = self.count_in.as_ref().is_some_and(|c| matches!(c.action, metronome::CountInAction::Track { .. }));
+            let t = if counting {
+                tr("A contar…").to_string()
+            } else {
+                format!("{} / {}", song::format_duration(pos as u32), if total > 0.0 { song::format_duration(total as u32) } else { "–".into() })
+            };
             let time = p.text(pos2(rect.right() - 16.0, rect.top() + 6.0), Align2::RIGHT_TOP, t, FontId::proportional(12.0), Color32::from_gray(190));
             // a long name ends in "…" before the time instead of running over it
             let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(12.5), Color32::WHITE);
@@ -1046,18 +1076,23 @@ impl PalcoApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         if toggle || restart || seek.is_some() {
-            if !self.ensure_player(now) {
-                return;
-            }
-            self.load_track_for(song.id);
-            if let Some(p) = &self.player {
-                if restart {
-                    p.seek(0.0);
-                    p.set_playing(true);
-                } else if let Some(t) = seek {
+            if toggle && self.count_in.is_some() {
+                self.cancel_count_in(now);
+            } else if toggle && playing {
+                if let Some(p) = &self.player {
+                    p.set_playing(false);
+                }
+            } else if toggle {
+                self.start_track(now, false);
+            } else if restart {
+                self.start_track(now, true);
+            } else if let Some(t) = seek {
+                if !self.ensure_player(now) {
+                    return;
+                }
+                self.load_track_for(song.id);
+                if let Some(p) = &self.player {
                     p.seek(t);
-                } else {
-                    p.set_playing(!playing);
                 }
             }
         }
