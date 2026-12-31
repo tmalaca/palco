@@ -135,7 +135,7 @@ impl PalcoApp {
         let favs: Vec<(u64, Meta)> = self.sorted_ids().into_iter().filter(|a| a.2).map(|a| (a.0, a.1)).collect();
         let mut open = None;
         for (id, m) in &favs {
-            if song_row(ui, &m.title, &m.artist, m.key.as_deref(), true, self.current == Some(*id), None).clicked() {
+            if song_row(ui, &m.title, &m.artist, m.tone(), true, self.current == Some(*id), None).clicked() {
                 open = Some(*id);
             }
         }
@@ -151,7 +151,7 @@ impl PalcoApp {
         let mut by_key: std::collections::BTreeMap<String, Vec<(u64, String)>> = Default::default();
         for s in &self.lib.songs {
             let m = self.meta_of(s);
-            by_key.entry(m.key.unwrap_or_else(|| "—".into())).or_default().push((s.id, m.title));
+            by_key.entry(m.tone().unwrap_or("—").to_string()).or_default().push((s.id, m.title));
         }
         let mut open = None;
         for (k, list) in by_key {

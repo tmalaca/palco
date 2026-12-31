@@ -400,7 +400,7 @@ impl PalcoApp {
                 if self.s().show_next_song && rx - x > 300.0 {
                     let next = self.next_in_set().map(|s| {
                         let m = self.meta_of(s);
-                        let key = m.key.as_deref().map(|k| song::transpose_key(k, self.shown_transpose(s), self.lib.settings.enharmonic));
+                        let key = m.tone().map(|k| song::transpose_key(k, self.shown_transpose(s), self.lib.settings.enharmonic));
                         match key {
                             Some(k) => format!("{} ({k})", m.title),
                             None => m.title,

@@ -551,7 +551,7 @@ impl PalcoApp {
             let on = self.player.as_ref().map(|p| p.pad_on()).unwrap_or(false);
             let key = self
                 .current_song()
-                .and_then(|s| song::parse(&s.text).meta.key.map(|k| song::transpose_key(&k, self.song_transpose(&s), self.lib.settings.enharmonic)))
+                .and_then(|s| song::parse(&s.text).meta.tone().map(|k| song::transpose_key(k, self.song_transpose(&s), self.lib.settings.enharmonic)))
                 .unwrap_or_else(|| "G".into());
             ui.horizontal_wrapped(|ui| {
                 if primary_button(ui, if on { tr("■ Parar pad") } else { tr("▶ Pad") }, if on { SECONDARY } else { APP_COLOR }) && self.ensure_player(now) {

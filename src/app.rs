@@ -28,6 +28,7 @@ mod midi;
 mod nets;
 mod panels;
 mod pcsync;
+mod pedals;
 mod present;
 mod printing;
 mod saving;
@@ -36,6 +37,7 @@ mod songs;
 mod stage;
 #[cfg(feature = "studio")]
 mod studio;
+mod tempopick;
 mod tools;
 mod trackloop;
 mod turning;
@@ -210,6 +212,8 @@ pub struct PalcoApp {
     editor_hist: history::History<String>,
     /// where the box of keys opened from the song's header is
     key_pick: Option<egui::Pos2>,
+    /// and the one of the tempo
+    tempo_pick: Option<tempopick::TempoPick>,
     /// song in the editor: id, uid and its text when editing began (none: a new song)
     editor_song: Option<(u64, String, String)>,
     import_text: String,
@@ -357,6 +361,7 @@ pub struct PalcoApp {
     /// where attached files are kept
     files_dir: Option<PathBuf>,
     pub(crate) conn: connect::ConnState,
+    pub(crate) pedal: pedals::PedalPage,
     pub(crate) sync: pcsync::SyncState,
     pub(crate) present: present::PresentState,
     pub(crate) tools: tools::ToolsState,
@@ -516,7 +521,7 @@ impl PalcoApp {
         match self.s().sort_by {
             SortBy::Title => v.sort_by_cached_key(|a| self.lib.sort_title(&a.1.title)),
             SortBy::Artist => v.sort_by_cached_key(|a| (crate::concert::fold(&a.1.artist), self.lib.sort_title(&a.1.title))),
-            SortBy::Key => v.sort_by_cached_key(|a| (a.1.key.clone().unwrap_or_default(), self.lib.sort_title(&a.1.title))),
+            SortBy::Key => v.sort_by_cached_key(|a| (a.1.tone().unwrap_or_default().to_string(), self.lib.sort_title(&a.1.title))),
         }
         v
     }
@@ -612,7 +617,7 @@ impl PalcoApp {
 
     fn chord_opts(&self, song: &Song, meta: &Meta) -> ChordOpts {
         let (shift, _) = self.display_shift(song, meta);
-        let key = meta.key.as_deref().and_then(song::key_root);
+        let key = meta.tone().and_then(song::key_root);
         let flats = match self.s().enharmonic {
             Enharmonic::Flat => Some(true),
             Enharmonic::Sharp => Some(false),
@@ -846,6 +851,7 @@ impl eframe::App for PalcoApp {
         self.tone_tick(ctx, now);
         self.web_tick(ctx, now);
         self.key_popup(ctx);
+        self.tempo_popup(ctx, now);
         self.language_question(ctx);
         self.save_if_dirty(ctx, now);
         self.handle_screenshot(ctx);

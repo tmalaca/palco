@@ -79,7 +79,8 @@ pub(crate) struct ConnState {
     #[cfg(test)]
     pub midi_sent: Vec<Vec<u8>>,
     pub midi_devices: Vec<String>,
-    pub midi_learn: u8, // 0 no, 1 next, 2 previous
+    /// the action waiting for its note or controller
+    pub midi_learn: crate::pedal::Action,
     pub midi_last: String,
     /// that a song has MIDI messages which are not sent was already said
     pub(super) midi_told: bool,

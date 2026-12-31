@@ -329,7 +329,7 @@ impl PalcoApp {
                             if let Some(song) = self.current_song() {
                                 let m = song::parse(&song.text).meta;
                                 heading(ui, tr("Continuar"));
-                                if song_row(ui, &m.title, &m.artist, m.key.as_deref(), song.favorite, false, None).clicked() {
+                                if song_row(ui, &m.title, &m.artist, m.tone(), song.favorite, false, None).clicked() {
                                     self.desk.mode = Mode::Read;
                                 }
                                 ui.add_space(6.);
@@ -376,7 +376,7 @@ impl PalcoApp {
                             for id in ids {
                                 let Some(s) = self.lib.song(id) else { continue };
                                 let m = song::parse(&s.text).meta;
-                                if song_row(ui, &m.title, &m.artist, m.key.as_deref(), s.favorite, false, None).clicked() {
+                                if song_row(ui, &m.title, &m.artist, m.tone(), s.favorite, false, None).clicked() {
                                     self.pause_set();
                                     self.open_song(id, now);
                                 }

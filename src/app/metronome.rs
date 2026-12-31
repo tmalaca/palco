@@ -103,6 +103,17 @@ impl PalcoApp {
         self.metro.epoch += 1;
     }
 
+    /// One more tap on the beat: the tempo is the mean of the last ones.
+    pub(super) fn tap_tempo(&mut self, now: f64) {
+        self.metro.taps.retain(|t| now - *t < 2.5);
+        self.metro.taps.push(now);
+        let n = self.metro.taps.len();
+        let time = now - self.metro.taps[0];
+        if n >= 2 && time > 0.0 {
+            self.metro.bpm = ((60.0 * (n - 1) as f64 / time) as f32).round().clamp(self.s().min_bpm, self.s().max_bpm);
+        }
+    }
+
     /// A song was opened: its tempo and time. A running metronome takes them too, from the
     /// first beat; without a tempo in the song it goes on as it was.
     pub(super) fn metronome_for(&mut self, meta: &Meta, now: f64) {

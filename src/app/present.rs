@@ -387,17 +387,15 @@ impl PalcoApp {
                             step = 1;
                         }
                     });
-                    ctx.input(|i| {
-                        if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::Space) || i.key_pressed(Key::PageDown) {
-                            step = 1;
+                    // a key held down moves one slide only
+                    for k in pedals::pressed(ctx) {
+                        match k {
+                            Key::ArrowRight | Key::Space | Key::PageDown => step = 1,
+                            Key::ArrowLeft | Key::PageUp => step = -1,
+                            Key::Escape => ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)),
+                            _ => {}
                         }
-                        if i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::PageUp) {
-                            step = -1;
-                        }
-                        if i.key_pressed(Key::Escape) {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                        }
-                    });
+                    }
                     if ctx.input(|i| i.viewport().close_requested()) {
                         closed = true;
                     }

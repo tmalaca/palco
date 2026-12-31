@@ -35,7 +35,7 @@ impl Library {
             if !a.is_empty() && a != PLACEHOLDER_ARTIST {
                 artists.entry((fold(a), a.to_lowercase())).or_insert_with(|| (a.to_string(), 0)).1 += 1;
             }
-            if let Some(k) = m.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+            if let Some(k) = m.tone().map(str::trim).filter(|k| !k.is_empty()) {
                 *keys.entry(k.to_string()).or_default() += 1;
             }
             if m.tags.is_empty() {

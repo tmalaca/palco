@@ -36,8 +36,9 @@ impl PalcoApp {
             ctx.memory_mut(|m| m.close_popup());
         } else if self.notice.is_some() {
             self.notice = None;
-        } else if self.key_pick.is_some() {
+        } else if self.header_box() {
             self.key_pick = None;
+            self.tempo_pick = None;
         } else if self.view_menu.is_some() || self.zoom_menu.is_some() {
             self.view_menu = None;
             self.zoom_menu = None;
@@ -95,6 +96,9 @@ impl PalcoApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
             }
         }
+        if self.pedal_page_keys(ctx, now) {
+            return;
+        }
         if ctx.wants_keyboard_input() || self.panel.is_some() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) && self.keep_draft(now) {
                 self.panel = None;
@@ -102,19 +106,17 @@ impl PalcoApp {
             return;
         }
         let page = self.view_h * self.s().scroll_percentage;
-        let (down, up, next, prev, home, end, m, a, esc) = ctx.input(|i| {
-            (
-                i.key_pressed(Key::PageDown) || i.key_pressed(Key::Space) || i.key_pressed(Key::ArrowDown),
-                i.key_pressed(Key::PageUp) || i.key_pressed(Key::ArrowUp),
-                i.key_pressed(Key::ArrowRight),
-                i.key_pressed(Key::ArrowLeft),
-                i.key_pressed(Key::Home),
-                i.key_pressed(Key::End),
-                i.key_pressed(Key::M),
-                i.key_pressed(Key::A),
-                i.key_pressed(Key::Escape),
-            )
-        });
+        let mut fresh = pedals::pressed(ctx);
+        // the keys the person gave to the pedal do that, instead of what they did
+        for (key, action) in self.pedal_keys(&fresh) {
+            fresh.retain(|k| *k != key);
+            self.pedal_do(action, now);
+        }
+        let hit = |k: Key| fresh.contains(&k);
+        let down = hit(Key::PageDown) || hit(Key::Space) || hit(Key::ArrowDown);
+        let up = hit(Key::PageUp) || hit(Key::ArrowUp);
+        let (next, prev, home, end) = (hit(Key::ArrowRight), hit(Key::ArrowLeft), hit(Key::Home), hit(Key::End));
+        let (m, a, esc) = (hit(Key::M), hit(Key::A), hit(Key::Escape));
         if self.page_mode_on() {
             // pedals and keys turn pages; past the ends they change song
             if down || next {

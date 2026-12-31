@@ -10,6 +10,7 @@ impl PalcoApp {
         }
         let resp = ui.interact(key.expand(8.0), Id::new("song-key"), Sense::click()).on_hover_text(tr("Mudar o tom")).on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.clicked() {
+            self.tempo_pick = None;
             self.key_pick = if self.key_pick.is_some() { None } else { Some(pos2(key.right(), key.bottom() + 6.0)) };
         }
     }

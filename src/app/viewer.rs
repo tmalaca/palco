@@ -14,6 +14,8 @@ pub(super) struct SongLayout {
     pub(super) diagrams: Vec<(Rect, String)>,
     /// where the key is written in the header (touch it to change it)
     pub(super) key_rect: Option<Rect>,
+    /// and the tempo, or the place to set it
+    pub(super) tempo_rect: Option<Rect>,
     /// top of every line (where a page may be cut)
     pub(super) rows: Vec<f32>,
     /// where every blank line (a break between stanzas) starts
@@ -28,7 +30,7 @@ const COLUMN_GAP: f32 = 40.0;
 impl PalcoApp {
     /// Swipe left/right on the page to go to the next/previous song.
     pub(super) fn swipe(&mut self, ctx: &egui::Context, page: Rect, now: f64) {
-        if self.drawing || self.songs_open || self.panel.is_some() || self.key_pick.is_some() {
+        if self.drawing || self.songs_open || self.panel.is_some() || self.header_box() {
             self.swipe_origin = None;
             return;
         }
@@ -137,7 +139,7 @@ impl PalcoApp {
                 let (content_w, mul) = as_page.unwrap_or(((avail - margin * 2.0).min(900.0), 1.0));
                 let left = ui.max_rect().left() + (avail - content_w) / 2.0;
                 let top = ui.max_rect().top();
-                let SongLayout { ops, height, sections, diagrams, key_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, mul);
+                let SongLayout { ops, height, sections, diagrams, key_rect, tempo_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, mul);
                 let sense = if self.drawing { Sense::click_and_drag() } else { Sense::click() };
                 // the pen writes down to the end of the screen, below the last line too
                 let least = if self.drawing { ui.clip_rect().height() } else { 0.0 };
@@ -168,8 +170,11 @@ impl PalcoApp {
                 if let Some(r) = key_rect {
                     self.key_hotspot(ui, r.translate(vec2(left, top)));
                 }
+                if let Some(r) = tempo_rect {
+                    self.tempo_hotspot(ui, r.translate(vec2(left, top)));
+                }
                 // the touch that closes the box of keys does nothing else
-                if resp.clicked() && !self.drawing && self.key_pick.is_none() {
+                if resp.clicked() && !self.drawing && !self.header_box() {
                     if let Some(p) = resp.interact_pointer_pos() {
                         let ly = p.y - origin.y;
                         let hit = sections.iter().position(|(_, y0, y1)| ly >= *y0 && ly <= *y1);
@@ -320,6 +325,7 @@ impl PalcoApp {
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let inst = self.s().diagram_instrument;
         let mut key_spot = None;
+        let mut tempo_spot = None;
         // the page, and beside it the one leaving or the one the finger is pulling in
         let w = full.width();
         let mut draws: Vec<(usize, f32, f32)> = Vec::new();
@@ -362,9 +368,9 @@ impl PalcoApp {
                     }
                 }
                 // (only on a page at rest: it must not be touched on its way)
-                if let Some(r) = l.key_rect.filter(|r| dx == 0.0 && r.top() >= col.y0 - 1.0 && r.top() < col.y1) {
-                    key_spot = Some(r.translate(off));
-                }
+                let still = |r: &Rect| dx == 0.0 && r.top() >= col.y0 - 1.0 && r.top() < col.y1;
+                key_spot = key_spot.or(l.key_rect.filter(still).map(|r| r.translate(off)));
+                tempo_spot = tempo_spot.or(l.tempo_rect.filter(still).map(|r| r.translate(off)));
                 self.paint_strokes(&clip, song, pos2(off.x, off.y));
                 if k > 0 {
                     let lx = cx - gap / 2.0;
@@ -390,8 +396,11 @@ impl PalcoApp {
         if let Some(r) = key_spot {
             self.key_hotspot(ui, r);
         }
+        if let Some(r) = tempo_spot {
+            self.tempo_hotspot(ui, r);
+        }
         // taps: left third back, right third forward, middle full screen
-        if resp.clicked() && self.key_pick.is_none() {
+        if resp.clicked() && !self.header_box() {
             if let Some(p) = resp.interact_pointer_pos() {
                 let rel = (p.x - full.left()) / full.width().max(1.0);
                 if rel < 0.3 {
@@ -488,6 +497,8 @@ impl PalcoApp {
         let title_w = if right.is_empty() { width } else { (width - right_w - 24.0).max(width * 0.45) };
         let mut right_bottom = y + 4.0;
         let mut key_rect = None;
+        let mut tempo_rect = None;
+        let has_tempo = s.show_metadata && (m.tempo.is_some() || m.time.is_some());
         for (i, line) in right.iter().enumerate() {
             // written smaller when it would run into the title
             let mut f = meta_f(i);
@@ -501,8 +512,12 @@ impl PalcoApp {
                 key_rect = Some(Rect::from_min_size(at, vec2(w, h)));
                 ops.push(Op::Rect { rect: Rect::from_min_size(pos2(at.x, at.y + h), vec2(w, 1.5)), color: label_col });
             }
+            if has_tempo && i + 1 == right.len() {
+                tempo_rect = Some(Rect::from_min_size(at, vec2(w, ui.fonts(|fs| fs.row_height(&f)))));
+            }
             ops.push(Op::Text { pos: at, text: line.clone(), font: f, color: if is_key { label_col } else { sub_col }, bold: is_key, italic: false });
         }
+        let said_bottom = right_bottom;
         let row = |size: f32| ui.fonts(|fs| fs.row_height(&plain(size)));
         let height = |t: &str, size: f32| ui.fonts(|fs| fs.layout(t.to_string(), plain(size), text_col, title_w)).size().y;
         let lay = |size: f32| ui.fonts(|fs| fs.layout(m.title.clone(), title(size * sc), text_col, title_w));
@@ -531,7 +546,29 @@ impl PalcoApp {
             ops.push(Op::Galley { pos: pos2(0.0, y - spare), galley: g, color: sub_col, bold: false });
             y += h;
         }
-        y = y.max(right_bottom);
+        // What the song does not say goes in the room that is left beside its name, and never
+        // makes the header taller: the words below stay where they are.
+        if s.show_metadata {
+            let guess = m.guess.as_deref().map(|k| {
+                let k = song::transpose_key(k, shift + if s.capo_modulates_down { capo_used } else { -capo_used }, s.enharmonic);
+                crate::tf!("Tom provável: {k}", k = if s.chord_style == song::ChordStyle::Solfege { song::solfege(&k) } else { k })
+            });
+            let no_tempo = (!has_tempo && !self.performance()).then(|| tr("Definir BPM").to_string());
+            let names = ops.iter().filter_map(|o| if let Op::Galley { galley, .. } = o { Some(galley.size().x) } else { None }).fold(0.0, f32::max);
+            for (line, spot) in [(guess, &mut key_rect), (no_tempo, &mut tempo_rect)] {
+                let Some(line) = line else { continue };
+                let f = FontId::new(16.0 * sc, fam.clone());
+                let (w, h) = (measure(&line, &f), ui.fonts(|fs| fs.row_height(&f)));
+                if spot.is_some() || right_bottom + h > y || names + 24.0 + w > width {
+                    continue;
+                }
+                let at = pos2(width - w, right_bottom);
+                *spot = Some(Rect::from_min_size(at, vec2(w, h)));
+                ops.push(Op::Text { pos: at, text: line, font: f, color: sub_col, bold: false, italic: false });
+                right_bottom += h + 4.0;
+            }
+        }
+        y = y.max(said_bottom);
         y += 10.0;
         y += 14.0;
         if s.show_notes && !song.notes.trim().is_empty() {
@@ -808,7 +845,7 @@ impl PalcoApp {
             last.2 = y;
         }
         close_tint(&mut ops, &mut tint, y);
-        SongLayout { ops, height: y + 20.0, sections, diagrams, key_rect, rows: rows_y, breaks, torn }
+        SongLayout { ops, height: y + 20.0, sections, diagrams, key_rect, tempo_rect, rows: rows_y, breaks, torn }
     }
 
     // ------------------------------------------------------------ songs menu

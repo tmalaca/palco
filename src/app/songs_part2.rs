@@ -153,7 +153,7 @@ impl PalcoApp {
             let m = song::parse(&s.text).meta;
             // key as played in this set (its own key, else the song's transposition)
             let shift = set.keys.get(&id).copied().unwrap_or(s.transpose);
-            let key = m.key.as_deref().map(|k| song::transpose_key(k, shift, lib.settings.enharmonic));
+            let key = m.tone().map(|k| song::transpose_key(k, shift, lib.settings.enharmonic));
             Some(Row { title: m.title, sub: m.artist, key, fav: s.favorite, selected, number })
         };
         ui.painter().rect_filled(ui.available_rect_before_wrap(), CornerRadius::ZERO, LIST_ROW);

@@ -296,7 +296,7 @@ fn pedals_are_learned_and_turn_the_pages() {
     }
     assert_ne!(d.a().current, first);
     // one pedal does one thing
-    d.a().conn.midi_learn = 2;
+    d.a().conn.midi_learn = crate::pedal::Action::Prev;
     d.a().on_midi(&[0xB0, 64, 127], 90.0);
     assert_eq!((d.a().lib.settings.midi_next, d.a().lib.settings.midi_prev), (None, Some(192)));
 }

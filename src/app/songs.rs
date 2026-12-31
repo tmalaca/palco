@@ -314,7 +314,7 @@ impl PalcoApp {
             .into_iter()
             .filter(|(id, m, _)| match filter {
                 Some(LibFilter::Artist(a)) => m.artist.trim().to_lowercase() == a.to_lowercase(),
-                Some(LibFilter::Key(k)) => m.key.as_deref().map(str::trim) == Some(k.as_str()),
+                Some(LibFilter::Key(k)) => m.tone().map(str::trim) == Some(k.as_str()),
                 Some(LibFilter::Tag(t)) => m.tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()),
                 Some(LibFilter::NoTags) => m.tags.is_empty(),
                 Some(LibFilter::Stars(n)) => rating(*id) >= *n,
@@ -392,7 +392,7 @@ impl PalcoApp {
                     }
                 }
                 let sel = self.current == Some(*id);
-                let resp = song_row(ui, &m.title, &m.artist, m.key.as_deref(), *fav, sel, None);
+                let resp = song_row(ui, &m.title, &m.artist, m.tone(), *fav, sel, None);
                 if resp.clicked() {
                     open = Some(*id);
                 }

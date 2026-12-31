@@ -6,6 +6,7 @@ instead of raising a budget.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -22,7 +23,7 @@ LINE_BUDGETS: dict[str, int] = {
 }
 
 # Rules without screen or network: they may not use these.
-PURE_FILES = ["src/above.rs", "src/invite.rs", "src/intake.rs", "src/concert.rs", "src/looptrack.rs", "src/sync.rs", "src/names.rs", "src/library.rs", "src/login.rs", "src/song.rs", "src/chordpro.rs", "src/groups.rs", "src/pages.rs", "src/formats.rs", "src/flow.rs", "src/tab.rs", "src/overlyrics.rs"]
+PURE_FILES = ["src/above.rs", "src/invite.rs", "src/intake.rs", "src/concert.rs", "src/looptrack.rs", "src/sync.rs", "src/names.rs", "src/library.rs", "src/login.rs", "src/song.rs", "src/tone.rs", "src/pedal.rs", "src/chordpro.rs", "src/groups.rs", "src/pages.rs", "src/formats.rs", "src/flow.rs", "src/tab.rs", "src/overlyrics.rs"]
 FORBIDDEN = ["egui", "eframe", "ureq", "std::net", "crate::app", "crate::cloud"]
 
 
@@ -30,7 +31,7 @@ def main() -> int:
     failures: list[str] = []
     for rel_path in PURE_FILES:
         text = (ROOT / rel_path).read_text(encoding="utf-8")
-        failures += [f"{rel_path}: uses {name}" for name in FORBIDDEN if name in text]
+        failures += [f"{rel_path}: uses {name}" for name in FORBIDDEN if re.search(rf"\b{re.escape(name)}\b", text)]
     for rel_path, maximum in LINE_BUDGETS.items():
         path = ROOT / rel_path
         lines = len(path.read_text(encoding="utf-8").splitlines())

@@ -37,7 +37,8 @@ impl PalcoApp {
                     continue;
                 }
                 let m = self.meta_of(song);
-                rows.push((i, id, m.title, m.artist, m.key));
+                let key = m.tone().map(String::from);
+                rows.push((i, id, m.title, m.artist, key));
             }
         }
         let screen = safe_rect(ctx);

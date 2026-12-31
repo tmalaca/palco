@@ -141,7 +141,7 @@ fn a_midi_pedal_does_nothing_at_home_but_can_still_be_learned() {
     let mut h = app();
     let a = h.state_mut();
     let press = [0x90, 60, 100];
-    a.conn.midi_learn = 1;
+    a.conn.midi_learn = crate::pedal::Action::Next;
     a.go_home();
     a.on_midi(&press, 0.);
     assert!(a.lib.settings.midi_next.is_some());

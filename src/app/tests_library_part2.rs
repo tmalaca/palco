@@ -489,7 +489,7 @@ fn the_next_song_named_is_the_one_that_opens() {
         (h, ids)
     };
     let (mut h, ids) = start(1);
-    assert!(sees(&h, &next("Tres")), "{:?}", texts(&h));
+    assert!(sees(&h, &next("Tres (C)")), "{:?}", texts(&h));
     h.state_mut().lib.settings.stage_mode = true;
     h.run_steps(3);
     assert!(sees(&h, &crate::tf!("A seguir: {t} (próxima música)", t = "Tres")), "{:?}", texts(&h));
@@ -497,7 +497,7 @@ fn the_next_song_named_is_the_one_that_opens() {
     h.run_steps(3);
     tap(&mut h, "›");
     assert_eq!(h.state().current, Some(ids[2]));
-    assert!(sees(&h, &next("Quatro")));
+    assert!(sees(&h, &next("Quatro (C)")));
     // the first one gone: nothing comes before it
     let (mut h, ids) = start(0);
     tap(&mut h, "‹");

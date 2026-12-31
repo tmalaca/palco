@@ -2,6 +2,7 @@
 //! "MIDI:" lines, sent only when the person allows it, and the pedals that turn pages.
 
 use super::*;
+use crate::pedal::{assign, Action};
 #[cfg(not(target_os = "android"))]
 use std::sync::mpsc::channel;
 
@@ -99,86 +100,8 @@ pub fn midi_trigger(msg: &[u8]) -> Option<u8> {
     }
 }
 
-fn trigger_name(t: u8) -> String {
+pub(super) fn trigger_name(t: u8) -> String {
     if t >= 128 { crate::tf!("controlador {}", t - 128) } else { crate::tf!("nota {t}") }
-}
-
-/// What a learned pedal can do on stage or in a rehearsal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
-    Next,
-    Prev,
-    Play,
-    Metro,
-    Loop,
-    NextSong,
-    PrevSong,
-}
-
-impl Action {
-    const ALL: [Action; 7] = [Action::Next, Action::Prev, Action::Play, Action::Metro, Action::Loop, Action::NextSong, Action::PrevSong];
-
-    fn code(self) -> u8 {
-        match self {
-            Action::Next => 1,
-            Action::Prev => 2,
-            Action::Play => 3,
-            Action::Metro => 4,
-            Action::Loop => 5,
-            Action::NextSong => 6,
-            Action::PrevSong => 7,
-        }
-    }
-
-    fn from_code(c: u8) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.code() == c)
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Action::Next => "Avançar",
-            Action::Prev => "Recuar",
-            Action::Play => "Tocar / pausar a faixa",
-            Action::Metro => "Ligar / desligar metrónomo",
-            Action::Loop => "Loop A–B (marcar A, B ou limpar)",
-            Action::NextSong => "Música seguinte",
-            Action::PrevSong => "Música anterior",
-        }
-    }
-
-    fn trigger(self, s: &crate::library::Settings) -> Option<u8> {
-        match self {
-            Action::Next => s.midi_next,
-            Action::Prev => s.midi_prev,
-            Action::Play => s.midi_play,
-            Action::Metro => s.midi_metro,
-            Action::Loop => s.midi_loop,
-            Action::NextSong => s.midi_next_song,
-            Action::PrevSong => s.midi_prev_song,
-        }
-    }
-
-    fn set(self, s: &mut crate::library::Settings, t: Option<u8>) {
-        match self {
-            Action::Next => s.midi_next = t,
-            Action::Prev => s.midi_prev = t,
-            Action::Play => s.midi_play = t,
-            Action::Metro => s.midi_metro = t,
-            Action::Loop => s.midi_loop = t,
-            Action::NextSong => s.midi_next_song = t,
-            Action::PrevSong => s.midi_prev_song = t,
-        }
-    }
-}
-
-/// One pedal does one thing: the same note or controller is taken from the others.
-fn assign(s: &mut crate::library::Settings, action: Action, t: u8) {
-    for a in Action::ALL {
-        if a != action && a.trigger(s) == Some(t) {
-            a.set(s, None);
-        }
-    }
-    action.set(s, Some(t));
 }
 
 /// Messages of a song that opened before the instruments did: on Android they open one by
@@ -362,23 +285,23 @@ impl PalcoApp {
     pub(super) fn on_midi(&mut self, msg: &[u8], now: f64) {
         let Some(t) = midi_trigger(msg) else { return };
         self.conn.midi_last = trigger_name(t);
-        if let Some(action) = Action::from_code(self.conn.midi_learn) {
+        let action = std::mem::take(&mut self.conn.midi_learn);
+        if action != Action::Nothing {
             assign(&mut self.lib.settings, action, t);
-            self.conn.midi_learn = 0;
+            self.pedal_page_midi(action, now);
             self.dirty = true;
             self.toast(format!("{}: {}", tr(action.label()), trigger_name(t)), now);
             return;
         }
+        let Some(action) = Action::ALL.into_iter().find(|a| a.trigger(&self.lib.settings) == Some(t)) else { return };
         // The song behind the home screen is not being read.
-        if self.desk.mode == desk::Mode::Home {
-            return;
-        }
-        if let Some(action) = Action::ALL.into_iter().find(|a| a.trigger(&self.lib.settings) == Some(t)) {
-            self.midi_action(action, now);
+        if !self.pedal_page_midi(action, now) && self.desk.mode != desk::Mode::Home {
+            self.pedal_do(action, now);
         }
     }
 
-    fn midi_action(&mut self, action: Action, now: f64) {
+    /// What a switch of a pedal does, told by a key or by MIDI.
+    pub(super) fn pedal_do(&mut self, action: Action, now: f64) {
         match action {
             Action::Next => self.turn_or_scroll(1, now),
             Action::Prev => self.turn_or_scroll(-1, now),
@@ -387,6 +310,15 @@ impl PalcoApp {
             Action::Loop => self.toggle_track_loop(now),
             Action::NextSong => self.step_song(1, now),
             Action::PrevSong => self.step_song(-1, now),
+            // a part being repeated is not left by a slip of the foot
+            Action::Start if self.holding_section() => {}
+            Action::Start => {
+                self.page = 0;
+                self.glide_to(0.0);
+            }
+            Action::Scroll => self.toggle_autoscroll(now),
+            Action::FullScreen => self.full_screen = !self.full_screen,
+            Action::Nothing => {}
         }
     }
 
@@ -431,18 +363,17 @@ impl PalcoApp {
         card(ui, |ui| {
             for action in Action::ALL {
                 let label = tr(action.label());
-                let which = action.code();
                 let val = action.trigger(&self.lib.settings);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("{label}: {}", val.map(trigger_name).unwrap_or_else(|| "—".into())));
-                    let learning = self.conn.midi_learn == which;
+                    let learning = self.conn.midi_learn == action;
                     if ui.button(if learning { tr("Carregue no pedal ou tecla…") } else { tr("Aprender") }).clicked() {
-                        self.conn.midi_learn = if learning { 0 } else { which };
+                        self.conn.midi_learn = if learning { Action::Nothing } else { action };
                     }
                     if val.is_some() && ui.button(tr("Limpar")).clicked() {
-                        action.set(&mut self.lib.settings, None);
+                        action.set_trigger(&mut self.lib.settings, None);
                         if learning {
-                            self.conn.midi_learn = 0;
+                            self.conn.midi_learn = Action::Nothing;
                         }
                         self.dirty = true;
                     }
@@ -645,14 +576,14 @@ mod tests {
         a.desk.mode = desk::Mode::Read;
         let press = [0x90, 60, 100];
         // Metro: learn and toggle
-        a.conn.midi_learn = Action::Metro.code();
+        a.conn.midi_learn = Action::Metro;
         a.on_midi(&press, 1.0);
         assert_eq!(a.lib.settings.midi_metro, Some(60));
         let before = a.metro.running;
         a.on_midi(&press, 2.0);
         assert_ne!(a.metro.running, before);
         // one pedal does one thing: learning NextSong takes the note from Metro
-        a.conn.midi_learn = Action::NextSong.code();
+        a.conn.midi_learn = Action::NextSong;
         a.on_midi(&press, 3.0);
         assert_eq!((a.lib.settings.midi_metro, a.lib.settings.midi_next_song), (None, Some(60)));
         // NextSong moves within the set on stage

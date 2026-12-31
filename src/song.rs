@@ -95,7 +95,10 @@ pub struct PenStroke {
 pub struct Meta {
     pub title: String,
     pub artist: String,
+    /// the key the chart states
     pub key: Option<String>,
+    /// the key its chords point to, when it states none that can be read
+    pub guess: Option<String>,
     pub tempo: Option<f32>,
     pub time: Option<(u32, u32)>,
     pub capo: Option<i32>,
@@ -103,6 +106,14 @@ pub struct Meta {
     /// Labels from a "Keywords:" / "Tags:" line (SongbookPro tags, MobileSheets genres).
     pub tags: Vec<String>,
     pub extra: Vec<(String, String)>,
+}
+
+impl Meta {
+    /// The key to show and to play in. What leaves the app says only `key`: a guess is
+    /// not written down as if the chart had said it.
+    pub fn tone(&self) -> Option<&str> {
+        self.guess.as_deref().or(self.key.as_deref())
+    }
 }
 
 #[derive(Clone, Default, Debug)]
@@ -496,6 +507,9 @@ pub fn parse(text: &str) -> Parsed {
     if meta.title.is_empty() {
         meta.title = tr("Sem título").into();
     }
+    if meta.key.as_deref().and_then(key_root).is_none() {
+        meta.guess = crate::tone::find(&blocks);
+    }
     Parsed { meta, blocks }
 }
 
@@ -855,7 +869,7 @@ pub fn key_root(key: &str) -> Option<(i32, bool)> {
 /// Rewrite every chord of the text (and the Key: line) by `shift` semitones.
 pub fn transpose_text(text: &str, shift: i32, pref: Enharmonic) -> String {
     let parsed = parse(text);
-    let flats = parsed.meta.key.as_deref().and_then(key_root).map(|(r, m)| match pref {
+    let flats = parsed.meta.tone().and_then(key_root).map(|(r, m)| match pref {
         Enharmonic::Flat => true,
         Enharmonic::Sharp => false,
         Enharmonic::Auto => key_uses_flats(r + shift, m),

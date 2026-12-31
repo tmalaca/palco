@@ -134,6 +134,7 @@ impl PalcoApp {
             editor_above: Default::default(),
             editor_hist: Default::default(),
             key_pick: None,
+            tempo_pick: None,
             editor_song: None,
             import_text: String::new(),
             words_new: Default::default(),
@@ -206,6 +207,7 @@ impl PalcoApp {
             battery_at: None,
             files_dir: if shot { Some(std::env::temp_dir().join("palco-shot-anexos")) } else { launch.data_dir.clone().map(|d| d.join("anexos")) },
             conn: Default::default(),
+            pedal: Default::default(),
             sync: Default::default(),
             pending_restore: None,
             ask_language: false,
@@ -527,6 +529,7 @@ impl PalcoApp {
                 }
             }
             Some("keypick") if shot => app.key_pick = Some(pos2(380.0, 200.0)),
+            Some("tempopick") if shot => app.open_tempo(pos2(380.0, 200.0)),
             Some("importsets") if shot => {
                 let from = app.lib.sets.len();
                 let songs: Vec<u64> = app.lib.songs.iter().map(|s| s.id).collect();

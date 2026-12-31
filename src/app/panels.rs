@@ -75,7 +75,7 @@ impl PalcoApp {
             Panel::Usage => self.usage_panel(ui, now),
             Panel::Profiles => self.profiles_panel(ui, now),
             Panel::Playback => self.playback_panel(ui, now),
-            Panel::Pedals => self.pedals_panel(ui),
+            Panel::Pedals => self.pedals_panel(ui, now),
             Panel::Utilities => self.utilities_panel(ui, now),
             Panel::Style => self.style_panel(ui),
             Panel::Annotations => self.annotations_panel(ui),
@@ -201,15 +201,7 @@ impl PalcoApp {
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.add(egui::Button::new(tr("Marcar o ritmo")).min_size(vec2(130.0, 40.0))).clicked() {
-                    self.metro.taps.retain(|t| now - *t < 2.5);
-                    self.metro.taps.push(now);
-                    let n = self.metro.taps.len();
-                    if n >= 2 {
-                        let avg = (self.metro.taps[n - 1] - self.metro.taps[0]) / (n - 1) as f64;
-                        if avg > 0.0 {
-                            self.metro.bpm = ((60.0 / avg) as f32).round().clamp(lo, hi);
-                        }
-                    }
+                    self.tap_tempo(now);
                 }
                 let running = self.metro.running;
                 if primary_button(ui, if running { tr("■ Parar") } else { tr("▶ Iniciar") }, if running { SECONDARY } else { APP_COLOR }) {
@@ -346,8 +338,10 @@ impl PalcoApp {
         }
     }
 
-    fn pedals_panel(&mut self, ui: &mut Ui) {
-        ui.label(tr("Pedais Bluetooth e teclados funcionam como teclas. Ligue o pedal ao telemóvel e use:"));
+    fn pedals_panel(&mut self, ui: &mut Ui, now: f64) {
+        self.pedal_drawing(ui, now);
+        group_label(ui, tr("Teclas"));
+        ui.label(tr("Pedais Bluetooth e teclados funcionam como teclas. As que não mudou acima fazem isto:"));
         ui.add_space(6.0);
         let paged = self.page_mode_on();
         for (k, a) in [
@@ -663,8 +657,8 @@ impl PalcoApp {
         let meta = song::parse(&song.text).meta;
         let pref = self.lib.settings.enharmonic;
         let semis = self.song_transpose(&song);
-        let orig = meta.key.clone().unwrap_or_else(|| "?".into());
-        let now_key = meta.key.as_deref().map(|k| song::transpose_key(k, semis, pref)).unwrap_or_else(|| "?".into());
+        let orig = meta.tone().unwrap_or("?").to_string();
+        let now_key = meta.tone().map(|k| song::transpose_key(k, semis, pref)).unwrap_or_else(|| "?".into());
         ui.horizontal(|ui| {
             if ui.add(egui::Button::new(RichText::new("−").size(20.0)).min_size(vec2(56.0, 46.0))).clicked() {
                 self.change_transpose(-1);
@@ -677,7 +671,10 @@ impl PalcoApp {
                 self.change_transpose(1);
             }
         });
-        if let Some((root, minor)) = meta.key.as_deref().and_then(song::key_root) {
+        if meta.guess.is_some() {
+            ui.label(RichText::new(tr("A música não diz o tom: este foi deduzido dos acordes.")).size(12.0).color(DARK_LABEL));
+        }
+        if let Some((root, minor)) = meta.tone().and_then(song::key_root) {
             ui.horizontal_wrapped(|ui| {
                 for i in 0..12 {
                     let target = (root + i).rem_euclid(12);

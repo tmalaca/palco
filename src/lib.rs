@@ -35,6 +35,7 @@ pub mod looptrack;
 pub mod studio;
 #[cfg(feature = "studio")]
 pub mod studio_engine;
+pub mod pedal;
 pub mod player;
 pub mod sheet;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -44,6 +45,7 @@ pub mod tab;
 pub mod storage;
 pub mod sync;
 pub mod theme;
+pub mod tone;
 pub mod webimport;
 #[cfg(windows)]
 pub mod webwindow;

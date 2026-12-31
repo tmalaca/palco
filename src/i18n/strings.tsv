@@ -1142,3 +1142,25 @@ Ir para	Go to	Aller à	Ir a
 Contagem de entrada (1 compasso)	Count-in (1 bar)	Décompte d'entrée (1 mesure)	Cuenta de entrada (1 compás)
 Um compasso de click antes de a faixa ou a rolagem arrancarem.	One bar of clicks before the track or autoscroll starts.	Une mesure de clics avant le départ de la piste ou du défilement.	Un compás de clics antes de que empiecen la pista o el desplazamiento.
 A contar…	Counting in…	Décompte…	Contando…
+A música não diz o tom: este foi deduzido dos acordes.	The song does not say its key: this one was worked out from the chords.	La chanson n'indique pas sa tonalité : celle-ci a été déduite des accords.	La canción no dice su tono: este se dedujo de los acordes.
+Nada	Nothing	Rien	Nada
+Espaço	Space	Espace	Espacio
+Outro, com 1 botão	Another, with 1 button	Autre, avec 1 bouton	Otro, con 1 botón
+Outro, com {n} botões	Another, with {n} buttons	Autre, avec {n} boutons	Otro, con {n} botones
+ligado: {name}	connected: {name}	connecté : {name}	conectado: {name}
+Toque num botão do desenho para o mudar, ou carregue no pedal para o experimentar.	Tap a button in the drawing to change it, or press the pedal to try it.	Touchez un bouton du dessin pour le modifier, ou appuyez sur la pédale pour l'essayer.	Toque un botón del dibujo para cambiarlo, o pise el pedal para probarlo.
+Botão	Button	Bouton	Botón
+Botão esquerdo	Left button	Bouton gauche	Botón izquierdo
+Botão direito	Right button	Bouton droit	Botón derecho
+Botão {}	Button {}	Bouton {}	Botón {}
+Sinal: {}	Signal: {}	Signal : {}	Señal: {}
+Modelo	Model	Modèle	Modelo
+Descobrir pelo nome	Find by name	Trouver par le nom	Descubrir por el nombre
+Se o seu não está na lista, escolha um com o mesmo número de botões.	If yours is not in the list, choose one with the same number of buttons.	Si la vôtre n'est pas dans la liste, choisissez-en une avec le même nombre de boutons.	Si el suyo no está en la lista, elija uno con el mismo número de botones.
+Mudar o tempo e o compasso	Change the tempo and time signature	Changer le tempo et la mesure	Cambiar el tempo y el compás
+Mais opções do metrónomo	More metronome options	Plus d'options du métronome	Más opciones del metrónomo
+Fica guardado na música.	It is saved in the song.	C'est enregistré dans la chanson.	Se guarda en la canción.
+Teclas	Keys	Touches	Teclas
+Pedais Bluetooth e teclados funcionam como teclas. As que não mudou acima fazem isto:	Bluetooth pedals and keyboards work as keys. Those you have not changed above do this:	Les pédales Bluetooth et les claviers fonctionnent comme des touches. Celles que vous n'avez pas modifiées ci-dessus font ceci :	Los pedales Bluetooth y los teclados funcionan como teclas. Las que no ha cambiado arriba hacen esto:
+Tom provável: {k}	Likely key: {k}	Tonalité probable : {k}	Tono probable: {k}
+Definir BPM	Set BPM	Définir le BPM	Definir BPM

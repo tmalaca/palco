@@ -192,6 +192,8 @@ pub struct Settings {
     pub midi_next_song: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub midi_prev_song: Option<u8>,
+    #[serde(skip_serializing_if = "crate::pedal::Pedal::is_default")]
+    pub pedal: crate::pedal::Pedal,
     // MIDI channel 1-16 for messages sent when a song opens
     pub midi_channel: u8,
     // send them, and also those of the system: only this device's person decides (`copy_lan`)
@@ -300,6 +302,7 @@ impl Default for Settings {
             midi_loop: None,
             midi_next_song: None,
             midi_prev_song: None,
+            pedal: Default::default(),
             midi_channel: 1,
             midi_songs: false,
             midi_sysex: false,
@@ -584,7 +587,7 @@ impl Library {
                 // the key it has in this set, as the list shows it
                 SetSort::Key => {
                     let shift = self.sets[index].keys.get(id).copied().unwrap_or_else(|| self.song(*id).map_or(0, |s| s.transpose));
-                    (m.key.map(|k| song::transpose_key(&k, shift, self.settings.enharmonic).to_lowercase()).unwrap_or_default(), t)
+                    (m.tone().map(|k| song::transpose_key(k, shift, self.settings.enharmonic).to_lowercase()).unwrap_or_default(), t)
                 }
                 _ => (t, String::new()),
             }
@@ -818,7 +821,7 @@ impl Library {
         }
     }
 
-    /// Use a profile's settings; the cloud login, band name and MIDI pedals stay.
+    /// Use a profile's settings; the cloud login, band name and pedals stay.
     pub fn use_profile(&mut self, i: usize) {
         let Some((_, p)) = self.profiles.get(i).cloned() else { return };
         let keep = self.settings.clone();
@@ -831,6 +834,7 @@ impl Library {
             midi_loop: keep.midi_loop,
             midi_next_song: keep.midi_next_song,
             midi_prev_song: keep.midi_prev_song,
+            pedal: keep.pedal.clone(),
             language: keep.language,
             language_chosen: keep.language_chosen,
             ..p
