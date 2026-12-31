@@ -90,6 +90,12 @@ fn lookup(pt: &str, lang: usize) -> Option<&'static str> {
     table().get(pt).map(|t| t[col]).filter(|t| !t.is_empty())
 }
 
+/// Is this one of the texts of the screens?
+#[cfg(test)]
+pub(crate) fn known(pt: &str) -> bool {
+    table().contains_key(pt)
+}
+
 /// The text in the chosen language (or as written, when there is no translation).
 pub fn tr(pt: &str) -> &str {
     lookup(pt, language()).unwrap_or(pt)

@@ -417,6 +417,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Let the threads answer.
+    fn settle(h: &mut egui_kittest::Harness<'static, PalcoApp>) {
+        for _ in 0..200 {
+            h.step();
+            if !h.state().auto_copy.busy() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the copy did not end");
+    }
+
+    #[test]
+    fn a_chosen_folder_gets_a_copy_and_a_failure_is_said() {
+        let dir = folder("app");
+        let mut h = super::super::tests::app();
+        let a = h.state_mut();
+        a.shot_mode = false;
+        // without a library on the disk nothing is copied: it could be the examples
+        a.data_file = None;
+        a.auto_copy_keep_at(dir.join("Palco").to_string_lossy().into_owned(), "Dropbox".into());
+        assert!(!a.auto_copy.busy());
+        a.data_file = Some(dir.join("library.json"));
+        a.auto_copy_start(true);
+        settle(&mut h);
+        let c = h.state().lib.settings.copy.clone();
+        assert!(c.last > 0 && c.error.is_empty(), "{c:?}");
+        assert!(dir.join("Palco").join(copy_file(&c.id)).is_file());
+        // the Drive went away
+        std::fs::remove_dir_all(dir.join("Palco")).unwrap();
+        std::fs::write(dir.join("Palco"), "not a folder").unwrap();
+        h.state_mut().auto_copy_start(false);
+        settle(&mut h);
+        let now = h.state().lib.settings.copy.clone();
+        assert!(!now.error.is_empty() && now.last == c.last, "{now:?}");
+        assert!(h.state().auto_copy.failed.is_some());
+        // another person's settings, a copy or another device do not get the place
+        let lib = &mut h.state_mut().lib;
+        lib.save_profile("Voz");
+        assert!(lib.profiles[0].1.copy.to.is_empty() && lib.without_secrets().settings.copy.to.is_empty());
+        lib.use_profile(0);
+        assert_eq!(lib.settings.copy, now, "and changing profile keeps it here");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn finds_the_cloud_folders_of_a_mac() {
         let home = folder("home");

@@ -42,6 +42,7 @@ impl PalcoApp {
             Panel::Import => tr("Adicionar músicas"),
             Panel::ConfirmDelete(_) => tr("Apagar música"),
             Panel::About => tr("Acerca"),
+            Panel::Manual => tr("Manual"),
             Panel::Tuner => tr("Afinador"),
             Panel::Diagrams => tr("Diagramas de acordes"),
             Panel::Tones => tr("Gerador de notas"),
@@ -94,6 +95,7 @@ impl PalcoApp {
             Panel::History => self.history_panel(ui, now),
             Panel::Flow => self.flow_panel(ui, now),
             Panel::Restore => self.restore_panel(ui, now),
+            Panel::Manual => self.manual_panel(ui),
             Panel::WebImport => self.web_panel(ui, now),
             Panel::About => {
                 ui.label(RichText::new("Palco").size(26.0).strong());
@@ -386,6 +388,10 @@ impl PalcoApp {
             self.lib.settings.language = lang;
             crate::i18n::set_language(lang);
             self.dirty = true;
+        }
+        ui.add_space(8.0);
+        if menu_row(ui, tr("Manual"), "›").clicked() {
+            self.open_manual();
         }
         group_label(ui, tr("Música"));
         if menu_row(ui, tr("Nova música"), "›").clicked() {

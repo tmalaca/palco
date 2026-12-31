@@ -42,6 +42,8 @@ impl PalcoApp {
         } else if self.view_menu.is_some() || self.zoom_menu.is_some() {
             self.view_menu = None;
             self.zoom_menu = None;
+        } else if self.panel == Some(Panel::Manual) && self.manual_back() {
+            // one step back inside it
         } else if let Some(panel) = self.panel {
             if panel == Panel::Editor && !self.keep_draft(now) {
                 return true;

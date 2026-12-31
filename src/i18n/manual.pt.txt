@@ -1,0 +1,292 @@
+# inicio Começar
+O essencial em dois minutos.
+## Os três sítios
+- [Início]: o próximo concerto, a última música, as recentes e as favoritas.
+- [Músicas]: a biblioteca.
+- [Alinhamentos]: as listas para tocar, e as pastas.
+## A primeira música
+- Em [Músicas], toque em + e depois em [Importar da internet]. É o caminho mais rápido.
+- Toque no nome da música para a abrir.
+- O sinal cor de âmbar, no canto de cima, volta ao [Início].
+## Onde está o resto
+A roda dentada, no canto de cima à direita, abre [Utilitários]: todas as ferramentas e definições. Num ecrã largo, as mais usadas também têm botão na barra de cima.
+## Este manual
+Está sempre em [Utilitários] › [Manual]. A pesquisa no cimo encontra um assunto em todos os capítulos.
+
+# biblioteca Músicas
+Encontrar, arrumar e recuperar músicas.
+## Procurar
+- Escreva parte do título, do artista ou da letra. Os acentos não contam.
+- Junte #G para ver só as músicas em Sol, ou um acorde entre parênteses retos, como Am, para as que o usam.
+## Filtrar
+- [Todas] e [Favor.] mostram a biblioteca inteira ou só as favoritas.
+- [Pastas]: por exemplo uma por banda.
+- [Grupos]: por etiqueta, estrelas, artista ou tom, e as tocadas há pouco.
+- [+ Alinhamento com estas] faz uma lista com o que está à vista.
+## Mais opções numa música
+Mantenha o dedo numa música (no computador, clique com o botão direito) para a editar, pôr nas favoritas, numa pasta ou num alinhamento, duplicar ou apagar.
+## Favoritas, estrelas e etiquetas
+[Organizador], a estrela da barra de cima, marca a música aberta como favorita, dá-lhe até cinco estrelas e junta etiquetas.
+## Mudar uma palavra em todas
+[Procurar e substituir em todas as músicas], em [Utilitários], mostra quantas vezes a palavra aparece antes de a trocar. A última troca pode ser desfeita.
+## Apagar e recuperar
+O que apaga vai para a [Reciclagem], em [Utilitários]. Pode restaurar, apagar de vez ou esvaziar.
+
+# adicionar Adicionar músicas
+Todas as maneiras de pôr uma música na app.
+## Importar da internet
+- Escreva o título e o artista e toque em [Procurar].
+- Toque num resultado para o guardar na biblioteca.
+- Também pode colar o endereço de uma página: vê o resultado e corrige-o antes de o adicionar.
+- Se um site recusar, abra a página no navegador, copie a cifra e cole-a no mesmo painel.
+## Só a letra
+[Nova música só com a letra (sem acordes)] serve para cantores: escreva ou cole a letra, ou use [Procurar letra online].
+## Importar ficheiros
+Aceita PDF, imagens, texto, ChordPro, OnSong, OpenSong, cópias do SongbookPro e pacotes do Palco. Um PDF com várias músicas é separado música a música. Se o ficheiro trouxer vários alinhamentos, escolhe quais quer.
+## Colar texto
+[Colar texto] aceita uma cifra copiada de outro lado, com os acordes por cima da letra ou entre parênteses retos.
+## Escrever de raiz
+[Nova música em branco] abre o editor com um exemplo para mudar.
+## (pc) Largar ficheiros na janela
+Arraste PDFs, imagens ou cifras para cima da janela da app.
+
+# editor Editar uma música
+Mudar a letra, os acordes e os dados.
+## Escrever
+- A primeira linha é o título e a segunda o artista.
+- A seguir pode pôr Key: G, Tempo: 90, Time: 4/4, Capo: 2 e Duration: 3:30.
+- O nome de cada parte acaba com dois pontos, por exemplo «Refrão:». Os botões de verso, refrão e ponte escrevem-no por si.
+- Um * no início da linha dá negrito, / dá itálico, &red: muda a cor e >yellow: dá realce.
+## Acordes
+Com [Acordes por cima] escreve-os na linha de cima, como numa cifra. Também podem ficar dentro da letra, entre parênteses retos.
+## Mover acordes sem escrever
+Com [Mover acordes com o dedo] arrasta cada acorde para a sílaba certa. Toque numa sílaba para pôr um acorde, ou num acorde para o trocar ou tirar.
+## Desfazer e versões
+- As setas do editor desfazem e refazem; no computador também Ctrl+Z e Ctrl+Y.
+- [Versões] guarda até dez textos anteriores de cada música, neste aparelho. Escolha um, confira e guarde.
+## Ordem das partes
+[Ordem das secções (Flow)] deixa tocar as partes por outra ordem sem reescrever a música, por exemplo V1 R V2 R P R.
+
+# tocar O ecrã da música
+O que está à volta da música e como a ver.
+## Tom, BPM e compasso
+- Toque no tom, ao lado do nome da música, para o mudar.
+- Se a música não disser o tom, a app deduz um dos acordes e escreve «Tom provável».
+- Toque no BPM ou no compasso para os mudar ou marcar o ritmo com o dedo. Fica guardado na música.
+- Sem BPM, aparece [Definir BPM] quando há espaço.
+## Modo de visualização
+- [Rolar]: a música numa página contínua.
+- [Páginas]: páginas que se viram. Uma parte só é cortada quando ficaria muito espaço em branco.
+- [Palco]: uma parte de cada vez, em grande.
+- [Partitura]: o PDF ou a imagem da música.
+## Tamanho do texto
+Junte ou afaste dois dedos sobre a música, ou use a lupa. Cada música guarda o seu tamanho; [Repor 100%] volta ao normal.
+## Avançar e recuar
+- Em [Rolar], toque no fundo da página para avançar e no cimo para recuar.
+- Em [Páginas], toque à direita para avançar e à esquerda para recuar.
+- Tocar no meio esconde ou mostra as barras.
+- Deslizar o dedo para o lado vira a página ou, em [Rolar], muda de música.
+## A barra de baixo
+- As setas mudam de música. Com um alinhamento em uso, vê o nome dele e em que música vai; toque no nome para ver a lista.
+- Toque no nome de uma parte para saltar para ela.
+- À direita estão o metrónomo e a rolagem automática.
+- Pode escondê-la em [Utilitários], com [Barra de baixo (secções e posição)].
+
+# estilo Estilo, tom e capo
+O aspeto da página, em [Preferências de estilo].
+## Tom
+- [Transpor] sobe ou desce meio-tom de cada vez, e [Repor] volta ao original.
+- [Gravar na música] reescreve os acordes no tom novo.
+- [Capo] diz em que traste está; [Mostrar acordes para o capo] mostra as posições a fazer.
+- [Instrumento transpositor] serve para trompete, saxofone e outros.
+## Acordes
+- Por cima da letra ou na mesma linha.
+- Em letras, números, romanos ou [Dó Ré Mi].
+- [Sustenidos e bemóis]: como na cifra, só bemóis ou só sustenidos.
+## Texto
+Letra e acordes, só a letra ou só os acordes; tamanho, tipo de letra, espaço entre linhas e fundo colorido no refrão e na ponte.
+## Ecrã
+- [Colunas por página] e [Ajustar a música a uma só página].
+- [Modo de pouca luz (página escura)] troca entre página escura e clara.
+- [Reduzir o movimento] tira as animações.
+- Nas partituras: duas páginas lado a lado, virar meia página, cortar margens brancas e inverter as cores.
+
+# alinhamentos Alinhamentos e pastas
+As listas para o concerto, a missa ou o ensaio.
+## A diferença
+Uma pasta junta as músicas de uma banda ou de um tema. Um alinhamento é a lista de um dia, pela ordem em que se toca. Uma música pode estar em vários.
+## Criar
+Escreva o nome em [Nome do novo alinhamento] e toque em [Criar]. Depois, com [+ Adicionar músicas], toque nas músicas pela ordem que quer.
+## Ordenar
+Arraste pelas riscas à direita. Em [Ordenar…] há título, artista, tom e baralhar, e pode desfazer.
+## Tocar
+[▶ Usar alinhamento] abre a primeira música. No fim de cada uma passa para a seguinte com o mesmo gesto, pedal ou tecla.
+## Tom só para esse dia
+Com o alinhamento em uso, mudar o tom muda-o só nesse alinhamento. A música original e os outros ficam como estavam.
+## Uma música que ainda não tem
+[+ Por arranjar] guarda o lugar só com o nome.
+## Data, hora e partilha
+- Em [Data, notas e partilha] ponha o dia, a [Hora de início] e notas para a banda.
+- [Copiar lista] dá o texto para uma mensagem.
+- [Enviar pacote (com as músicas)] faz um ficheiro que outro Palco abre com tudo lá dentro.
+
+# concerto Concerto e ensaio
+Preparar, subir ao palco e ensaiar, a partir do [Início].
+## Antes do concerto
+[Preparar] mostra as músicas sem tom, sem letra ou sem duração, os ficheiros em falta e a duração total.
+## Entrar em palco
+- [Entrar em palco] esconde tudo o que edita. As setas, o pedal ou um toque passam de parte em parte.
+- [Ir para] salta para outra música do alinhamento; pode procurá-la pelo nome.
+- Para sair, toque em [Em palco] e confirme em [Sair].
+## O relógio do concerto
+No palco vê o tempo decorrido, o que falta e a hora prevista do fim. Se o alinhamento tiver [Hora de início], diz também se vai adiantado ou atrasado. As contas usam a duração de cada música.
+## Ensaiar
+[Ensaiar] segura uma parte e repete-a durante os compassos que escolher, com o metrónomo. Ligue [Repetir secção] e acerte o BPM de 5 em 5. As gravações não mudam de velocidade.
+
+# faixas Metrónomo, rolagem e faixas
+Tudo em [Reprodução].
+## Metrónomo
+- Escolha o BPM ou use [Marcar o ritmo], o compasso, o som e o volume.
+- [Esquerda / direita] manda o clique só para um lado.
+- [Guardar BPM e compasso na música] evita repetir.
+- Em [Utilitários] escolhe ao fim de quanto tempo pára sozinho.
+## Contagem de entrada
+[Contagem de entrada (1 compasso)] dá um compasso de clique antes de a faixa ou a rolagem arrancarem.
+## Rolagem automática
+A página desce sozinha durante a duração da música; em [Páginas] e [Palco], vira. Acerte a duração, escolha quanto espera antes de começar e guarde na música.
+## Faixa de acompanhamento
+Junte um ficheiro de áudio à música. A barra redonda em baixo, à esquerda, toca, volta ao início e salta.
+## Loop A–B
+Na barra da faixa, marque A onde o troço começa e B onde acaba: repete-se até o limpar.
+## Pad e bateria
+- [▶ Pad]: um fundo contínuo no tom da música, que muda com ela.
+- [▶ Bateria] segue o tempo e o compasso. [Virada] faz uma passagem no compasso seguinte.
+## Gravar o ensaio
+[Gravar] usa o microfone. A gravação fica nos ficheiros da música.
+
+# partituras Partituras, notas e desenhos
+Juntar ficheiros à música e escrever por cima.
+## Anexos
+Em [Anexos] junta a partitura (PDF ou imagem), o áudio e links do YouTube ou de outros sites.
+## Marcadores e repetições
+- [Marcar esta página] deixa saltar para ela mais tarde.
+- [Ligar dois sítios (repetições)]: toque no sinal de repetição e depois no destino. Fica um círculo que salta com um toque.
+## Nota autocolante
+Um lembrete preso à música, por exemplo «entrada só com piano». Está em [Anotações].
+## Desenhar
+[Desenhar sobre a página] deixa riscar e sublinhar com o dedo ou a caneta. Pode desfazer ou apagar tudo.
+
+# ferramentas Afinador e acordes
+Em [Utilitários].
+## Afinador
+[Afinador]: escolha o instrumento e toque uma corda; a agulha diz se deve apertar ou desapertar. Precisa de autorização para o microfone.
+## Gerador de notas
+[Gerador de notas] toca uma nota contínua, para afinar ou dar o tom ao coro.
+## Diagramas de acordes
+[Diagramas de acordes] mostra onde pôr os dedos na guitarra, ukulele, cavaquinho, bandolim ou piano. Podem ficar no topo da música, e há diagramas para canhotos.
+
+# pedais Pedais e MIDI
+Virar a página com o pé.
+## Ligar um pedal
+- Emparelhe-o nas definições de Bluetooth do aparelho, ou ligue-o por cabo.
+- Abra [Pedais]. Se o modelo for conhecido, aparece o desenho dele; senão escolha um com o mesmo número de botões.
+- Toque num botão do desenho, escolha o que faz e, com [Aprender], carregue no pedal.
+## O que um botão pode fazer
+Avançar ou recuar, mudar de música, voltar ao início, tocar a faixa, ligar o metrónomo, o loop, a rolagem ou o ecrã inteiro. Cada pisadela conta uma vez, mesmo com o pé demorado.
+## Quanto anda a página
+[Deslocamento por toque] escolhe que parte do ecrã anda de cada vez.
+## MIDI
+Pedais e teclados MIDI, por USB ou Bluetooth, fazem as mesmas ações. Ao abrir uma música, a app pode mandar mensagens, por exemplo para mudar o som do teclado: escreva na música uma linha como «MIDI: PC5» e ligue [Enviar as mensagens MIDI das músicas].
+
+# banda Banda, projetor e mensagens
+Vários aparelhos a tocar juntos.
+## Ligar a banda
+- Todos na mesma rede Wi-Fi, numa rede de confiança: a ligação não é cifrada.
+- Um aparelho escolhe [Ser o líder (os outros seguem este)] e os outros [Seguir um líder].
+- Num telemóvel Android também pode ler o QR do líder com a câmara, com o Palco fechado, e confirmar em [Seguir].
+## Mensagens
+Em [Mensagens] escreva um aviso ou use um dos rápidos, como «Repetir o refrão». Aparece em grande por cima da música; se este aparelho for o líder, aparece em toda a banda.
+## Projetor
+[Ligar o projetor] mostra só a letra numa televisão ou noutro ecrã: abra nesse aparelho o endereço indicado. Pode pôr o ecrã preto e escolher quantas linhas aparecem de cada vez.
+## (pc) Janela de projeção
+[Janela de projeção neste computador] abre uma segunda janela. Arraste-a para o outro ecrã e faça duplo clique para ocupar tudo.
+
+# sincronizar Computador e tablet
+As mesmas músicas nos dois, sem conta e sem nuvem.
+## Por Wi-Fi
+- No computador, abra [Computador e tablet (sincronizar e controlar)] e ligue [Este aparelho recebe os outros].
+- No tablet, abra o mesmo painel, escolha o computador e escreva o código de seis algarismos.
+- Toque em [Sincronizar]. O que mudou de um lado passa para o outro.
+## Por cabo USB
+Ligue o cabo, toque em [Ligar o cabo USB] no tablet e ative a ligação USB no ecrã que abre. Depois escolha o computador marcado como cabo USB.
+## O que passa
+Músicas, alinhamentos e anexos. As gravações de áudio ficam só no computador. Se a mesma música mudou nos dois lados, fica a versão do computador e a outra vai para a reciclagem.
+## Controlar à distância
+Com [Controlar], um aparelho manda e o outro mostra a mesma música, página e posição.
+
+# estudio Estúdio IA
+Da gravação à música com letra e acordes, nas versões para Mac e Windows.
+## (pc) Escolher a gravação
+Em [Importar] abra o [Estúdio IA] e largue um MP3 ou WAV. Colar um link só funciona com o programa yt-dlp instalado. Use só gravações que tem o direito de usar.
+## (pc) Da primeira vez
+É preciso descarregar os modelos, uma só vez. Depois a análise faz-se neste computador, sem internet.
+## (pc) A letra e as partes
+- Se tiver a letra certa, cole-a ou procure-a online. Sem ela, a app escreve-a de ouvido e convém conferir.
+- Arraste as bordas das partes para as acertar e use [+ Nova parte] para lhes dar um nome seu.
+## (pc) Os acordes
+Oiça a gravação com a letra a acompanhar e corrija: arraste um acorde, clique por cima de uma sílaba para pôr outro, ou no × para o tirar. [Criar a música] guarda-a na biblioteca.
+
+# partilhar Partilhar e imprimir
+Mandar uma música ou uma lista a alguém, em [Partilhar].
+## Copiar
+Com acordes, só a letra ou em ChordPro, para colar numa mensagem.
+## PDF e impressão
+Em [PDF, imprimir e enviar] guarda em PDF ou imagem, imprime, ou envia a letra e os acordes. [Imprimir o alinhamento] faz a folha da lista.
+## Ficheiros
+Guarda em .onsong, .chordpro ou .txt, para usar noutras apps.
+## Cifra Club
+[Enviar para o Cifra Club] copia a cifra e abre a página onde se cola, na sua conta.
+
+# copias Cópias de segurança
+Para nunca perder as músicas, em [Utilitários] › [Biblioteca].
+## Neste aparelho
+[Cópia de segurança automática semanal] guarda a biblioteca uma vez por semana, sem as partituras e as faixas. [Fazer cópia de segurança] guarda uma já.
+## Google Drive, Dropbox ou OneDrive
+- [Cópia automática na nuvem]: escolha o sítio uma vez; quando há mudanças, vai uma cópia completa por dia, e a anterior fica guardada ao lado no computador.
+- No computador, instale primeiro o programa do Google Drive, da Dropbox ou do OneDrive.
+- Se uma cópia falhar, o motivo aparece por baixo e a app volta a tentar.
+- [Guardar cópia no Google Drive, Dropbox…] faz uma só, à mão, no sítio que escolher.
+## Restaurar
+[Restaurar cópia / importar ficheiros] traz de volta uma cópia. A biblioteca atual é guardada antes.
+## Servidor próprio
+[Nuvem (WebDAV / Nextcloud)] funciona com um servidor seu. Pode juntar os dois lados, só enviar, ou substituir pela da nuvem.
+
+# definicoes Definições e histórico
+As preferências da app, em [Utilitários].
+## As mais úteis
+- [Idioma]: português, inglês, francês ou espanhol.
+- [Reabrir o alinhamento ao iniciar].
+- [Mostrar a música seguinte na barra de baixo].
+- [Barra de acentos ao escrever (ç, ã, é…)].
+## Perfis
+[Perfis de definições (voz, guitarra…)] guarda as definições com um nome e troca com um toque. A conta da nuvem, o nome na banda, os pedais e o sítio da cópia automática não mudam.
+## Histórico e licença CCLI
+[Histórico de atuações] mostra o que tocou e quando. [Mais tocadas / relatório CCLI] conta quantas vezes, num período à escolha, e guarda o relatório.
+
+# atalhos Teclado e ajuda rápida
+Atalhos e respostas para o que costuma falhar.
+## Teclado
+- Espaço, Page Down ou seta para baixo: avançar. No fim da música, passa para a seguinte.
+- Page Up ou seta para cima: recuar.
+- Setas para os lados: música anterior ou seguinte; em [Páginas], viram a página.
+- Home e End: início e fim da música.
+- M: metrónomo. A: rolagem automática.
+- F11: ecrã inteiro. Esc: fechar ou sair.
+## (pc) Rato
+O botão direito numa música da lista abre as opções. Ctrl com a roda do rato muda o tamanho do texto.
+## Os aparelhos não se encontram
+Confirme que estão na mesma rede Wi-Fi e que a app está aberta nos dois. Se não resultar, escreva o endereço à mão ou use o cabo USB.
+## O afinador ou a gravação não ouvem
+Autorize o microfone nas definições do aparelho e volte a abrir o painel.
+## Uma pesquisa na internet falhou
+A app tenta duas vezes. Se um site recusar, abra a página no navegador, copie a cifra e use [Colar texto].

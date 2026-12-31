@@ -1,0 +1,292 @@
+# inicio Getting started
+The essentials in two minutes.
+## The three places
+- [Início]: the next concert, the last song, recent songs and favourites.
+- [Músicas]: the library.
+- [Alinhamentos]: the lists to play from, and the folders.
+## Your first song
+- In [Músicas], tap + and then [Importar da internet]. It is the quickest way.
+- Tap the name of the song to open it.
+- The amber mark in the top corner goes back to [Início].
+## Where the rest is
+The gear in the top right corner opens [Utilitários]: every tool and setting. On a wide screen the most used ones also have a button in the top bar.
+## This manual
+It is always in [Utilitários] › [Manual]. The search at the top finds a subject in every chapter.
+
+# biblioteca Songs
+Find, organise and recover songs.
+## Searching
+- Type part of the title, the artist or the words. Accents do not matter.
+- Add #G to see only songs in G, or a chord between square brackets, such as Am, for those that use it.
+## Filtering
+- [Todas] and [Favor.] show the whole library or only the favourites.
+- [Pastas]: one for each band, for example.
+- [Grupos]: by tag, stars, artist or key, and those played recently.
+- [+ Alinhamento com estas] makes a list of what is in view.
+## More options for a song
+Hold your finger on a song (on a computer, right-click it) to edit it, make it a favourite, put it in a folder or set, duplicate or delete it.
+## Favourites, stars and tags
+[Organizador], the star in the top bar, marks the open song as a favourite, gives it up to five stars and adds tags.
+## Changing a word everywhere
+[Procurar e substituir em todas as músicas], in [Utilitários], shows how many times the word appears before changing it. The last change can be undone.
+## Deleting and recovering
+What you delete goes to the [Reciclagem], in [Utilitários]. You can restore it, delete it for good or empty the bin.
+
+# adicionar Adding songs
+Every way to get a song into the app.
+## Importing from the internet
+- Type the title and the artist and tap [Procurar].
+- Tap a result to save it in the library.
+- You can also paste the address of a page: you see the result and correct it before adding it.
+- If a site refuses, open the page in the browser, copy the chart and paste it in the same panel.
+## Lyrics only
+[Nova música só com a letra (sem acordes)] is for singers: type or paste the words, or use [Procurar letra online].
+## Importing files
+It takes PDF, pictures, text, ChordPro, OnSong, OpenSong, SongbookPro backups and Palco packages. A PDF with several songs is split song by song. If the file has several sets, you choose which to keep.
+## Pasting text
+[Colar texto] takes a chart copied from elsewhere, with the chords above the words or between square brackets.
+## Writing from scratch
+[Nova música em branco] opens the editor with an example to change.
+## (pc) Dropping files on the window
+Drag PDFs, pictures or charts onto the app's window.
+
+# editor Editing a song
+Change the words, the chords and the details.
+## Writing
+- The first line is the title and the second the artist.
+- After them you can write Key: G, Tempo: 90, Time: 4/4, Capo: 2 and Duration: 3:30.
+- The name of each part ends with a colon, for example “Chorus:”. The verse, chorus and bridge buttons write it for you.
+- A * at the start of the line makes it bold, / makes it italic, &red: changes the colour and >yellow: highlights it.
+## Chords
+With [Acordes por cima] you write them on the line above, as in a chord chart. They can also stay inside the words, between square brackets.
+## Moving chords without typing
+With [Mover acordes com o dedo] you drag each chord to the right syllable. Tap a syllable to put a chord there, or a chord to change or remove it.
+## Undo and versions
+- The arrows in the editor undo and redo; on a computer, so do Ctrl+Z and Ctrl+Y.
+- [Versões] keeps up to ten earlier texts of each song, on this device. Choose one, check it and save.
+## Order of the parts
+[Ordem das secções (Flow)] lets you play the parts in another order without rewriting the song, for example V1 C V2 C B C.
+
+# tocar The song screen
+What is around the song and the ways to see it.
+## Key, BPM and time signature
+- Tap the key, beside the name of the song, to change it.
+- If the song does not say its key, the app works one out from the chords and writes “Likely key”.
+- Tap the BPM or the time signature to change them or tap the beat with your finger. It is saved in the song.
+- Without a BPM, [Definir BPM] appears when there is room.
+## View mode
+- [Rolar]: the song on one long page.
+- [Páginas]: pages that turn. A part is only cut when a large blank would be left.
+- [Palco]: one part at a time, in large type.
+- [Partitura]: the song's PDF or picture.
+## Text size
+Pinch the song with two fingers, or use the magnifier. Each song keeps its own size; [Repor 100%] goes back to normal.
+## Moving on and back
+- In [Rolar], tap the bottom of the page to move on and the top to go back.
+- In [Páginas], tap the right side to move on and the left side to go back.
+- Tapping the middle hides or shows the bars.
+- Swiping sideways turns the page or, in [Rolar], changes song.
+## The bottom bar
+- The arrows change song. With a set in use you see its name and which song you are on; tap the name to see the list.
+- Tap the name of a part to jump to it.
+- The metronome and the autoscroll are on the right.
+- You can hide it in [Utilitários], with [Barra de baixo (secções e posição)].
+
+# estilo Style, key and capo
+How the page looks, in [Preferências de estilo].
+## Key
+- [Transpor] moves up or down a semitone at a time, and [Repor] goes back to the original.
+- [Gravar na música] rewrites the chords in the new key.
+- [Capo] says which fret it is on; [Mostrar acordes para o capo] shows the shapes to play.
+- [Instrumento transpositor] is for trumpet, saxophone and others.
+## Chords
+- Above the words or on the same line.
+- As letters, numbers, Roman numerals or [Dó Ré Mi].
+- [Sustenidos e bemóis]: as in the chart, flats only or sharps only.
+## Text
+Words and chords, words only or chords only; size, typeface, line spacing and a coloured background for the chorus and the bridge.
+## Display
+- [Colunas por página] and [Ajustar a música a uma só página].
+- [Modo de pouca luz (página escura)] switches between a dark and a light page.
+- [Reduzir o movimento] removes the animations.
+- For sheet music: two pages side by side, half-page turns, cutting white margins and inverting the colours.
+
+# alinhamentos Sets and folders
+The lists for the concert, the service or the rehearsal.
+## The difference
+A folder holds the songs of a band or a theme. A set is the list for one day, in playing order. A song can be in several.
+## Creating
+Type the name in [Nome do novo alinhamento] and tap [Criar]. Then, with [+ Adicionar músicas], tap the songs in the order you want.
+## Ordering
+Drag by the lines on the right. [Ordenar…] has title, artist, key and shuffle, and can be undone.
+## Playing
+[▶ Usar alinhamento] opens the first song. At the end of each one the same gesture, pedal or key goes to the next.
+## A key for that day only
+With the set in use, changing the key changes it in that set only. The original song and the other sets stay as they were.
+## A song you do not have yet
+[+ Por arranjar] keeps its place with just the name.
+## Date, time and sharing
+- In [Data, notas e partilha] put the day, the [Hora de início] and notes for the band.
+- [Copiar lista] gives you the text for a message.
+- [Enviar pacote (com as músicas)] makes a file that another Palco opens with everything inside.
+
+# concerto Concert and rehearsal
+Prepare, go on stage and rehearse, from [Início].
+## Before the concert
+[Preparar] shows songs without a key, words or duration, missing files and the total length.
+## Going on stage
+- [Entrar em palco] hides everything that edits. The arrows, the pedal or a tap go from part to part.
+- [Ir para] jumps to another song of the set; you can search for it by name.
+- To leave, tap [Em palco] and confirm with [Sair].
+## The concert clock
+On stage you see the time gone, the time left and when it should end. If the set has a [Hora de início], it also says whether you are ahead or behind. It counts with the duration of each song.
+## Rehearsing
+[Ensaiar] holds one part and repeats it for the number of bars you choose, with the metronome. Turn on [Repetir secção] and adjust the BPM in steps of 5. Recordings do not change speed.
+
+# faixas Metronome, autoscroll and tracks
+All in [Reprodução].
+## Metronome
+- Choose the BPM or use [Marcar o ritmo], the time signature, the sound and the volume.
+- [Esquerda / direita] sends the click to one side only.
+- [Guardar BPM e compasso na música] saves you doing it again.
+- In [Utilitários] you choose after how long it stops by itself.
+## Count-in
+[Contagem de entrada (1 compasso)] gives one bar of clicks before the track or the autoscroll starts.
+## Autoscroll
+The page goes down by itself over the length of the song; in [Páginas] and [Palco] it turns. Set the duration, choose how long it waits before starting and save it in the song.
+## Backing track
+Add an audio file to the song. The round bar at the bottom left plays, goes back to the start and skips.
+## A–B loop
+On the track's bar, mark A where the passage begins and B where it ends: it repeats until you clear it.
+## Pad and drums
+- [▶ Pad]: a continuous background in the key of the song, which changes with it.
+- [▶ Bateria] follows the tempo and the time signature. [Virada] plays a fill in the next bar.
+## Recording the rehearsal
+[Gravar] uses the microphone. The recording stays with the song's files.
+
+# partituras Sheet music, notes and drawings
+Add files to the song and write on it.
+## Attachments
+In [Anexos] you add sheet music (PDF or picture), audio, and links to YouTube or other sites.
+## Bookmarks and repeats
+- [Marcar esta página] lets you jump to it later.
+- [Ligar dois sítios (repetições)]: tap the repeat sign and then where it goes. A circle stays there and jumps with one tap.
+## Sticky note
+A reminder attached to the song, for example “piano only at the start”. It is in [Anotações].
+## Drawing
+[Desenhar sobre a página] lets you mark and underline with a finger or a pen. You can undo or erase everything.
+
+# ferramentas Tuner and chords
+In [Utilitários].
+## Tuner
+[Afinador]: choose the instrument and play a string; the needle says whether to tighten or loosen it. It needs permission to use the microphone.
+## Tone generator
+[Gerador de notas] plays a continuous note, to tune or to give the choir its pitch.
+## Chord diagrams
+[Diagramas de acordes] shows where to put your fingers on guitar, ukulele, cavaquinho, mandolin or piano. They can stay at the top of the song, and there are left-handed diagrams.
+
+# pedais Pedals and MIDI
+Turn the page with your foot.
+## Connecting a pedal
+- Pair it in the device's Bluetooth settings, or connect it with a cable.
+- Open [Pedais]. If the model is known you see its drawing; otherwise choose one with the same number of buttons.
+- Tap a button in the drawing, choose what it does and, with [Aprender], press the pedal.
+## What a button can do
+Move on or back, change song, go back to the start, play the track, turn on the metronome, the loop, the autoscroll or full screen. Each press counts once, even if your foot stays down.
+## How far the page moves
+[Deslocamento por toque] chooses how much of the screen moves each time.
+## MIDI
+MIDI pedals and keyboards, over USB or Bluetooth, do the same actions. When a song opens the app can send messages, for example to change the keyboard's sound: write a line such as “MIDI: PC5” in the song and turn on [Enviar as mensagens MIDI das músicas].
+
+# banda Band, projector and messages
+Several devices playing together.
+## Connecting the band
+- All on the same Wi-Fi, on a network you trust: the connection is not encrypted.
+- One device chooses [Ser o líder (os outros seguem este)] and the others [Seguir um líder].
+- An Android phone can also scan the leader's QR with the camera, with Palco closed, and confirm with [Seguir].
+## Messages
+In [Mensagens] write a notice or use one of the quick ones, such as “Repeat the chorus”. It appears in large type over the song; if this device is the leader, it appears for the whole band.
+## Projector
+[Ligar o projetor] shows only the words on a television or another screen: open the address shown on that device. You can turn the screen black and choose how many lines appear at a time.
+## (pc) Projection window
+[Janela de projeção neste computador] opens a second window. Drag it to the other screen and double-click to fill it.
+
+# sincronizar Computer and tablet
+The same songs on both, with no account and no cloud.
+## Over Wi-Fi
+- On the computer, open [Computador e tablet (sincronizar e controlar)] and turn on [Este aparelho recebe os outros].
+- On the tablet, open the same panel, choose the computer and type the six-digit code.
+- Tap [Sincronizar]. What changed on one side goes to the other.
+## Over a USB cable
+Connect the cable, tap [Ligar o cabo USB] on the tablet and turn on USB tethering in the screen that opens. Then choose the computer marked as USB cable.
+## What goes across
+Songs, sets and attachments. Audio recordings stay on the computer. If the same song changed on both sides, the computer's version stays and the other goes to the recycle bin.
+## Remote control
+With [Controlar], one device leads and the other shows the same song, page and position.
+
+# estudio AI Studio
+From a recording to a song with words and chords, in the Mac and Windows versions.
+## (pc) Choosing the recording
+In [Importar] open the [Estúdio IA] and drop an MP3 or WAV. Pasting a link only works with the yt-dlp program installed. Use only recordings you have the right to use.
+## (pc) The first time
+The models have to be downloaded, once. After that the analysis runs on this computer, without the internet.
+## (pc) The words and the parts
+- If you have the right words, paste them or search for them online. Without them the app writes what it hears, and you should check it.
+- Drag the edges of the parts to adjust them and use [+ Nova parte] to give them a name of your own.
+## (pc) The chords
+Listen to the recording with the words following along and correct it: drag a chord, click above a syllable to add another, or on the × to remove it. [Criar a música] saves it in the library.
+
+# partilhar Sharing and printing
+Send a song or a list to someone, in [Partilhar].
+## Copying
+With chords, words only or as ChordPro, to paste in a message.
+## PDF and printing
+[PDF, imprimir e enviar] saves a PDF or a picture, prints, or sends the words and chords. [Imprimir o alinhamento] makes a sheet with the list.
+## Files
+It saves .onsong, .chordpro or .txt, to use in other apps.
+## Cifra Club
+[Enviar para o Cifra Club] copies the chart and opens the page where you paste it, in your account.
+
+# copias Backups
+So that you never lose your songs, in [Utilitários] › [Biblioteca].
+## On this device
+[Cópia de segurança automática semanal] saves the library once a week, without the sheet music and tracks. [Fazer cópia de segurança] saves one now.
+## Google Drive, Dropbox or OneDrive
+- [Cópia automática na nuvem]: choose the place once; when something has changed a full copy goes each day, and on a computer the one before is kept beside it.
+- On a computer, first install the Google Drive, Dropbox or OneDrive program.
+- If a copy fails, the reason appears below it and the app tries again.
+- [Guardar cópia no Google Drive, Dropbox…] makes a single copy by hand, where you choose.
+## Restoring
+[Restaurar cópia / importar ficheiros] brings a copy back. The present library is saved first.
+## Your own server
+[Nuvem (WebDAV / Nextcloud)] works with a server of yours. You can join both sides, only send, or replace with the one in the cloud.
+
+# definicoes Settings and history
+The app's preferences, in [Utilitários].
+## The most useful
+- [Idioma]: Portuguese, English, French or Spanish.
+- [Reabrir o alinhamento ao iniciar].
+- [Mostrar a música seguinte na barra de baixo].
+- [Barra de acentos ao escrever (ç, ã, é…)].
+## Profiles
+[Perfis de definições (voz, guitarra…)] saves the settings under a name and switches with one tap. The cloud account, the name in the band, the pedals and the place of the automatic copy do not change.
+## History and CCLI licence
+[Histórico de atuações] shows what you played and when. [Mais tocadas / relatório CCLI] counts how many times, over a period you choose, and saves the report.
+
+# atalhos Keyboard and quick help
+Shortcuts, and answers for what usually goes wrong.
+## Keyboard
+- Space, Page Down or down arrow: move on. At the end of the song it goes to the next one.
+- Page Up or up arrow: go back.
+- Left and right arrows: previous or next song; in [Páginas] they turn the page.
+- Home and End: start and end of the song.
+- M: metronome. A: autoscroll.
+- F11: full screen. Esc: close or leave.
+## (pc) Mouse
+The right button on a song in the list opens its options. Ctrl with the mouse wheel changes the text size.
+## The devices do not find each other
+Check that they are on the same Wi-Fi and that the app is open on both. If that does not work, type the address by hand or use the USB cable.
+## The tuner or the recording hears nothing
+Allow the microphone in the device's settings and open the panel again.
+## A search on the internet failed
+The app tries twice. If a site refuses, open the page in the browser, copy the chart and use [Colar texto].

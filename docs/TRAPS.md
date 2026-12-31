@@ -41,3 +41,6 @@ Add a line whenever something non-obvious costs time.
 | A sandbox can reject every loopback bind with PermissionDenied. Searching for another port forever stalls the suite | Retry only AddrInUse and report the original error for anything else. Run network tests in CI |
 | Text handed to the library in memory is not saved yet: removing the draft at that moment loses it if the disk refuses the library | The draft goes only after `save_now` succeeds (`hand_draft` and `draft_saved` in `app/draft.rs`) |
 | `str::lines` and `split('\n')` do not end a line at a lone `\r`, but `song::parse` does: a filter by lines lets the hidden one through | Turn `\r\n` and `\r` into `\n` before filtering text from another device |
+| `openOutputStream(uri)` on Android 10 and later does not cut what was in the file: a shorter copy keeps the end of the old one, and a ZIP no longer opens | Open with `"wt"` to write over a file (`Files.rewrite`) |
+| `android/build-dex.sh` stops when the machine has no ECJ or another SDK | It falls back to `javac`; name what is installed: `PLATFORM=android-36 BUILD_TOOLS=35.0.0 sh android/build-dex.sh` |
+| A page may start in the middle of a section: a test that looks for a section's name after turning the device fails with nothing wrong | Follow the first line of the page (`turning_the_device_keeps_the_place`) |

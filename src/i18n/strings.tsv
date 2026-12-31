@@ -476,7 +476,6 @@ Rolar sempre ao abrir	Always scroll on open	Toujours défiler à l'ouverture	Des
 A página desce de forma contínua ao longo da duração da música (padrão {} quando a música não tem duração nem faixa).	The page scrolls down steadily over the song's duration (default {} when the song has no duration or track).	La page défile en continu sur la durée de la chanson ({} par défaut si la chanson n'a ni durée ni piste).	La página baja de forma continua durante la duración de la canción ({} por defecto si la canción no tiene duración ni pista).
 Nos modos Páginas e Palco, as páginas viram sozinhas nesse mesmo tempo.	In Pages and Stage modes, the pages turn by themselves over that same time.	Dans les modes Pages et Scène, les pages se tournent toutes seules sur cette même durée.	En los modos Páginas y Escenario, las páginas pasan solas en ese mismo tiempo.
 Sem duração: usar a duração da faixa de acompanhamento	No duration: use the backing track's length	Sans durée : utiliser la durée de la piste d'accompagnement	Sin duración: usar la duración de la pista de acompañamiento
-Pedais Bluetooth e teclados funcionam como teclas. Ligue o pedal ao telemóvel e use:	Bluetooth pedals and keyboards work as keys. Connect the pedal to the phone and use:	Les pédales Bluetooth et claviers fonctionnent comme des touches. Connectez la pédale au téléphone et utilisez :	Los pedales Bluetooth y teclados funcionan como teclas. Conecte el pedal al teléfono y use:
 Page Down · Espaço · ↓	Page Down · Space · ↓	Page Down · Espace · ↓	Page Down · Espacio · ↓
 Avançar página	Next page	Page suivante	Avanzar página
 Page Up · ↑	Page Up · ↑	Page Up · ↑	Page Up · ↑
@@ -1177,3 +1176,8 @@ Ficheiro escolhido	Chosen file	Fichier choisi	Archivo elegido
 não foi possível escrever nesse sítio	it was not possible to write there	impossible d'écrire à cet endroit	no se pudo escribir en ese lugar
 Escolher pasta…	Choose a folder…	Choisir un dossier…	Elegir carpeta…
 o navegador interno do Android não respondeu; feche a app, volte a abri-la e tente outra vez	Android's built-in browser did not answer; close the app, open it again and try once more	le navigateur interne d'Android n'a pas répondu ; fermez l'application, rouvrez-la et réessayez	el navegador interno de Android no respondió; cierre la app, vuelva a abrirla e inténtelo de nuevo
+Manual	Manual	Manuel	Manual
+Pesquisar no manual	Search the manual	Chercher dans le manuel	Buscar en el manual
+Só no computador	Only on the computer	Seulement sur ordinateur	Solo en el ordenador
+‹ Capítulos	‹ Chapters	‹ Chapitres	‹ Capítulos
+Capítulo seguinte	Next chapter	Chapitre suivant	Capítulo siguiente

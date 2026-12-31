@@ -383,6 +383,10 @@ impl PalcoApp {
                             }
                             ui.add_space(14.);
                             self.dirty |= ui.checkbox(&mut self.lib.settings.start_in_song, tr("Abrir na última música")).changed();
+                            ui.add_space(8.0);
+                            if action(ui, tr("Manual"), false) {
+                                self.open_manual();
+                            }
                             ui.add_space(12.);
                         });
                     });

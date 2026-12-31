@@ -209,6 +209,7 @@ impl PalcoApp {
             conn: Default::default(),
             pedal: Default::default(),
             auto_copy: Default::default(),
+            manual: Default::default(),
             sync: Default::default(),
             pending_restore: None,
             ask_language: false,
@@ -519,6 +520,12 @@ impl PalcoApp {
                 app.web_status = crate::tf!("Não foi possível importar: {e}");
             }
             Some("drawing") => app.start_drawing(0.0),
+            Some("manual") => app.open_manual(),
+            Some("manualchapter") => app.open_manual_at("tocar"),
+            Some("manualsearch") => {
+                app.open_manual();
+                app.manual.search = "pedal".into();
+            }
             Some("about") => app.panel = Some(Panel::About),
             Some("setpick") => {
                 if let Some(i) = app.lib.sets.iter().position(|s| !s.folder && s.parent.is_none()) {

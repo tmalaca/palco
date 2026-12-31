@@ -8,7 +8,7 @@ fn no_panel_is_wider_than_a_narrow_phone() {
         Panel::Share, Panel::Video, Panel::Playback, Panel::Pedals, Panel::Utilities, Panel::Annotations, Panel::Attachments, Panel::Organizer,
         Panel::Messages, Panel::Editor, Panel::Import, Panel::LyricsOnly, Panel::About, Panel::Tuner, Panel::Diagrams, Panel::Tones, Panel::Trash,
         Panel::History, Panel::Flow, Panel::Restore, Panel::WebImport, Panel::Band, Panel::Midi, Panel::Cloud, Panel::Sync, Panel::Replace,
-        Panel::Usage, Panel::Profiles,
+        Panel::Usage, Panel::Profiles, Panel::Manual,
     ]
     .into_iter()
     .map(|p| (p, 0))

@@ -22,6 +22,18 @@ time, with the projector following along), find and replace, CCLI usage report a
 This edition builds on [Palco 0.3.0](https://github.com/cp1975-byte/palco/tree/86311da).
 [Beta downloads](https://github.com/tmalaca/palco/releases) · [Site source](site/index.html)
 
+### Not released yet
+
+These come from the original Palco 0.8.0 to 0.9.0, fitted to this edition (see [ADR 0008](docs/agents/adr/0008-what-comes-from-the-original-0-9.md)).
+
+- **A manual inside the app**, in the four languages, with search: Utilities ▸ Manual, or at the end of Home.
+- **Pedals**: a drawing of the pedal, with what each button does. Buttons learn their key, and the actions are the same as in MIDI. Holding the pedal down counts once.
+- **Tempo and time signature** change by touching them in the song's header.
+- **A song that does not say its key** gets a likely one from its chords.
+- **Automatic copy to the cloud**: choose Google Drive, Dropbox, OneDrive or any folder once, and a full copy goes there at most once a day, when something changed.
+- **Page view** leaves less blank at the end of a column.
+- **Import from the internet** tries once more after a passing error, and a crash of Android's browser no longer closes the app.
+
 ### New in the 0.7.3 beta
 
 These come from the original Palco 0.6.0 to 0.7.3, fitted to this edition.

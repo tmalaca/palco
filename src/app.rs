@@ -23,6 +23,7 @@ mod keys;
 mod launch;
 mod leader;
 mod lyrics_only;
+mod manual;
 mod media;
 mod metronome;
 mod midi;
@@ -119,6 +120,8 @@ pub(crate) enum Panel {
     PdfSet,
     /// after a file with several sets: which to keep?
     ImportSets,
+    /// what the app does, in chapters
+    Manual,
 }
 
 pub(crate) struct Metronome {
@@ -364,6 +367,7 @@ pub struct PalcoApp {
     pub(crate) conn: connect::ConnState,
     pub(crate) pedal: pedals::PedalPage,
     auto_copy: autocopy::AutoCopy,
+    manual: manual::ManualPage,
     pub(crate) sync: pcsync::SyncState,
     pub(crate) present: present::PresentState,
     pub(crate) tools: tools::ToolsState,

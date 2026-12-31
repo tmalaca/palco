@@ -845,9 +845,14 @@ fn screens_to_look_at() {
             shot(&mut h, &format!("{n}-live{p}"));
         }
         h.state_mut().desk.mode = desk::Mode::Read;
+        // a song that says neither its key nor its tempo
+        open(&mut h, "Sem dados\nBanda Exemplo\n\nVerso 1:\n[G]Uma [D]noite de [Em]verão\n[C]e a gui[D]tarra à es[G]pera\n");
+        h.run_steps(4);
+        shot(&mut h, &format!("{n}-guess"));
+        h.state_mut().lib.settings.copy = library::DeviceCopy { to: "/nenhures".into(), name: "Google Drive".into(), last: 1_800_000_000, error: "A cópia automática falhou: sem espaço".into(), ..Default::default() };
         for (p, s, k) in [(Panel::Style, 0, "style0"), (Panel::Style, 1, "style1"), (Panel::Style, 2, "style2"), (Panel::Playback, 0, "playback"), (Panel::Pedals, 0, "pedals"), (Panel::Flow, 0, "flow"), (Panel::Diagrams, 0, "diagrams"), (Panel::Utilities, 0, "utilities")] {
             if n == "phone" {
-                h.set_size(vec2(w, 1700.));
+                h.set_size(vec2(w, if p == Panel::Utilities { 3600. } else { 1700. }));
             }
             h.state_mut().panel = Some(p);
             h.state_mut().style_tab = s;
@@ -869,7 +874,7 @@ fn every_row_of_utilities_does_something() {
         ("Mais tocadas / relatório CCLI", Panel::Usage), ("Perfis de definições (voz, guitarra…)", Panel::Profiles), ("Preferências de estilo", Panel::Style), ("Organizador", Panel::Organizer),
         ("Partilhar", Panel::Share), ("Reprodução", Panel::Playback), ("Gerador de notas", Panel::Tones), ("Diagramas de acordes", Panel::Diagrams), ("Ordem das secções (Flow)", Panel::Flow),
         ("Pedais", Panel::Pedals), ("Anotações", Panel::Annotations), ("Projetor (letra num ecrã ou TV)", Panel::Video), ("Restaurar cópia / importar ficheiros", Panel::Restore),
-        ("Histórico de atuações", Panel::History), ("Reciclagem", Panel::Trash), ("Acerca", Panel::About),
+        ("Histórico de atuações", Panel::History), ("Reciclagem", Panel::Trash), ("Acerca", Panel::About), ("Manual", Panel::Manual),
     ];
     for (label, to) in rows {
         panel(&mut h, Panel::Utilities);
