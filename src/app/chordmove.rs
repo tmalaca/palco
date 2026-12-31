@@ -238,7 +238,7 @@ pub(crate) fn move_chord(lines: &mut [Line], from: usize, k: usize, to: usize, m
     }
 }
 
-const CHORD_BG: Color32 = Color32::from_rgb(0x1E, 0x9E, 0x8F);
+const CHORD_BG: Color32 = Color32::from_rgb(0x4B, 0x4F, 0xA8);
 
 /// For singing along: each word of the chart's lyric lines with when it is
 /// sung, found by walking the chart's words and the heard words together
@@ -478,7 +478,7 @@ pub(crate) fn editor_singing(ui: &mut Ui, id: &str, text: &mut String, dark: boo
         let n = n.trim().replace(['[', ']'], "");
         (!n.is_empty()).then_some(n)
     };
-    egui::Frame::default().fill(Color32::from_rgb(0xE2, 0xF4, 0xF1)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+    egui::Frame::default().fill(Color32::from_rgb(0xFB, 0xEF, 0xD6)).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let hints = if FINGER {
             ["Adicionar: toque por cima da sílaba onde quer o acorde.", "Remover: toque no acorde e depois no ×.", "Mudar de sítio: arraste o acorde."]
@@ -555,12 +555,12 @@ pub(crate) fn editor_singing(ui: &mut Ui, id: &str, text: &mut String, dark: boo
             let c = if let Spots::Words(origin, _) = &spots {
                 let ghost = Rect::from_min_size(pos2(x, rect.top() + 5.0), vec2(26.0, 25.0));
                 ui.painter().line_segment([pos2(x, ghost.bottom()), pos2(x, origin.y + 3.0)], Stroke::new(1.5_f32, CHORD_BG));
-                ui.painter().rect(ghost, CornerRadius::same(6), Color32::from_rgb(0xD3, 0xEE, 0xEA), Stroke::new(1.5_f32, CHORD_BG), StrokeKind::Inside);
+                ui.painter().rect(ghost, CornerRadius::same(6), Color32::from_rgb(0xF8, 0xE3, 0xB8), Stroke::new(1.5_f32, CHORD_BG), StrokeKind::Inside);
                 ghost.center()
             } else {
                 let c = pos2(x, rect.top() + 6.0);
                 ui.painter().line_segment([c, pos2(x, rect.bottom() - 4.0)], Stroke::new(2.0_f32, CHORD_BG));
-                ui.painter().circle(c, 6.5, Color32::from_rgb(0xD3, 0xEE, 0xEA), Stroke::new(1.5_f32, CHORD_BG));
+                ui.painter().circle(c, 6.5, Color32::from_rgb(0xF8, 0xE3, 0xB8), Stroke::new(1.5_f32, CHORD_BG));
                 c
             };
             for d in [vec2(4.0, 0.0), vec2(0.0, 4.0)] {
@@ -638,9 +638,9 @@ pub(crate) fn editor_singing(ui: &mut Ui, id: &str, text: &mut String, dark: boo
         }
         egui::Area::new(area_id).order(egui::Order::Foreground).fixed_pos(at).constrain_to(room).show(ui.ctx(), |ui| {
             egui::Frame::default()
-                .fill(Color32::from_rgb(0xE2, 0xF4, 0xF1))
+                .fill(Color32::from_rgb(0xFB, 0xEF, 0xD6))
                 .stroke(Stroke::new(1.5_f32, CHORD_BG))
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(5))
                 .inner_margin(egui::Margin::same(8))
                 .shadow(egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(60) })
                 .show(ui, |ui| {
@@ -662,7 +662,7 @@ pub(crate) fn editor_singing(ui: &mut Ui, id: &str, text: &mut String, dark: boo
                                 pick = Some(c.clone());
                             }
                         }
-                        let field = ui.add(egui::TextEdit::singleline(&mut st.name).hint_text(crate::i18n::tr("outro, ex.: Bm7")).desired_width(135.0));
+                        let field = ui.add(crate::theme::field(&mut st.name).hint_text(crate::i18n::tr("outro, ex.: Bm7")).desired_width(135.0));
                         if st.focus {
                             // (asked to the memory: true even with the window behind others)
                             if ui.memory(|m| m.has_focus(field.id)) {

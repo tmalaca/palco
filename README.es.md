@@ -15,6 +15,8 @@ batería, grabadora de ensayos, conexión con la banda por WiFi (líder y seguid
 sincronización en la nube por WebDAV, sincronización entre ordenador y tableta por WiFi, un Estudio IA en el ordenador (grabación → cifrado, con los acordes revisados arrastrándolos), un proyector de letras para una TV o segunda pantalla, modo escenario (una sección cada
 vez, con el proyector acompañando), buscar y reemplazar, informe de uso CCLI y perfiles de ajustes.
 
+Un manual dentro de la app explica todo lo que hace: Palco lo propone la primera vez que se abre y queda siempre en Más ▸ Ajustes ▸ Manual.
+
 | Canción | Biblioteca | Modo escenario | Ajustes (en francés) |
 |---|---|---|---|
 | ![canción](screenshots/song.png) | ![biblioteca](screenshots/library.png) | ![escenario](screenshots/stage-mode.png) | ![ajustes](screenshots/settings-french.png) |
@@ -22,6 +24,27 @@ vez, con el proyector acompañando), buscar y reemplazar, informe de uso CCLI y 
 Descargue desde la página Releases: la app de Android (APK); para Linux, el `.deb` (Ubuntu, Debian, Mint, Pop!_OS), el `.rpm` (Fedora, openSUSE), la `.AppImage` (cualquier distribución: hágala ejecutable y ábrala), el paquete de Arch o el `.tar.gz` (descomprima y ejecute `./install.sh`) — distribuciones de 2024 en adelante; para Windows, el instalador `-setup.exe`.
 
 ## Novedades
+
+### 0.9.0
+
+- **Un manual dentro de la app**: 18 capítulos explican, paso a paso, todo lo que hace Palco. Se propone la primera vez que se abre la app, justo después del idioma, y queda en Más ▸ Ajustes ▸ Manual, con búsqueda. En portugués, inglés, francés y español.
+- **Un icono nuevo**: una tableta con notas musicales.
+
+### 0.8.1
+
+- **Barra superior más ordenada**: todos los iconos están a la izquierda, y la batería y la hora a la derecha, con los números del mismo tamaño.
+- **Pedales para pasar página**: mantener pulsado el pedal (o una tecla) pasa ahora una sola página o una sola canción. Antes podía saltarse canciones. La ventana del proyector sigue la misma regla.
+- **Nombre del pedal**: la página de los pedales muestra el nombre del pedal conectado sin palabras de más.
+
+### 0.8.0
+
+- **Un aspecto nuevo**: azul noche y ámbar, con iconos propios de Palco, barra lateral en el ordenador y barra inferior en la tableta. La página guarda el espacio para la canción, y los colores y la barra se pueden cambiar en Estilo.
+- **La canción arriba**: título grande, con el BPM, el compás y el tono siempre a la vista. Toque cualquiera para cambiarlo. Cuando la canción no tiene el tono escrito, la app lo averigua por los acordes.
+- **Canción siguiente, hora y batería**: en un repertorio, la barra de arriba muestra siempre la canción siguiente, o "Fin" en la última, y la barra de iconos muestra la hora y la batería.
+- **Copia de seguridad automática**: elija una carpeta, como Dropbox en el ordenador o Google Drive en la tableta, y Palco guarda allí la copia solo. También puede guardar una cuando quiera y restaurarla desde el mismo sitio.
+- **Pedales para pasar página**: la página muestra un dibujo del modelo de su pedal, y cada pulsador se enciende cuando tiene una acción.
+- **Cifra Club**: buscar e importar cifrados vuelve a funcionar. Si el navegador de la tableta se bloquea, Palco se abre de nuevo solo y termina la importación.
+- **Utilidades por secciones**: esta canción, añadir, herramientas, conexiones, biblioteca y ajustes, cada cosa en su sitio.
 
 ### 0.7.3
 

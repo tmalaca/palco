@@ -32,7 +32,9 @@ pub const EXT_AUDIO: [&str; 8] = ["mp3", "wav", "ogg", "oga", "flac", "m4a", "aa
 /// MIME types offered in the file picker for each use.
 pub const MIME_SHEETS: &str = "application/pdf,image/png,image/jpeg,image/webp";
 pub const MIME_AUDIO: &str = "audio/*,audio/mpeg,audio/wav,audio/x-wav,audio/ogg,audio/flac,audio/mp4,audio/aac";
-pub const MIME_SONGS: &str = "text/*,application/octet-stream,application/json,application/pdf,application/zip,application/x-zip-compressed,text/xml,application/xml";
+/// Everything: Google Drive gives a copy of Palco (and ChordPro, OnSong… files) a type of its
+/// own, and with a list here it showed them greyed out, impossible to choose.
+pub const MIME_SONGS: &str = "*/*";
 
 /// Number of pages (1 for an image, 0 if it can't be read).
 pub fn page_count(path: &Path) -> usize {

@@ -90,6 +90,12 @@ fn lookup(pt: &str, lang: usize) -> Option<&'static str> {
     table().get(pt).map(|t| t[col]).filter(|t| !t.is_empty())
 }
 
+/// Is this Portuguese text in the table?
+#[cfg(test)]
+pub(crate) fn known(pt: &str) -> bool {
+    table().contains_key(pt)
+}
+
 /// The text in the chosen language (or as written, when there is no translation).
 pub fn tr(pt: &str) -> &str {
     lookup(pt, language()).unwrap_or(pt)
@@ -216,6 +222,9 @@ mod tests {
     #[test]
     fn every_symbol_can_be_drawn() {
         let mut used: std::collections::BTreeSet<char> = TABLE.lines().filter(|l| !l.starts_with('#')).flat_map(str::chars).collect();
+        for manual in [include_str!("i18n/manual.pt.txt"), include_str!("i18n/manual.en.txt"), include_str!("i18n/manual.fr.txt"), include_str!("i18n/manual.es.txt")] {
+            used.extend(manual.chars());
+        }
         let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
         while let Some(d) = dirs.pop() {
             for e in std::fs::read_dir(d).unwrap().flatten() {
@@ -239,6 +248,47 @@ mod tests {
         }
     }
 
+    /// Every text the screens ask for has its translations.
+    #[test]
+    fn no_text_is_left_untranslated() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_some_and(|n| n != "i18n.rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut missing = Vec::new();
+        for f in files {
+            let src = std::fs::read_to_string(&f).unwrap();
+            for start in ["tr(\"", "tf!(\""] {
+                for (at, _) in src.match_indices(start) {
+                    // `foo_tr("` is another function.
+                    if src[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let rest = &src[at + start.len()..];
+                    let mut end = 0;
+                    let b = rest.as_bytes();
+                    while end < b.len() && b[end] != b'"' {
+                        end += if b[end] == b'\\' { 2 } else { 1 };
+                    }
+                    let key = unescape(&rest[..end].replace("\\\"", "\""));
+                    if key.chars().any(char::is_alphabetic) && table().get(key.as_str()).is_none_or(|t| t.iter().any(|x| x.is_empty())) {
+                        missing.push(format!("{}: {key}", f.file_name().unwrap().to_string_lossy()));
+                    }
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "without translation:\n{}", missing.join("\n"));
+    }
     #[test]
     fn table_is_well_formed() {
         // every line: four columns, no duplicate keys, same holes in each language

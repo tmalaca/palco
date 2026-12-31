@@ -29,6 +29,7 @@ pub mod sheet;
 pub mod single;
 pub mod song;
 pub mod theme;
+pub mod tone;
 pub mod webimport;
 #[cfg(windows)]
 pub mod webwindow;

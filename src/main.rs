@@ -28,10 +28,13 @@ fn main() -> eframe::Result<()> {
                 }
                 i += 1;
             }
-            // the app icon as a PNG (for the Linux package): `--icon out.png [size]`
+            // the app icon as a PNG (for the packages): `--icon out.png [size]`;
+            // `--icon out.png size front` writes the front layer of the Android icon
             "--icon" if i + 1 < args.len() => {
                 let n: u32 = args.get(i + 2).and_then(|s| s.parse().ok()).unwrap_or(256);
-                let img = image::RgbaImage::from_raw(n, n, palco::theme::app_icon(n)).expect("icon");
+                let front = args.get(i + 3).is_some_and(|a| a == "front");
+                let rgba = if front { palco::theme::icon_art(n, 404.0) } else { palco::theme::app_icon(n) };
+                let img = image::RgbaImage::from_raw(n, n, rgba).expect("icon");
                 if let Err(e) = img.save(&args[i + 1]) {
                     eprintln!("{e}");
                 }

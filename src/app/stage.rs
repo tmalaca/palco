@@ -91,7 +91,7 @@ pub(super) fn stage_blocks(l: &SongLayout, cuts: &[usize]) -> Vec<(String, f32, 
         }
     };
     match l.sections.first() {
-        None => stanzas(&mut v, f32::MIN, l.height - 20.0),
+        None => stanzas(&mut v, f32::MIN, l.height - TAIL),
         Some((_, y0, _)) => {
             stanzas(&mut v, f32::MIN, *y0 - 8.0);
             for (n, a, b) in &l.sections {
@@ -109,7 +109,7 @@ impl PalcoApp {
         let margin = if wide { 30.0 } else { 12.0 };
         let head = 34.0;
         let foot = 52.0;
-        let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + head), pos2(full.right() - margin, full.bottom() - foot));
+        let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + head), pos2(full.right() - if wide { STRIP_ROOM } else { margin }, full.bottom() - foot));
         let low = self.s().low_light;
 
         // which section, and the text size that makes it fill the area (cached)
@@ -161,12 +161,11 @@ impl PalcoApp {
         let painter = ui.painter_at(full);
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let sub = if low { Color32::from_gray(150) } else { Color32::from_gray(100) };
-        let title = &parsed.meta.title;
         let name = blocks.get(sec).map(|b| b.0.clone()).unwrap_or_default();
         painter.text(
             pos2(area.left(), full.top() + head / 2.0),
             Align2::LEFT_CENTER,
-            format!("{title}{}", if name.is_empty() { String::new() } else { format!("  ·  {name}") }),
+            name,
             FontId::proportional(16.0),
             sub,
         );
@@ -182,7 +181,7 @@ impl PalcoApp {
             let h = y1 - y0;
             let top = area.top() + ((area.height() - h) / 2.0).max(0.0);
             let boxr = Rect::from_min_size(pos2(area.left() + dx, top - 8.0), vec2(area.width(), h + 16.0));
-            painter.rect_stroke(boxr, CornerRadius::same(10), Stroke::new(2.0_f32, APP_COLOR.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+            painter.rect_stroke(boxr, CornerRadius::same(5), Stroke::new(2.0_f32, APP_COLOR.gamma_multiply(0.8)), egui::StrokeKind::Inside);
             let clip = painter.with_clip_rect(boxr.shrink(2.0));
             let off = vec2(area.left() + dx + 12.0, top - y0);
             for op in &l.ops {
@@ -223,7 +222,7 @@ impl PalcoApp {
         };
         if let Some(t) = next_label {
             let r = Rect::from_min_max(pos2(area.left(), full.bottom() - foot + 8.0), pos2(area.right(), full.bottom() - 8.0));
-            painter.rect_filled(r, CornerRadius::same(8), if low { Color32::from_gray(28) } else { Color32::from_black_alpha(18) });
+            painter.rect_filled(r, CornerRadius::same(4), if low { Color32::from_gray(28) } else { Color32::from_black_alpha(18) });
             painter.with_clip_rect(r).text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, t, FontId::proportional(18.0), fg);
         }
         // the projector follows the section (hybrid mode); the bottom bar
@@ -264,7 +263,7 @@ mod tests {
     use super::*;
 
     fn lay(sections: Vec<(String, f32, f32)>, rows: Vec<f32>, breaks: Vec<f32>) -> SongLayout {
-        SongLayout { ops: Vec::new(), height: 520.0, sections, diagrams: Vec::new(), rows, breaks, key_rect: None }
+        SongLayout { ops: Vec::new(), height: 504.0, sections, diagrams: Vec::new(), rows, breaks, lifted: 0.0 }
     }
 
     #[test]

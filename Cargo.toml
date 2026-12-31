@@ -1,6 +1,6 @@
 [package]
 name = "palco"
-version = "0.7.3"
+version = "0.9.0"
 edition = "2021"
 description = "Songbook app for musicians: chord charts, sets, transpose, metronome and autoscroll"
 license = "MIT"
@@ -127,6 +127,7 @@ winresource = "0.1.34"
 [package.metadata.android]
 package = "org.palco.app"
 # 64-bit ARM (most tablets/phones), 32-bit ARM (older or budget tablets), x86_64 (emulators, a few tablets)
+resources = "android/res"
 build_targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
 
 [package.metadata.android.sdk]
@@ -164,6 +165,7 @@ required = false
 
 [package.metadata.android.application]
 label = "Palco"
+icon = "@mipmap/ic_launcher"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
 
 [package.metadata.android.application.activity]

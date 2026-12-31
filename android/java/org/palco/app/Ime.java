@@ -65,6 +65,35 @@ public class Ime {
         });
     }
 
+    /**
+     * Close the app and open it again at once: when Android refuses to start
+     * the browser's helper process, showing another app's window for a
+     * moment and starting anew cures it (seen on a Lenovo tablet). It is the
+     * small volume panel: it leaves our window in sight under it, without
+     * which Android would not let us come back.
+     */
+    public static void reopen(final Activity a) {
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                final android.content.Intent i = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
+                if (i == null) return;
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                try {
+                    a.startActivity(new android.content.Intent("android.settings.panel.action.VOLUME"));
+                } catch (Exception e) {
+                    android.util.Log.w("Palco", "browser: " + e);
+                }
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                    public void run() {
+                        android.util.Log.i("Palco", "browser: opening the app again");
+                        a.startActivity(i);
+                        Runtime.getRuntime().exit(0);
+                    }
+                }, 900);
+            }
+        });
+    }
+
     static void reset() {
         muted = true;
         edit.setText("");

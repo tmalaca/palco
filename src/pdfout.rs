@@ -124,7 +124,7 @@ fn song_into(doc: &mut Doc, ps: &PrintSong, pref: Enharmonic) {
         doc.line_at(1, 12.0, &m.artist, (0.3, 0.3, 0.3));
     }
     let mut info = Vec::new();
-    if let Some(k) = &m.key {
+    if let Some(k) = m.tone() {
         info.push(crate::tf!("Tom: {k}"));
     }
     if let Some(c) = m.capo.filter(|c| *c > 0) {

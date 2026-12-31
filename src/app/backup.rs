@@ -101,7 +101,7 @@ impl PalcoApp {
         let Some(lib) = read_backup(&bytes) else { return false };
         let when = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| library::format_date_time(d.as_secs())).unwrap_or_default();
         let name = Self::picked_name(path.file_name().and_then(|n| n.to_str()).unwrap_or("")).to_string();
-        self.pending_restore = Some(PendingRestore { name, when, songs: lib.songs.len(), sets: lib.sets.len(), bytes });
+        self.pending_restore = Some(PendingRestore { name, when, songs: lib.songs.len(), sets: lib.sets.iter().filter(|s| !s.folder).count(), bytes });
         self.panel = Some(Panel::Restore);
         true
     }

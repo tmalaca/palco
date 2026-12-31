@@ -88,7 +88,10 @@ pub struct PenStroke {
 pub struct Meta {
     pub title: String,
     pub artist: String,
+    /// The key the chart states.
     pub key: Option<String>,
+    /// The key its chords point to, when it states none.
+    pub guess: Option<String>,
     pub tempo: Option<f32>,
     pub time: Option<(u32, u32)>,
     pub capo: Option<i32>,
@@ -96,6 +99,14 @@ pub struct Meta {
     /// Labels from a "Keywords:" / "Tags:" line (SongbookPro tags, MobileSheets genres).
     pub tags: Vec<String>,
     pub extra: Vec<(String, String)>,
+}
+
+impl Meta {
+    /// The key to play in: the one the chart states, else the one found from
+    /// its chords.
+    pub fn tone(&self) -> Option<&str> {
+        self.guess.as_deref().or(self.key.as_deref())
+    }
 }
 
 #[derive(Clone, Default, Debug)]
@@ -308,6 +319,36 @@ fn apply_meta(meta: &mut Meta, k: &str, v: &str) -> bool {
     true
 }
 
+/// The song's text with one of its data ("Tempo: 120") replaced, added or, with an
+/// empty value, taken out. It may be written in either way a song has: a plain
+/// "Tempo: 120" line or the ChordPro {tempo: 120}.
+pub fn with_meta(text: &str, name: &str, value: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let lname = name.to_lowercase();
+    let is_it = |l: &str| !l.contains('[') && l.split_once(':').is_some_and(|(k, _)| k.trim().to_lowercase() == lname);
+    let inside = |l: &str| l.trim().strip_prefix('{').and_then(|l| l.strip_suffix('}')).map(str::to_string);
+    let head = |l: &str| inside(l).is_some_and(|l| matches!(l.split(':').next().unwrap_or("").trim().to_lowercase().as_str(), "title" | "t" | "artist" | "subtitle" | "st" | "author" | "key" | "tempo" | "time" | "capo" | "duration" | "meta" | "keywords" | "tags"));
+    let at = lines.iter().position(|l| is_it(l) || inside(l).is_some_and(|l| is_it(&l)));
+    match at {
+        Some(i) if value.is_empty() => {
+            lines.remove(i);
+        }
+        Some(i) => lines[i] = if inside(&lines[i]).is_some() { format!("{{{lname}: {value}}}") } else { format!("{name}: {value}") },
+        None if value.is_empty() => {}
+        // a ChordPro song: with its other data, in the same writing
+        None if lines.iter().take(12).any(|l| head(l)) => {
+            let last = lines.iter().take(12).rposition(|l| head(l)).unwrap_or(0);
+            lines.insert(last + 1, format!("{{{lname}: {value}}}"));
+        }
+        None => {
+            // after the title, the artist and what is already there; never among the verses
+            let at = lines.iter().take(12).position(|l| l.trim().is_empty() || l.contains('[')).unwrap_or(lines.len().min(12));
+            lines.insert(at, format!("{name}: {value}"));
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -324,6 +365,57 @@ pub(crate) fn meta_line(line: &str) -> Option<(String, String)> {
     } else {
         None
     }
+}
+
+/// What names a song in its text, however it is written: folded, without
+/// chords, spaces or punctuation.
+fn name_key(s: &str) -> String {
+    let mut depth = 0;
+    let bare: String = s
+        .chars()
+        .filter(|c| match c {
+            '[' => {
+                depth += 1;
+                false
+            }
+            ']' => {
+                depth = (depth - 1).max(0);
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect();
+    crate::pdftext::fold(&bare).chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// "Título: X" or "Artista: X" written as a line of the song: whether it is
+/// the title, and the name.
+fn name_label(line: &str) -> Option<(bool, &str)> {
+    let (k, v) = line.split_once(':')?;
+    let v = v.trim();
+    if v.is_empty() || line.contains('[') {
+        return None;
+    }
+    match crate::pdftext::fold(k.trim()).as_str() {
+        "titulo" | "musica" | "nome" | "nome da musica" | "cancao" | "song" | "titre" | "cancion" => Some((true, v)),
+        "artista" | "autor" | "autora" | "autores" | "banda" | "grupo" | "cantor" | "cantora" | "interprete" | "by" | "artiste" | "auteur" => Some((false, v)),
+        _ => None,
+    }
+}
+
+/// A line drawn across the page ("-------").
+fn is_rule(t: &str) -> bool {
+    t.len() >= 5 && t.chars().all(|c| "-=_*~".contains(c))
+}
+
+/// Whether a line above the lyrics only says again who the song is by, or its
+/// title and who it is by. The title by itself doesn't count here.
+fn repeats_name(line: &str, meta: &Meta) -> bool {
+    let (l, t, a) = (name_key(line), name_key(&meta.title), name_key(&meta.artist));
+    if l.is_empty() || a.is_empty() {
+        return false;
+    }
+    (l == a && a.len() > 1) || (!t.is_empty() && (l == format!("{t}{a}") || l == format!("{a}{t}") || ["by", "por", "de"].iter().any(|w| l == format!("{t}{w}{a}"))))
 }
 
 fn is_section_label(line: &str) -> bool {
@@ -441,6 +533,27 @@ pub fn parse(text: &str) -> Parsed {
             continue;
         }
 
+        // the name and the artist written as lines above the song are shown
+        // in the bar, not on the page
+        let above_song = !blocks.iter().any(|b| matches!(b, Block::Line(_) | Block::Tab(_)));
+        if above_song {
+            // the lines ruled around the name go with it (two together are a
+            // staff without its strings named)
+            if is_rule(trimmed) && !lines.peek().is_some_and(|n| is_rule(n.trim())) {
+                continue;
+            }
+            if let Some((is_title, name)) = name_label(trimmed) {
+                let slot = if is_title { &mut meta.title } else { &mut meta.artist };
+                if slot.is_empty() {
+                    *slot = name.to_string();
+                    continue;
+                }
+                if name_key(slot) == name_key(name) {
+                    continue;
+                }
+            }
+        }
+
         if is_section_label(trimmed) {
             in_header = false;
             let name = trimmed.trim_end_matches(':').trim().to_string();
@@ -457,7 +570,8 @@ pub fn parse(text: &str) -> Parsed {
             }
         }
 
-        if in_header && header_lines < 2 && !trimmed.contains('[') {
+        // (with both already named, a plain line is the first of the lyrics)
+        if in_header && header_lines < 2 && !trimmed.contains('[') && (meta.title.is_empty() || meta.artist.is_empty()) {
             if header_lines == 0 && meta.title.is_empty() {
                 meta.title = trimmed.to_string();
             } else if meta.artist.is_empty() {
@@ -467,6 +581,14 @@ pub fn parse(text: &str) -> Parsed {
             continue;
         }
         in_header = false;
+        if above_song && !trimmed.contains('[') {
+            // the title alone: only as a heading, not when it is a line of the lyrics
+            let title = name_key(&meta.title);
+            let heading = !title.is_empty() && name_key(trimmed) == title && lines.peek().is_some_and(|n| n.trim().is_empty()) && !lines.clone().any(|l| name_key(l) == title);
+            if heading || repeats_name(trimmed, &meta) {
+                continue;
+            }
+        }
         blocks.push(Block::Line(parse_line(line)));
     }
     while matches!(blocks.last(), Some(Block::Blank)) {
@@ -477,6 +599,9 @@ pub fn parse(text: &str) -> Parsed {
     }
     if meta.title.is_empty() {
         meta.title = tr("Sem título").into();
+    }
+    if meta.key.as_deref().and_then(key_root).is_none() {
+        meta.guess = crate::tone::find(&blocks);
     }
     Parsed { meta, blocks }
 }
@@ -825,7 +950,7 @@ pub fn key_root(key: &str) -> Option<(i32, bool)> {
 /// Rewrite every chord of the text (and the Key: line) by `shift` semitones.
 pub fn transpose_text(text: &str, shift: i32, pref: Enharmonic) -> String {
     let parsed = parse(text);
-    let flats = parsed.meta.key.as_deref().and_then(key_root).map(|(r, m)| match pref {
+    let flats = parsed.meta.tone().and_then(key_root).map(|(r, m)| match pref {
         Enharmonic::Flat => true,
         Enharmonic::Sharp => false,
         Enharmonic::Auto => key_uses_flats(r + shift, m),
@@ -1523,6 +1648,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn data_is_written_the_way_the_song_has_it() {
+        // plain lines: replaced, added in the header, removed
+        assert_eq!(with_meta("Uma\nEu\nTempo: 90\n\n[C]La\n", "Tempo", "120"), "Uma\nEu\nTempo: 120\n\n[C]La\n");
+        assert_eq!(with_meta("Uma\nEu\n\n[C]La\n", "Time", "6/8"), "Uma\nEu\nTime: 6/8\n\n[C]La\n");
+        assert_eq!(with_meta("Uma\nTempo: 90\n", "Tempo", ""), "Uma\n");
+        // no blank line after the title: still before the verses
+        assert_eq!(with_meta("Uma\n[C]La\n", "Tempo", "80"), "Uma\nTempo: 80\n[C]La\n");
+        // ChordPro: in its own writing, once
+        let t = with_meta("{title: Uma}\n{artist: Eu}\n[C]La\n", "Tempo", "120");
+        assert_eq!(t, "{title: Uma}\n{artist: Eu}\n{tempo: 120}\n[C]La\n");
+        assert_eq!(with_meta(&t, "Tempo", "99"), "{title: Uma}\n{artist: Eu}\n{tempo: 99}\n[C]La\n");
+        for text in [t.as_str(), "Uma\nEu\n\n[C]La\n"] {
+            let m = parse(&with_meta(&with_meta(text, "Tempo", "77"), "Time", "7/8")).meta;
+            assert_eq!((m.title.as_str(), m.time), ("Uma", Some((7, 8))));
+            assert!(m.tempo.is_some_and(|b| b as u32 == 77));
+        }
+    }
+
+    #[test]
     fn words_are_not_chords() {
         for w in ["Assim", "Duas", "Cama", "Ama", "Dama", "Fama", "Audion", "Cansada", "Adiado", "Gama", "Bossa", "G/", "C//"] {
             assert!(parse_chord(w).is_none(), "{w}");
@@ -1824,5 +1968,66 @@ mod tests {
         s.zoom = Some(1.4);
         let back: Song = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.zoom, Some(1.4));
+    }
+
+    fn body(text: &str) -> (String, String, Vec<String>) {
+        let p = parse(text);
+        let lines = p.blocks.iter().filter_map(|b| if let Block::Line(l) = b { Some(l.segs.iter().map(|s| s.1.as_str()).collect::<String>()) } else { None }).collect();
+        (p.meta.title, p.meta.artist, lines)
+    }
+
+    #[test]
+    fn the_name_written_in_the_song_is_not_a_line_of_it() {
+        let want = |t: &str, a: &str, l: &[&str]| (t.to_string(), a.to_string(), l.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        // labels, with the lyrics right after them or not
+        assert_eq!(body("Título: Mar Alto\nArtista: Ana Luz\n\nOlha o mar"), want("Mar Alto", "Ana Luz", &["Olha o mar"]));
+        assert_eq!(body("Artista: Ana Luz\nMúsica: Mar Alto\nOlha o mar\nOutra linha"), want("Mar Alto", "Ana Luz", &["Olha o mar", "Outra linha"]));
+        // said again above the lyrics
+        assert_eq!(body("Mar Alto\nAna Luz\n\nMar Alto\n\nOlha o mar"), want("Mar Alto", "Ana Luz", &["Olha o mar"]));
+        assert_eq!(body("Mar Alto\nAna Luz\n\nMAR ALTO - ANA LUZ\nOlha o mar"), want("Mar Alto", "Ana Luz", &["Olha o mar"]));
+        assert_eq!(body("Mar Alto\nAna Luz\n\nAna Luz\nMar alto (Ana Luz)\nAutor: ana luz\nOlha o mar"), want("Mar Alto", "Ana Luz", &["Olha o mar"]));
+        // ruled off from the song
+        assert_eq!(body("Mar Alto\nAna Luz\nKey: E\n\n{sot}\n-------\n{eot}\n   MAR ALTO - Ana Luz\n{sot}\n-------\n{eot}\n\nOlha o mar"), want("Mar Alto", "Ana Luz", &["Olha o mar"]));
+        assert_eq!(body("Mar Alto\nAna Luz\n\n-----3--\n--------\n--------\nOlha o mar").2.len(), 4);
+        // the artist only named in the text
+        assert_eq!(body("Mar Alto\n\nAutor: Ana Luz\n\nOlha o mar"), want("Mar Alto", "Ana Luz", &["Olha o mar"]));
+    }
+
+    #[test]
+    fn lyrics_that_say_the_name_stay() {
+        // the title is the first line of the lyrics, or comes back later
+        assert_eq!(body("Mar Alto\nAna Luz\n\nMar alto\nLeva-me contigo").2, vec!["Mar alto", "Leva-me contigo"]);
+        assert_eq!(body("Mar Alto\nAna Luz\n\nMar alto\n\nLeva-me\nMar alto").2, vec!["Mar alto", "Leva-me", "Mar alto"]);
+        assert_eq!(body("Mar Alto\nAna Luz\n\n[C]Mar alto\n\nLeva-me").2, vec!["Mar alto", "Leva-me"]);
+        // after the first line, nothing is taken for a name
+        assert_eq!(body("Mar Alto\nAna Luz\n\nLeva-me\nAna Luz\nNome: Maria").2, vec!["Leva-me", "Ana Luz", "Nome: Maria"]);
+        // someone else is credited: that stays on the page
+        assert_eq!(body("Mar Alto\nAna Luz\n\nAutor: Rui Sol\nLeva-me").2, vec!["Autor: Rui Sol", "Leva-me"]);
+    }
+
+    /// `PALCO_CHECK_LIBRARY=<a copy of library.json>`: which lines of real
+    /// songs are taken for their name.
+    #[test]
+    #[ignore]
+    fn names_in_a_real_library() {
+        let path = std::env::var("PALCO_CHECK_LIBRARY").expect("PALCO_CHECK_LIBRARY");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let (mut n, mut taken, mut no_artist) = (0, 0, 0);
+        for s in v["songs"].as_array().unwrap() {
+            let text = s["text"].as_str().unwrap();
+            let p = parse(text);
+            n += 1;
+            let first: Vec<&str> = text.lines().skip(2).filter(|l| !l.trim().is_empty()).take(6).collect();
+            if p.meta.artist.is_empty() {
+                no_artist += 1;
+                println!("no artist: {} | {:?}", p.meta.title, &first[..first.len().min(2)]);
+            }
+            let kept: Vec<String> = body(text).2;
+            for l in first.iter().filter(|l| name_label(l).is_some() || repeats_name(l, &p.meta) || name_key(l) == name_key(&p.meta.title)) {
+                taken += 1;
+                println!("{}: {:?} kept={}", p.meta.title, l, kept.iter().any(|k| name_key(k) == name_key(l)));
+            }
+        }
+        println!("{n} songs, {taken} lines that say a name, {no_artist} without artist");
     }
 }

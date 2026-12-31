@@ -95,7 +95,7 @@ impl PalcoApp {
             self.dirty = true;
         }
         group_label(ui, tr("Procurar um acorde"));
-        ui.add(egui::TextEdit::singleline(&mut self.chord_lookup).hint_text(tr("Ex.: F#m7, Bb, Dsus4")).desired_width(f32::INFINITY));
+        ui.add(crate::theme::field(&mut self.chord_lookup).hint_text(tr("Ex.: F#m7, Bb, Dsus4")).desired_width(f32::INFINITY));
         let mut names: Vec<String> = Vec::new();
         let look = self.chord_lookup.trim().to_string();
         if !look.is_empty() {
@@ -397,7 +397,7 @@ impl PalcoApp {
             }
         });
         group_label(ui, tr("Ordem"));
-        ui.add(egui::TextEdit::singleline(&mut self.flow_text).font(FontId::proportional(18.0)).desired_width(f32::INFINITY).hint_text(tr("Ex.: V1 R V2 R P R")));
+        ui.add(crate::theme::field(&mut self.flow_text).font(FontId::proportional(18.0)).desired_width(f32::INFINITY).hint_text(tr("Ex.: V1 R V2 R P R")));
         ui.horizontal(|ui| {
             if ui.button(tr("Apagar último")).clicked() {
                 let mut v: Vec<&str> = self.flow_text.split_whitespace().collect();
@@ -421,10 +421,10 @@ impl PalcoApp {
         if !self.drawing {
             return;
         }
-        let screen = safe_rect(ctx);
-        let top = screen.top() + if self.full_screen { 8.0 } else { MENUBAR_H + 8.0 };
+        let screen = ctx.available_rect();
+        let top = screen.top() + 8.0;
         egui::Area::new(Id::new("draw_bar")).order(Order::Foreground).fixed_pos(pos2(screen.left() + 8.0, top)).show(ctx, |ui| {
-            Frame::default().fill(Color32::from_rgba_unmultiplied(0x24, 0x24, 0x24, 235)).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+            Frame::default().fill(CAPSULE_BG).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.set_max_width(screen.width() - 32.0);
                     for (i, (name, c)) in PEN_COLORS.iter().enumerate() {
@@ -574,7 +574,7 @@ impl PalcoApp {
                     .unwrap_or_default();
                 card(ui, |ui| {
                     ui.label(RichText::new(crate::tf!("Cópia de {when}")).size(16.0).strong());
-                    ui.label(crate::tf!("{} músicas · {} alinhamentos", b.songs.len(), b.sets.len()));
+                    ui.label(crate::tf!("{} músicas · {} alinhamentos", b.songs.len(), b.sets.iter().filter(|s| !s.folder).count()));
                 });
                 ui.label(
                     RichText::new(tr("Restaurar troca a biblioteca atual pela da cópia. A biblioteca atual é guardada antes, como palco-antes-de-restaurar.json."))
@@ -663,6 +663,7 @@ impl PalcoApp {
 impl PalcoApp {
     pub(super) fn web_tick(&mut self, ctx: &egui::Context, now: f64) {
         use crate::webimport::JobResult;
+        self.web_resume();
         let Some(job) = &self.web_job else { return };
         match job.poll() {
             None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
@@ -688,12 +689,55 @@ impl PalcoApp {
                         self.web_preview = t;
                         self.web_status = tr("Confira o resultado e carregue em Adicionar.").into();
                     }
+                    // Android would not start the browser: a new start of the app does
+                    Err(_) if self.web_reopen() => {}
                     Err(e) => {
                         self.web_status = crate::tf!("Não foi possível importar: {e}");
                         self.web_failed = true;
                     }
                 }
             }
+        }
+    }
+
+    /// The import waiting for the app to open again.
+    fn web_waiting(&self) -> Option<PathBuf> {
+        Some(self.data_file.as_ref()?.parent()?.join("importar-a-seguir"))
+    }
+
+    /// The browser engine is refused: note the import, close the app and open
+    /// it again to go on. Only once for each import.
+    fn web_reopen(&mut self) -> bool {
+        let dead = crate::webimport::ENGINE_DEAD.swap(false, std::sync::atomic::Ordering::Relaxed);
+        if !dead || self.web_resumed {
+            return false;
+        }
+        let (Some(file), Some((url, title, artist))) = (self.web_waiting(), self.web_page.clone()) else { return false };
+        self.save_if_dirty();
+        let note = [url.as_str(), &title, &artist, if self.web_one_tap { "1" } else { "0" }].map(|s| s.replace('\n', " ")).join("\n");
+        if std::fs::write(file, note).is_err() {
+            return false;
+        }
+        self.web_status = tr("A abrir a app outra vez para continuar…").into();
+        crate::ime::reopen();
+        true
+    }
+
+    /// Go on with the import noted before the app opened again.
+    fn web_resume(&mut self) {
+        if self.web_looked || self.shot_mode {
+            return;
+        }
+        self.web_looked = true;
+        let Some(file) = self.web_waiting() else { return };
+        let fresh = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() < 60);
+        let note = std::fs::read_to_string(&file).unwrap_or_default();
+        let _ = std::fs::remove_file(&file);
+        let lines: Vec<&str> = note.split('\n').collect();
+        if let ([url, title, artist, one], true) = (&lines[..], fresh) {
+            self.web_resumed = true;
+            self.panel = Some(Panel::WebImport);
+            self.web_fetch(url.to_string(), title.to_string(), artist.to_string(), *one == "1");
         }
     }
 
@@ -777,7 +821,7 @@ impl PalcoApp {
         group_label(ui, tr("Procurar cifras"));
         let mut go = false;
         ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.web_query).hint_text(tr("Título da música (e artista)")).margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 124.0));
+            let r = ui.add(crate::theme::field(&mut self.web_query).hint_text(tr("Título da música (e artista)")).margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 124.0));
             // On a computer the panel opens ready to type.
             let untouched = self.web_query.is_empty() && self.web_url.is_empty() && self.web_hits.is_empty() && !busy;
             if untouched && !cfg!(any(target_os = "android", target_os = "ios")) && ui.memory(|m| m.focused().is_none()) {
@@ -809,7 +853,7 @@ impl PalcoApp {
         }
         group_label(ui, tr("Ou cole o endereço de uma página"));
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.web_url).hint_text("https://…").margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 124.0));
+            ui.add(crate::theme::field(&mut self.web_url).hint_text("https://…").margin(egui::Margin::symmetric(8, 8)).desired_width(ui.available_width() - 124.0));
             if ui.add_enabled(!busy && !self.web_url.trim().is_empty(), egui::Button::new(tr("Importar")).min_size(vec2(100.0, 36.0))).clicked() {
                 self.web_fetch(self.web_url.trim().to_string(), String::new(), String::new(), false);
             }
@@ -911,7 +955,7 @@ impl PalcoApp {
         let mut caps = false;
         let mut hide = false;
         egui::Area::new(Id::new("accent_bar")).order(Order::Tooltip).fixed_pos(bar.min).show(ctx, |ui| {
-            ui.painter().rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(0x2B, 0x2B, 0x2D));
+            ui.painter().rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(0x23, 0x26, 0x3C));
             ui.painter().line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0_f32, MENU_DARK_STROKE));
             let n = keys.len() as f32 + 2.0;
             // A label says what the row is for, when there is room for it.
@@ -927,9 +971,9 @@ impl PalcoApp {
                 let fill = if on {
                     APP_COLOR
                 } else if resp.is_pointer_button_down_on() {
-                    Color32::from_rgb(0x60, 0x60, 0x64)
+                    Color32::from_rgb(0x5A, 0x60, 0x8C)
                 } else {
-                    Color32::from_rgb(0x46, 0x46, 0x4A)
+                    Color32::from_rgb(0x3A, 0x3F, 0x60)
                 };
                 ui.painter().rect_filled(r, CornerRadius::same(6), fill);
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(20.0), if on { Color32::BLACK } else { Color32::WHITE });
@@ -968,7 +1012,7 @@ impl PalcoApp {
             self.text_focus = None;
             self.lib.settings.accent_bar = false;
             self.dirty = true;
-            self.toast(tr("Barra de acentos desligada. Volta a ligar em Utilitários."), now);
+            self.toast(tr("Barra de acentos desligada. Volta a ligar em Utilitários › Definições."), now);
         }
     }
 }

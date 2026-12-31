@@ -72,6 +72,7 @@ impl PalcoApp {
             Panel::PdfSet => tr("Criar alinhamento"),
             Panel::ImportSets => tr("Alinhamentos do ficheiro"),
             Panel::LyricsOnly => tr("Só a letra"),
+            Panel::Manual => self.manual_title(),
         };
         let done = modal_frame(ctx, title, |ui| match panel {
             Panel::Share => self.share_panel(ui, now),
@@ -86,7 +87,7 @@ impl PalcoApp {
             Panel::Usage => self.usage_panel(ui, now),
             Panel::Profiles => self.profiles_panel(ui, now),
             Panel::Playback => self.playback_panel(ui, now),
-            Panel::Pedals => self.pedals_panel(ui),
+            Panel::Pedals => self.pedals_panel(ui, now),
             Panel::Utilities => self.utilities_panel(ui, now),
             Panel::Style => self.style_panel(ui),
             Panel::Annotations => self.annotations_panel(ui),
@@ -106,6 +107,7 @@ impl PalcoApp {
             Panel::Flow => self.flow_panel(ui, now),
             Panel::Restore => self.restore_panel(ui, now),
             Panel::WebImport => self.web_panel(ui, now),
+            Panel::Manual => self.manual_panel(ui),
             Panel::About => {
                 ui.label(RichText::new("Palco").size(26.0).strong());
                 ui.label(RichText::new(crate::tf!("Versão {v}", v = env!("CARGO_PKG_VERSION"))).size(15.0).color(DARK_LABEL));
@@ -184,7 +186,7 @@ impl PalcoApp {
                 for (i, id) in set.songs.iter().enumerate() {
                     if let Some(s) = self.lib.song(*id) {
                         let m = song::parse(&s.text).meta;
-                        t += &format!("{}. {} ({})\n", i + 1, m.title, m.key.unwrap_or_default());
+                        t += &format!("{}. {} ({})\n", i + 1, m.title, m.tone().unwrap_or_default());
                     }
                 }
                 ui.ctx().copy_text(t);
@@ -212,32 +214,23 @@ impl PalcoApp {
             ui.add(egui::Slider::new(&mut self.metro.bpm, lo..=hi).step_by(1.0).show_value(false));
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new(tr("Marcar o ritmo")).min_size(vec2(130.0, 40.0))).clicked() {
-                    self.metro.taps.retain(|t| now - *t < 2.5);
-                    self.metro.taps.push(now);
-                    let n = self.metro.taps.len();
-                    if n >= 2 {
-                        let avg = (self.metro.taps[n - 1] - self.metro.taps[0]) / (n - 1) as f64;
-                        if avg > 0.0 {
-                            self.metro.bpm = ((60.0 / avg) as f32).round().clamp(lo, hi);
-                        }
-                    }
+                    self.tap_tempo(now);
                 }
                 let running = self.metro.running;
                 if primary_button(ui, if running { tr("■ Parar") } else { tr("▶ Iniciar") }, if running { SECONDARY } else { APP_COLOR }) {
                     self.toggle_metronome(now);
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Compasso"));
-                for n in [2u32, 3, 4, 6] {
-                    let label = if n == 6 { "6/8".to_string() } else { format!("{n}/4") };
-                    if ui.selectable_label(self.metro.beats_per_bar == n, label).clicked() {
+                for n in [2u32, 3, 4, 5, 6, 7, 9, 12] {
+                    if ui.selectable_label(self.metro.beats_per_bar == n, bar_label(n)).clicked() {
                         self.metro.beats_per_bar = n;
                     }
                 }
             });
             let (beat, on) = self.metro_state(now).unwrap_or((u32::MAX, false));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for b in 0..self.metro.beats_per_bar {
                     let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
                     let lit = on && b == beat;
@@ -266,13 +259,16 @@ impl PalcoApp {
             }
             if self.current.is_some() && ui.button(tr("Guardar BPM e compasso na música")).clicked() {
                 let bpm = format!("{:.0}", self.metro.bpm);
-                let time = if self.metro.beats_per_bar == 6 { "6/8".to_string() } else { format!("{}/4", self.metro.beats_per_bar) };
+                // a song in 6/4 stays in 6/4: only a different count is written
+                let had = self.current_song().and_then(|s| song::parse(&s.text).meta.time);
                 self.edit_meta("Tempo", &bpm);
-                self.edit_meta("Time", &time);
+                if had.is_none_or(|t| t.0 != self.metro.beats_per_bar) {
+                    self.edit_meta("Time", &bar_label(self.metro.beats_per_bar));
+                }
                 self.toast(tr("Guardado na música"), now);
             }
             ui.label(
-                RichText::new(tr("O metrónomo pisca na barra de menus e na barra inferior: verde-água no 1.º tempo, cinzento nos outros."))
+                RichText::new(tr("O metrónomo pisca no botão em baixo: âmbar no 1.º tempo, cinzento nos outros."))
                     .size(12.0)
                     .color(DARK_LABEL),
             );
@@ -350,35 +346,13 @@ impl PalcoApp {
     pub(super) fn edit_meta(&mut self, name: &str, value: &str) {
         let Some(id) = self.current else { return };
         let Some(song) = self.lib.song_mut(id) else { return };
-        let mut lines: Vec<String> = song.text.lines().map(|l| l.to_string()).collect();
-        let lname = name.to_lowercase();
-        let found = lines
-            .iter()
-            .position(|l| !l.contains('[') && l.split_once(':').map(|(k, _)| k.trim().to_lowercase() == lname).unwrap_or(false));
-        match found {
-            Some(i) if value.is_empty() => {
-                lines.remove(i);
-            }
-            Some(i) => lines[i] = format!("{name}: {value}"),
-            None if !value.is_empty() => {
-                let mut at = 0;
-                for (i, l) in lines.iter().enumerate().take(12) {
-                    if l.trim().is_empty() {
-                        break;
-                    }
-                    at = i + 1;
-                }
-                lines.insert(at.min(lines.len()), format!("{name}: {value}"));
-            }
-            None => {}
-        }
-        song.text = lines.join("\n") + "\n";
+        song.text = song::with_meta(&song.text, name, value);
         self.dirty = true;
     }
 
-    fn pedals_panel(&mut self, ui: &mut Ui) {
-        ui.label(tr("Pedais Bluetooth e teclados funcionam como teclas. Ligue o pedal ao telemóvel e use:"));
-        ui.add_space(6.0);
+    fn pedals_panel(&mut self, ui: &mut Ui, now: f64) {
+        self.pedal_section(ui, now);
+        group_label(ui, tr("Teclas"));
         for (k, a) in [
             (tr("Page Down · Espaço · ↓"), tr("Avançar página")),
             (tr("Page Up · ↑"), tr("Recuar página")),
@@ -407,8 +381,225 @@ impl PalcoApp {
         );
     }
 
+    /// The utilities: six sections to choose from at the top, and only the
+    /// chosen one below, in cards of related choices.
     fn utilities_panel(&mut self, ui: &mut Ui, now: f64) {
-        // language first, with each name in its own language
+        let mut tab = self.util_tab.unwrap_or(if self.current.is_some() { 0 } else { 1 });
+        ui.add_space(4.0);
+        section_tiles(
+            ui,
+            &[
+                (Icon::Songs, tr("Esta música")),
+                (Icon::Plus, tr("Adicionar")),
+                (Icon::Metronome, tr("Ferramentas")),
+                (Icon::Link, tr("Ligações")),
+                (Icon::Books, tr("Biblioteca")),
+                (Icon::Settings, tr("Definições")),
+            ],
+            &mut tab,
+        );
+        self.util_tab = Some(tab);
+        ui.add_space(4.0);
+        match tab {
+            0 => self.utilities_song(ui, now),
+            1 => self.utilities_add(ui, now),
+            2 => self.utilities_tools(ui),
+            3 => self.utilities_links(ui),
+            4 => self.utilities_library(ui, now),
+            _ => self.utilities_settings(ui),
+        }
+        ui.add_space(12.0);
+    }
+
+    /// A row that opens another panel.
+    fn opens(&mut self, ui: &mut Ui, icon: Icon, name: &str, about: &str, panel: Panel) {
+        if option_row(ui, icon, SECONDARY, name, about, "›").clicked() {
+            self.panel = Some(panel);
+        }
+    }
+
+    fn utilities_song(&mut self, ui: &mut Ui, now: f64) {
+        let Some((id, title)) = self.current.and_then(|c| self.lib.song(c).map(|s| (c, crate::library::song_title(s)))) else {
+            ui.add_space(10.0);
+            card(ui, |ui| {
+                ui.label(RichText::new(tr("Abra uma música para ver aqui o que pode fazer com ela.")).size(15.0).color(EMPTY_TEXT));
+            });
+            return;
+        };
+        group_label(ui, &title);
+        card(ui, |ui| {
+            if option_row(ui, Icon::Edit, SECONDARY, tr("Editar"), tr("Mudar a letra, os acordes, o tom e os dados"), "›").clicked() {
+                self.begin_edit(Some(id));
+            }
+            self.opens(ui, Icon::Order, tr("Ordem das secções"), tr("Escolher por que ordem se tocam as partes (Flow)"), Panel::Flow);
+            self.opens(ui, Icon::Attach, tr("Ficheiros da música"), tr("Juntar a partitura (PDF ou imagem) e o áudio"), Panel::Attachments);
+        });
+        group_label(ui, tr("Notas"));
+        card(ui, |ui| {
+            if option_row(ui, Icon::Annotate, SECONDARY, tr("Desenhar"), tr("Riscar e sublinhar à mão por cima da página"), "›").clicked() {
+                self.drawing = true;
+                self.panel = None;
+            }
+            self.opens(ui, Icon::Message, tr("Anotações"), tr("Escrever um lembrete preso a esta música"), Panel::Annotations);
+        });
+        group_label(ui, tr("Copiar ou apagar"));
+        card(ui, |ui| {
+            if option_row(ui, Icon::Copy, SECONDARY, tr("Duplicar"), tr("Fazer uma cópia para mudar à vontade"), "").clicked() {
+                if let Some(id) = self.lib.duplicate_song(id) {
+                    self.dirty = true;
+                    self.open_song(id, now);
+                    self.toast(tr("Música duplicada"), now);
+                }
+            }
+            if option_row(ui, Icon::Bin, DANGER, tr("Apagar"), tr("Pergunta primeiro; depois fica na Reciclagem"), "›").clicked() {
+                self.panel = Some(Panel::ConfirmDelete(id));
+            }
+        });
+    }
+
+    fn utilities_add(&mut self, ui: &mut Ui, _now: f64) {
+        group_label(ui, tr("Já feitas"));
+        card(ui, |ui| {
+            self.opens(ui, Icon::Globe, tr("Importar da internet"), tr("Procurar a cifra pelo nome e guardá-la com um toque"), Panel::WebImport);
+            if option_row(ui, Icon::Import, SECONDARY, tr("Importar ficheiros"), "PDF, SongbookPro, ChordPro, OpenSong, OnSong", "›").clicked() {
+                self.start_pick(super::media::PickFor::NewSongs);
+            }
+            if option_row(ui, Icon::Paste, SECONDARY, tr("Importar texto"), tr("Colar uma cifra que já copiou de outro lado"), "›").clicked() {
+                self.import_text.clear();
+                self.panel = Some(Panel::Import);
+            }
+        });
+        group_label(ui, tr("Criar de raiz"));
+        card(ui, |ui| {
+            if option_row(ui, Icon::Plus, SECONDARY, tr("Nova música"), tr("Escrever a letra e os acordes"), "›").clicked() {
+                self.begin_edit(None);
+            }
+            self.opens(ui, Icon::Lines, tr("Só a letra"), tr("Uma música sem acordes"), Panel::LyricsOnly);
+            // the model runs on a desktop computer only
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if option_row(ui, Icon::Wave, SECONDARY, tr("Estúdio IA"), tr("Tirar a letra e os acordes de uma gravação (MP3, WAV)"), "›").clicked() {
+                self.open_studio(None);
+            }
+        });
+    }
+
+    fn utilities_tools(&mut self, ui: &mut Ui) {
+        group_label(ui, tr("Afinação"));
+        card(ui, |ui| {
+            self.opens(ui, Icon::Fork, tr("Afinador"), tr("Ouve o instrumento e diz se está afinado"), Panel::Tuner);
+            self.opens(ui, Icon::Speaker, tr("Gerador de notas"), tr("Toca uma nota para afinar ou dar o tom"), Panel::Tones);
+        });
+        group_label(ui, tr("Acordes"));
+        card(ui, |ui| {
+            self.opens(ui, Icon::Fretboard, tr("Diagramas de acordes"), tr("Ver onde pôr os dedos em cada acorde"), Panel::Diagrams);
+            if switch_row(ui, tr("Diagramas de acordes para canhotos"), "", &mut self.lib.settings.left_handed) {
+                self.dirty = true;
+            }
+        });
+        group_label(ui, tr("Metrónomo"));
+        card(ui, |ui| {
+            let mut t = self.lib.settings.metronome_timeout;
+            let opts = [(tr("Nunca"), 0u32), ("1 min", 60), ("2 min", 120), ("5 min", 300), ("10 min", 600)];
+            ui.horizontal(|ui| {
+                ui.set_min_height(34.0);
+                ui.label(RichText::new(tr("O metrónomo pára sozinho")).size(16.0).color(LIST_TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let cur = opts.iter().find(|o| o.1 == t).map(|o| o.0).unwrap_or(tr("Nunca"));
+                    egui::ComboBox::from_id_salt("metro_timeout").width(84.0).selected_text(cur).show_ui(ui, |ui| {
+                        for (l, v) in opts {
+                            ui.selectable_value(&mut t, v, l);
+                        }
+                    });
+                });
+            });
+            if t != self.lib.settings.metronome_timeout {
+                self.lib.settings.metronome_timeout = t;
+                self.dirty = true;
+            }
+        });
+    }
+
+    fn utilities_links(&mut self, ui: &mut Ui) {
+        group_label(ui, tr("Outros aparelhos"));
+        card(ui, |ui| {
+            self.opens(ui, Icon::Devices, tr("Computador e tablet"), tr("Passar as músicas de um para o outro e controlar à distância"), Panel::Sync);
+            self.opens(ui, Icon::People, tr("Ligar à banda"), tr("Um lidera e todos veem a mesma música"), Panel::Band);
+        });
+        group_label(ui, tr("No palco"));
+        card(ui, |ui| {
+            self.opens(ui, Icon::Video, tr("Projetor"), tr("Mostrar a letra num ecrã ou TV"), Panel::Video);
+            self.opens(ui, Icon::Pedals, tr("Pedais"), tr("Virar a página com o pé"), Panel::Pedals);
+            self.opens(ui, Icon::Keys, "MIDI", tr("Virar páginas e falar com teclados e outros aparelhos MIDI"), Panel::Midi);
+        });
+    }
+
+    fn utilities_library(&mut self, ui: &mut Ui, now: f64) {
+        group_label(ui, tr("Cópias de segurança"));
+        card(ui, |ui| {
+            if switch_row(ui, tr("Cópia de segurança automática semanal"), "", &mut self.lib.settings.auto_backup) {
+                self.dirty = true;
+            }
+            if option_row(ui, Icon::Save, SECONDARY, tr("Fazer cópia de segurança"), tr("Guarda já uma cópia das músicas neste aparelho"), "").clicked() {
+                let msg = match &self.export_dir {
+                    Some(dir) => {
+                        let path = dir.join("palco-copia-de-seguranca.json");
+                        match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, serde_json::to_string_pretty(&self.lib).unwrap_or_default())) {
+                            Ok(_) => crate::tf!("Cópia guardada em {}", path.display()),
+                            Err(e) => crate::tf!("Erro: {e}"),
+                        }
+                    }
+                    None => tr("Sem pasta para guardar").into(),
+                };
+                self.toast(msg, now);
+            }
+            if option_row(
+                ui,
+                Icon::Share,
+                SECONDARY,
+                tr("Guardar cópia no Google Drive, Dropbox…"),
+                tr("Tudo num só ficheiro: músicas, alinhamentos, partituras e faixas"),
+                "›",
+            )
+            .clicked()
+            {
+                self.save_backup_to(now);
+            }
+            self.opens(ui, Icon::Import, tr("Restaurar e importar"), tr("Trazer de volta uma cópia guardada"), Panel::Restore);
+            self.opens(ui, Icon::Cloud, tr("Nuvem (WebDAV / Nextcloud)"), tr("Guardar e ir buscar as músicas ao seu servidor"), Panel::Cloud);
+        });
+        self.auto_copy_card(ui, now);
+        group_label(ui, tr("Organizar"));
+        card(ui, |ui| {
+            self.opens(ui, Icon::Zoom, tr("Procurar e substituir"), tr("Mudar uma palavra em todas as músicas de uma vez"), Panel::Replace);
+            let bin = self.lib.trash.len();
+            let count = if bin > 0 { format!("{bin}  ›") } else { "›".into() };
+            if option_row(ui, Icon::Bin, SECONDARY, tr("Reciclagem"), tr("Recuperar músicas apagadas"), &count).clicked() {
+                self.panel = Some(Panel::Trash);
+            }
+            if switch_row(ui, tr("Ignorar \"The\" ao ordenar"), "", &mut self.lib.settings.strip_the) {
+                self.dirty = true;
+            }
+            if switch_row(ui, tr("Numerar músicas nos alinhamentos"), "", &mut self.lib.settings.set_show_numbers) {
+                self.dirty = true;
+            }
+        });
+        group_label(ui, tr("Atuações"));
+        card(ui, |ui| {
+            self.opens(ui, Icon::Clock, tr("Histórico de atuações"), tr("O que tocou e em que dia"), Panel::History);
+            self.opens(ui, Icon::Chart, tr("Mais tocadas"), tr("Quantas vezes tocou cada música, e o relatório CCLI"), Panel::Usage);
+        });
+        ui.add_space(10.0);
+        ui.vertical_centered(|ui| {
+            ui.label(
+                RichText::new(crate::tf!("{} músicas · {} alinhamentos", self.lib.songs.len(), self.lib.sets.iter().filter(|s| !s.folder).count()))
+                    .size(12.0)
+                    .color(DARK_LABEL),
+            );
+        });
+    }
+
+    fn utilities_settings(&mut self, ui: &mut Ui) {
+        // each language with its name in its own language
         group_label(ui, &format!("{} · Language", tr("Idioma")).replace("Language · Language", "Language"));
         let w = ui.available_width();
         let mut lang = self.lib.settings.language.min(crate::i18n::LANGUAGES.len() - 1);
@@ -418,148 +609,35 @@ impl PalcoApp {
             crate::i18n::set_language(lang);
             self.dirty = true;
         }
-        group_label(ui, tr("Música"));
-        if menu_row(ui, tr("Nova música"), "›").clicked() {
-            self.begin_edit(None);
-        }
-        if menu_row(ui, tr("Nova música só com a letra (sem acordes)"), "›").clicked() {
-            self.panel = Some(Panel::LyricsOnly);
-        }
-        if menu_row(ui, tr("Editar música atual"), "›").clicked() && self.current.is_some() {
-            self.begin_edit(self.current);
-        }
-        if menu_row(ui, tr("Importar da internet"), "›").clicked() {
-            self.panel = Some(Panel::WebImport);
-        }
-        if menu_row(ui, tr("Importar ficheiros (PDF, SongbookPro, ChordPro, OpenSong, OnSong)"), "›").clicked() {
-            self.start_pick(super::media::PickFor::NewSongs);
-        }
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if menu_row(ui, tr("Estúdio IA: criar a partir de uma gravação (MP3, WAV)"), "›").clicked() {
-            self.open_studio(None);
-        }
-        if menu_row(ui, tr("Ficheiros desta música (partitura, áudio)"), "›").clicked() {
-            self.panel = Some(Panel::Attachments);
-        }
-        if menu_row(ui, tr("Importar texto"), "›").clicked() {
-            self.import_text.clear();
-            self.panel = Some(Panel::Import);
-        }
-        if menu_row(ui, tr("Duplicar música atual"), "").clicked() {
-            if let Some(id) = self.current.and_then(|c| self.lib.duplicate_song(c)) {
-                self.dirty = true;
-                self.open_song(id, now);
-                self.toast(tr("Música duplicada"), now);
+        ui.add_space(8.0);
+        card(ui, |ui| {
+            if option_row(ui, Icon::Info, APP_COLOR, tr("Manual"), tr("Tudo o que o Palco faz, explicado por capítulos"), "›").clicked() {
+                self.open_manual();
             }
-        }
-        if menu_row(ui, tr("Apagar música atual"), "").clicked() {
-            if let Some(c) = self.current {
-                self.panel = Some(Panel::ConfirmDelete(c));
-            }
-        }
-        group_label(ui, tr("Ferramentas"));
-        if toggle_row(ui, tr("Modo de pouca luz"), &mut self.lib.settings.low_light) {
-            self.dirty = true;
-        }
-        if toggle_row(ui, tr("Barra de baixo (secções e posição)"), &mut self.lib.settings.show_live_bar) {
-            self.dirty = true;
-        }
-        // Android's own keyboard has the accents, and the bar never shows there.
-        if !crate::ime::available() && toggle_row(ui, tr("Barra de acentos ao escrever (ç, ã, é…)"), &mut self.lib.settings.accent_bar) {
-            self.dirty = true;
-        }
-        if toggle_row(ui, tr("Mostrar a música seguinte na barra de baixo"), &mut self.lib.settings.show_next_song) {
-            self.dirty = true;
-        }
-        if toggle_row(ui, tr("Reabrir o alinhamento ao iniciar"), &mut self.lib.settings.resume_set) {
-            self.dirty = true;
-        }
-        if toggle_row(ui, tr("Diagramas de acordes para canhotos"), &mut self.lib.settings.left_handed) {
-            self.dirty = true;
-        }
-        let mut t = self.lib.settings.metronome_timeout;
-        let opts = [(tr("Nunca"), 0u32), ("1 min", 60), ("2 min", 120), ("5 min", 300), ("10 min", 600)];
-        ui.horizontal(|ui| {
-            ui.label(tr("O metrónomo pára sozinho"));
-            let cur = opts.iter().find(|o| o.1 == t).map(|o| o.0).unwrap_or(tr("Nunca"));
-            egui::ComboBox::from_id_salt("metro_timeout").selected_text(cur).show_ui(ui, |ui| {
-                for (l, v) in opts {
-                    ui.selectable_value(&mut t, v, l);
-                }
-            });
         });
-        if t != self.lib.settings.metronome_timeout {
-            self.lib.settings.metronome_timeout = t;
-            self.dirty = true;
-        }
-        for (label, p) in [
-            (tr("Computador e tablet (sincronizar e controlar)"), Panel::Sync),
-            (tr("Ligar à banda (líder e seguidores)"), Panel::Band),
-            ("MIDI", Panel::Midi),
-            (tr("Nuvem (WebDAV / Nextcloud)"), Panel::Cloud),
-            (tr("Procurar e substituir em todas as músicas"), Panel::Replace),
-            (tr("Mais tocadas / relatório CCLI"), Panel::Usage),
-            (tr("Perfis de definições (voz, guitarra…)"), Panel::Profiles),
-        ] {
-            if menu_row(ui, label, "›").clicked() {
-                self.panel = Some(p);
+        group_label(ui, tr("Ecrã"));
+        card(ui, |ui| {
+            let s = &mut self.lib.settings;
+            let mut changed = switch_row(ui, tr("Modo de pouca luz"), "", &mut s.low_light);
+            changed |= switch_row(ui, tr("Barra de baixo (secções e posição)"), "", &mut s.show_live_bar);
+            changed |= switch_row(ui, tr("Mostrar a música seguinte na barra de baixo"), "", &mut s.show_next_song);
+            // with the system keyboard the accents are already there
+            if !crate::ime::available() {
+                changed |= switch_row(ui, tr("Barra de acentos ao escrever (ç, ã, é…)"), "", &mut s.accent_bar);
             }
-        }
-        if menu_row(ui, tr("Desenhar na música"), "›").clicked() && self.current.is_some() {
-            self.drawing = true;
-            self.panel = None;
-        }
-        for (label, p) in [
-            (tr("Afinador"), Panel::Tuner),
-            (tr("Gerador de notas"), Panel::Tones),
-            (tr("Diagramas de acordes"), Panel::Diagrams),
-            (tr("Ordem das secções (Flow)"), Panel::Flow),
-            (tr("Pedais"), Panel::Pedals), (tr("Anotações"), Panel::Annotations), (tr("Anexos"), Panel::Attachments), (tr("Projetor (letra num ecrã ou TV)"), Panel::Video)] {
-            if menu_row(ui, label, "›").clicked() {
-                self.panel = Some(p);
+            self.dirty |= changed;
+        });
+        group_label(ui, tr("Arranque e perfis"));
+        card(ui, |ui| {
+            if switch_row(ui, tr("Reabrir o alinhamento ao iniciar"), "", &mut self.lib.settings.resume_set) {
+                self.dirty = true;
             }
-        }
-        group_label(ui, tr("Biblioteca"));
-        if toggle_row(ui, tr("Ignorar \"The\" ao ordenar"), &mut self.lib.settings.strip_the) {
-            self.dirty = true;
-        }
-        if toggle_row(ui, tr("Numerar músicas nos alinhamentos"), &mut self.lib.settings.set_show_numbers) {
-            self.dirty = true;
-        }
-        if toggle_row(ui, tr("Cópia de segurança automática semanal"), &mut self.lib.settings.auto_backup) {
-            self.dirty = true;
-        }
-        if menu_row(ui, tr("Guardar cópia no Google Drive, Dropbox…"), "").clicked() {
-            self.save_backup_to(now);
-        }
-        ui.label(RichText::new(tr("Uma cópia completa (músicas, alinhamentos, partituras e faixas) num só ficheiro, guardada onde escolher: Google Drive, Dropbox, OneDrive ou outra app instalada. Para a trazer de volta: Restaurar › de um ficheiro.")).size(12.0).color(DARK_LABEL));
-        if menu_row(ui, tr("Fazer cópia de segurança"), "").clicked() {
-            let msg = match &self.export_dir {
-                Some(dir) => {
-                    let path = dir.join("palco-copia-de-seguranca.json");
-                    match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, serde_json::to_string_pretty(&self.lib).unwrap_or_default())) {
-                        Ok(_) => crate::tf!("Cópia guardada em {}", path.display()),
-                        Err(e) => crate::tf!("Erro: {e}"),
-                    }
-                }
-                None => tr("Sem pasta para guardar").into(),
-            };
-            self.toast(msg, now);
-        }
-        if menu_row(ui, tr("Restaurar cópia / importar ficheiros"), "›").clicked() {
-            self.panel = Some(Panel::Restore);
-        }
-        if menu_row(ui, tr("Histórico de atuações"), "›").clicked() {
-            self.panel = Some(Panel::History);
-        }
-        let bin = format!("{}", self.lib.trash.len());
-        if menu_row(ui, tr("Reciclagem"), if self.lib.trash.is_empty() { "›" } else { &bin }).clicked() {
-            self.panel = Some(Panel::Trash);
-        }
-        if menu_row(ui, tr("Acerca"), "›").clicked() {
-            self.panel = Some(Panel::About);
-        }
-        ui.label(RichText::new(crate::tf!("{} músicas · {} alinhamentos", self.lib.songs.len(), self.lib.sets.len())).size(12.0).color(DARK_LABEL));
+            self.opens(ui, Icon::Person, tr("Perfis"), tr("Guardar definições diferentes para voz, guitarra…"), Panel::Profiles);
+        });
+        group_label(ui, tr("Sobre a app"));
+        card(ui, |ui| {
+            self.opens(ui, Icon::Info, tr("Acerca"), tr("A versão instalada e o que é o Palco"), Panel::About);
+        });
     }
 
     fn style_panel(&mut self, ui: &mut Ui) {
@@ -612,15 +690,11 @@ impl PalcoApp {
             2 => {
                 let st = &mut self.lib.settings;
                 group_label(ui, tr("Tamanho do texto"));
-                ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(RichText::new("A−").size(15.0)).min_size(vec2(48.0, 40.0))).clicked() {
-                        st.font_scale = (st.font_scale - 0.1).max(0.6);
-                    }
-                    ui.add(egui::Slider::new(&mut st.font_scale, 0.6..=2.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
-                    if ui.add(egui::Button::new(RichText::new("A+").size(19.0)).min_size(vec2(48.0, 40.0))).clicked() {
-                        st.font_scale = (st.font_scale + 0.1).min(2.0);
-                    }
-                });
+                size_row(ui, &mut st.font_scale, 0.6, 2.0);
+                group_label(ui, tr("Nome da música"));
+                size_row(ui, &mut st.title_scale, 0.7, 1.8);
+                group_label(ui, tr("Nome do artista"));
+                size_row(ui, &mut st.artist_scale, 0.7, 1.8);
                 group_label(ui, tr("Tipo de letra"));
                 let mut f = if st.monospace { 2 } else if st.classic_font { 1 } else { 0 };
                 segmented(ui, &[tr("Moderna"), tr("Clássica"), tr("Monoespaçada")], &mut f, w);
@@ -679,22 +753,25 @@ impl PalcoApp {
         let meta = song::parse(&song.text).meta;
         let pref = self.lib.settings.enharmonic;
         let semis = self.song_transpose(&song);
-            let orig = meta.key.clone().unwrap_or_else(|| "?".into());
-            let now_key = meta.key.as_deref().map(|k| song::transpose_key(k, semis, pref)).unwrap_or_else(|| "?".into());
+            let orig = meta.tone().unwrap_or("?").to_string();
+            let now_key = meta.tone().map(|k| song::transpose_key(k, semis, pref)).unwrap_or_else(|| "?".into());
             // A row as tall as the key and its line, so − and + sit level.
-            ui.allocate_ui_with_layout(vec2(ui.available_width(), 58.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), if meta.guess.is_some() { 74.0 } else { 58.0 }), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if ui.add(egui::Button::new(RichText::new("−").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
                     self.change_transpose(-1);
                 }
                 ui.vertical(|ui| {
                     ui.label(RichText::new(now_key).size(30.0).strong().color(APP_COLOR));
                     ui.label(RichText::new(crate::tf!("original {orig} · {:+} meios-tons", semis)).size(12.0).color(DARK_LABEL));
+                    if meta.guess.is_some() {
+                        ui.label(RichText::new(tr("detetado pelos acordes")).size(12.0).color(DARK_LABEL));
+                    }
                 });
                 if ui.add(egui::Button::new(RichText::new("+").size(20.0)).min_size(vec2(64.0, 46.0))).clicked() {
                     self.change_transpose(1);
                 }
             });
-            if let Some((root, minor)) = meta.key.as_deref().and_then(song::key_root) {
+            if let Some((root, minor)) = meta.tone().and_then(song::key_root) {
                 ui.horizontal_wrapped(|ui| {
                     for i in 0..12 {
                         let target = (root + i).rem_euclid(12);
@@ -882,7 +959,7 @@ impl PalcoApp {
                     tags.remove(i);
                     changed = true;
                 }
-                let r = ui.add(egui::TextEdit::singleline(&mut self.tag_input).hint_text(tr("Nova etiqueta")).desired_width(140.0));
+                let r = ui.add(crate::theme::field(&mut self.tag_input).hint_text(tr("Nova etiqueta")).desired_width(140.0));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.button("+").clicked() || enter) && !self.tag_input.trim().is_empty() {
                     for t in self.tag_input.split(',').map(str::trim).filter(|t| !t.is_empty()) {
@@ -927,7 +1004,7 @@ impl PalcoApp {
         let favs: Vec<(u64, Meta)> = self.sorted_ids().into_iter().filter(|a| a.2).map(|a| (a.0, a.1)).collect();
         let mut open = None;
         for (id, m) in &favs {
-            if song_row(ui, &m.title, &m.artist, m.key.as_deref(), true, self.current == Some(*id), None).clicked() {
+            if song_row(ui, &m.title, &m.artist, m.tone(), true, self.current == Some(*id), None).clicked() {
                 open = Some(*id);
             }
         }
@@ -943,7 +1020,7 @@ impl PalcoApp {
         let mut by_key: std::collections::BTreeMap<String, Vec<(u64, String)>> = Default::default();
         for s in &self.lib.songs {
             let m = song::parse(&s.text).meta;
-            by_key.entry(m.key.unwrap_or_else(|| "—".into())).or_default().push((s.id, m.title));
+            by_key.entry(m.tone().unwrap_or("—").to_string()).or_default().push((s.id, m.title));
         }
         let mut open = None;
         for (k, list) in by_key {
@@ -971,7 +1048,7 @@ impl PalcoApp {
         }
         ui.add_space(4.0);
         let resp = ui.add(
-            egui::TextEdit::singleline(&mut self.message_text)
+            crate::theme::field(&mut self.message_text)
                 .hint_text(tr("Ex.: Repetir o refrão"))
                 .desired_width(f32::INFINITY)
                 .font(FontId::proportional(18.0)),
@@ -1062,7 +1139,7 @@ impl PalcoApp {
         });
         if self.editor_drag {
             egui::ScrollArea::both().id_salt("editor_drag").max_height(ui.available_height() - 110.0).show(ui, |ui| {
-                Frame::default().fill(Color32::from_rgb(0xF4, 0xF4, 0xF4)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                Frame::default().fill(Color32::from_rgb(0xFB, 0xF7, 0xEF)).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     super::chordmove::editor(ui, "editor", &mut self.editor_text, false);
                 });
@@ -1311,7 +1388,7 @@ impl PalcoApp {
         }
         let (rect, _) = ui.allocate_exact_size(vec2(w, 330.0), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(rect, CornerRadius::same(12), Color32::from_gray(24));
+        p.rect_filled(rect, CornerRadius::same(5), Color32::from_gray(24));
         let center = pos2(rect.center().x, rect.top() + 250.0);
         let radius = (w * 0.42).min(150.0);
         // scale: -50..+50 cents across a 120° arc
@@ -1399,4 +1476,22 @@ fn sharps_flats(ui: &mut Ui, e: &mut Enharmonic, w: f32) {
         Enharmonic::Sharp => tr("Eb (Mib) passa a D# (Ré#), Bbm a A#m, Gb/Bb a F#/A#."),
     };
     ui.label(RichText::new(hint).size(12.0).color(DARK_LABEL));
+}
+
+/// A size in percent: smaller, a slider, larger.
+fn size_row(ui: &mut Ui, scale: &mut f32, min: f32, max: f32) {
+    ui.horizontal(|ui| {
+        if ui.add(egui::Button::new(RichText::new("A−").size(15.0)).min_size(vec2(48.0, 40.0))).clicked() {
+            *scale = (*scale - 0.1).max(min);
+        }
+        ui.add(egui::Slider::new(scale, min..=max).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+        if ui.add(egui::Button::new(RichText::new("A+").size(19.0)).min_size(vec2(48.0, 40.0))).clicked() {
+            *scale = (*scale + 0.1).min(max);
+        }
+    });
+}
+
+/// How a bar of `n` beats is written: 3/4, but 6/8.
+fn bar_label(n: u32) -> String {
+    format!("{n}/{}", if matches!(n, 6 | 7 | 9 | 12) { 8 } else { 4 })
 }

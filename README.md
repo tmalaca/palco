@@ -15,6 +15,8 @@ drum machine, rehearsal recorder, band link over WiFi (leader and followers), MI
 WebDAV cloud sync, computer–tablet sync over WiFi, an AI Studio on the computer (recording → chord chart, with the chords checked by dragging them), a lyrics projector for a TV or second screen, stage mode (one section at a
 time, with the projector following along), find and replace, CCLI usage report and settings profiles.
 
+A manual inside the app explains everything it does: Palco offers it on first start, and it stays in More ▸ Settings ▸ Manual.
+
 | Song | Library | Stage mode | Settings (French) |
 |---|---|---|---|
 | ![song](screenshots/song.png) | ![library](screenshots/library.png) | ![stage](screenshots/stage-mode.png) | ![settings](screenshots/settings-french.png) |
@@ -22,6 +24,27 @@ time, with the projector following along), find and replace, CCLI usage report a
 Download from the Releases page: the Android app (APK); for Linux the `.deb` (Ubuntu, Debian, Mint, Pop!_OS), `.rpm` (Fedora, openSUSE), `.AppImage` (any distribution: make it executable and open it), the Arch package or the `.tar.gz` (unpack, run `./install.sh`) — distributions from 2024 on; for Windows the `-setup.exe` installer.
 
 ## What's new
+
+### 0.9.0
+
+- **A manual inside the app**: 18 chapters explain, step by step, everything Palco does. It is offered the first time the app opens, right after the language, and stays in More ▸ Settings ▸ Manual, with a search. In Portuguese, English, French and Spanish.
+- **A new icon**: a tablet with music notes.
+
+### 0.8.1
+
+- **Tidier top bar**: all the icons are on the left, and the battery and the time are on the right, with their numbers the same size.
+- **Page-turning pedals**: keeping the pedal (or a key) pressed now moves only one page or one song. Before, it could skip songs. The projector window follows the same rule.
+- **Pedal name**: the pedal page shows the name of the connected pedal without extra words.
+
+### 0.8.0
+
+- **A new look**: midnight blue and amber, with Palco's own icons, a side bar on the computer and a bottom bar on the tablet. The page keeps the space for the song, and the colours and the bar can be changed in Style.
+- **The song at the top**: a large title, with the BPM, the time signature and the key always in sight. Tap any of them to change it. When a song has no key written, the app works it out from the chords.
+- **Next song, clock and battery**: in a set, the top bar always shows the next song, or "End" on the last one, and the icon bar shows the time and the battery.
+- **Automatic backup**: choose a folder, such as Dropbox on the computer or Google Drive on the tablet, and Palco keeps a backup there by itself. You can also save one whenever you want and restore it from the same place.
+- **Page-turning pedals**: the page shows a drawing of your pedal model, and each trigger lights up once it has an action.
+- **Cifra Club**: finding and importing chord charts works again. If the tablet's own browser gets stuck, Palco opens again by itself and finishes the import.
+- **Utilities in sections**: this song, add, tools, connections, library and settings, each in its own place.
 
 ### 0.7.3
 

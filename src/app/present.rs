@@ -314,17 +314,15 @@ impl PalcoApp {
                             step = 1;
                         }
                     });
-                    ctx.input(|i| {
-                        if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::Space) || i.key_pressed(Key::PageDown) {
-                            step = 1;
+                    // a key held down moves one slide only
+                    for k in pedal::pressed(ctx) {
+                        match k {
+                            Key::ArrowRight | Key::Space | Key::PageDown => step = 1,
+                            Key::ArrowLeft | Key::PageUp => step = -1,
+                            Key::Escape => ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)),
+                            _ => {}
                         }
-                        if i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::PageUp) {
-                            step = -1;
-                        }
-                        if i.key_pressed(Key::Escape) {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                        }
-                    });
+                    }
                     if ctx.input(|i| i.viewport().close_requested()) {
                         closed = true;
                     }
@@ -346,13 +344,13 @@ impl PalcoApp {
         if !(self.present.on || self.present.window) || self.present.slides.is_empty() || self.panel.is_some() || self.songs_open || self.drawing {
             return;
         }
-        let screen = safe_rect(ctx);
-        let top = screen.top() + if self.full_screen { 6.0 } else { MENUBAR_H + 6.0 };
+        let screen = ctx.available_rect();
+        let top = screen.top() + 6.0;
         let size = vec2(300.0, 36.0);
         let rect = Rect::from_center_size(pos2(screen.center().x, top + size.y / 2.0), size);
         egui::Area::new(Id::new("present_bar")).order(Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
             let p = ui.painter();
-            p.rect_filled(rect, CornerRadius::same(18), Color32::from_rgba_unmultiplied(0x29, 0x29, 0x29, 235));
+            p.rect_filled(rect, CornerRadius::same(6), CAPSULE_BG);
             let n = self.present.slides.len();
             let label = match self.present.mode {
                 2 => tr("Ecrã preto").to_string(),

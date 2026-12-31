@@ -66,7 +66,13 @@ pub(crate) struct ConnState {
     midi_out: Vec<midir::MidiOutputConnection>,
     midi_rx: Option<Receiver<Vec<u8>>>,
     pub midi_devices: Vec<String>,
-    pub midi_learn: u8, // 0 no, 1 next, 2 previous
+    /// the pedal: names of what is connected, the switch picked in the drawing,
+    /// the one waiting for its signal, and the last one pressed
+    pub pedal_looked: bool,
+    pub pedal_names: Vec<String>,
+    pub pedal_sel: usize,
+    pub pedal_learn: Option<usize>,
+    pub pedal_flash: Option<(usize, f64)>,
     pub midi_last: String,
     // cloud
     cloud_rx: Option<Receiver<Result<CloudDone, String>>>,
@@ -369,7 +375,7 @@ pub fn midi_trigger(msg: &[u8]) -> Option<u8> {
     }
 }
 
-fn trigger_name(t: u8) -> String {
+pub(super) fn trigger_name(t: u8) -> String {
     if t >= 128 { crate::tf!("controlador {}", t - 128) } else { crate::tf!("nota {t}") }
 }
 
@@ -434,10 +440,15 @@ impl Dav {
 const CLOUD_FILE: &str = "palco-biblioteca.json";
 
 /// No password leaves the device: the cloud's, in the settings and in saved profiles.
+/// Nor does the place where this device keeps its automatic copy.
 pub fn strip_passwords(lib: &mut Library) {
-    lib.settings.cloud_pass.clear();
-    for (_, p) in &mut lib.profiles {
-        p.cloud_pass.clear();
+    let profiles = lib.profiles.iter_mut().map(|(_, p)| p);
+    for s in std::iter::once(&mut lib.settings).chain(profiles) {
+        s.cloud_pass.clear();
+        s.copy_to.clear();
+        s.copy_name.clear();
+        s.copy_error.clear();
+        s.copy_last = 0;
     }
 }
 
@@ -587,7 +598,7 @@ impl PalcoApp {
             if self.lib.settings.cloud_auto && !self.lib.settings.cloud_url.is_empty() {
                 self.cloud_start(2);
             }
-            if self.lib.settings.midi_next.is_some() || self.lib.settings.midi_prev.is_some() {
+            if self.pedal_wants_midi() {
                 self.midi_start();
             }
         }
@@ -699,7 +710,7 @@ impl PalcoApp {
         ui.label(RichText::new(tr("Os aparelhos da banda, na mesma rede WiFi, mostram a mesma música e a mesma página que o líder.")).color(DARK_LABEL));
         ui.horizontal(|ui| {
             ui.label(tr("Nome deste aparelho"));
-            if ui.add(egui::TextEdit::singleline(&mut self.lib.settings.band_name).hint_text(tr("ex.: Teclas")).desired_width(160.0)).changed() {
+            if ui.add(crate::theme::field(&mut self.lib.settings.band_name).hint_text(tr("ex.: Teclas")).desired_width(160.0)).changed() {
                 self.dirty = true;
             }
         });
@@ -723,7 +734,7 @@ impl PalcoApp {
                     ui.label(RichText::new(tr("À procura de líderes na rede…")).size(12.0).color(DARK_LABEL));
                 }
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.conn.ip_text).hint_text(tr("ou o endereço do líder (ex.: 192.168.1.20)")).desired_width(260.0));
+                    ui.add(crate::theme::field(&mut self.conn.ip_text).hint_text(tr("ou o endereço do líder (ex.: 192.168.1.20)")).desired_width(260.0));
                     if ui.button(tr("Seguir")).clicked() && !self.conn.ip_text.trim().is_empty() {
                         pick = Some(self.conn.ip_text.trim().to_string());
                     }
@@ -827,45 +838,16 @@ impl PalcoApp {
 
     fn on_midi(&mut self, msg: &[u8], now: f64) {
         let Some(t) = midi_trigger(msg) else { return };
-        self.conn.midi_last = trigger_name(t);
-        match self.conn.midi_learn {
-            1 => {
-                self.lib.settings.midi_next = Some(t);
-                self.conn.midi_learn = 0;
-                self.dirty = true;
-                self.toast(crate::tf!("Avançar: {}", trigger_name(t)), now);
-            }
-            2 => {
-                self.lib.settings.midi_prev = Some(t);
-                self.conn.midi_learn = 0;
-                self.dirty = true;
-                self.toast(crate::tf!("Recuar: {}", trigger_name(t)), now);
-            }
-            _ => {
-                if Some(t) == self.lib.settings.midi_next {
-                    self.turn_or_scroll(1, now);
-                } else if Some(t) == self.lib.settings.midi_prev {
-                    self.turn_or_scroll(-1, now);
-                }
-            }
-        }
-    }
-
-    /// Like a page-turn pedal: pages in page/sheet view, else next/previous song.
-    fn turn_or_scroll(&mut self, dir: i32, now: f64) {
-        if self.sheet.active || self.page_mode_on() {
-            self.turn_page(dir, now);
-        } else {
-            self.step_song(dir, now);
-        }
+        self.pedal_midi(t, now);
     }
 
     pub(super) fn midi_panel(&mut self, ui: &mut Ui, now: f64) {
-        let _ = now;
         self.midi_start();
+        self.pedal_section(ui, now);
         group_label(ui, tr("Aparelhos"));
         if ui.button(tr("Procurar outra vez")).clicked() {
             self.conn.midi_started = false;
+            self.conn.pedal_looked = false;
             #[cfg(not(target_os = "android"))]
             {
                 self.conn.midi_in.clear();
@@ -884,21 +866,9 @@ impl PalcoApp {
         if self.conn.midi_devices.is_empty() {
             ui.label(RichText::new(tr("Nenhum aparelho MIDI ligado (USB ou Bluetooth).")).color(DARK_LABEL));
         }
-        group_label(ui, tr("Virar páginas com MIDI"));
-        card(ui, |ui| {
-            for (label, which, val) in [(tr("Avançar"), 1u8, self.lib.settings.midi_next), (tr("Recuar"), 2u8, self.lib.settings.midi_prev)] {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{label}: {}", val.map(trigger_name).unwrap_or_else(|| "—".into())));
-                    let learning = self.conn.midi_learn == which;
-                    if ui.button(if learning { tr("Carregue no pedal ou tecla…") } else { tr("Aprender") }).clicked() {
-                        self.conn.midi_learn = if learning { 0 } else { which };
-                    }
-                });
-            }
-            if !self.conn.midi_last.is_empty() {
-                ui.label(RichText::new(crate::tf!("Último recebido: {}", self.conn.midi_last)).size(12.0).color(DARK_LABEL));
-            }
-        });
+        if !self.conn.midi_last.is_empty() {
+            ui.label(RichText::new(crate::tf!("Último recebido: {}", self.conn.midi_last)).size(12.0).color(DARK_LABEL));
+        }
         group_label(ui, tr("Mensagens ao abrir a música"));
         card(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1008,10 +978,10 @@ impl PalcoApp {
         ui.label(RichText::new(tr("Guarda a biblioteca (músicas, alinhamentos, partituras e faixas) numa pasta WebDAV — por exemplo Nextcloud, ownCloud, Synology, box.com ou 4shared — e junta-a noutros aparelhos.")).color(DARK_LABEL));
         let s = &mut self.lib.settings;
         let mut ch = false;
-        ch |= ui.add(egui::TextEdit::singleline(&mut s.cloud_url).hint_text("https://servidor/remote.php/dav/files/utilizador/Palco/").desired_width(f32::INFINITY)).changed();
+        ch |= ui.add(crate::theme::field(&mut s.cloud_url).hint_text("https://servidor/remote.php/dav/files/utilizador/Palco/").desired_width(f32::INFINITY)).changed();
         ui.horizontal(|ui| {
-            ch |= ui.add(egui::TextEdit::singleline(&mut s.cloud_user).hint_text(tr("utilizador")).desired_width(160.0)).changed();
-            ch |= ui.add(egui::TextEdit::singleline(&mut s.cloud_pass).hint_text(tr("palavra-passe de aplicação")).password(true).desired_width(180.0)).changed();
+            ch |= ui.add(crate::theme::field(&mut s.cloud_user).hint_text(tr("utilizador")).desired_width(160.0)).changed();
+            ch |= ui.add(crate::theme::field(&mut s.cloud_pass).hint_text(tr("palavra-passe de aplicação")).password(true).desired_width(180.0)).changed();
         });
         ch |= ui.checkbox(&mut s.cloud_auto, tr("Sincronizar ao abrir a app")).changed();
         if ch {

@@ -1,0 +1,293 @@
+# inicio Empezar
+Lo esencial en dos minutos: dónde está cada cosa.
+## Los botones principales
+En una tableta en horizontal y en el ordenador están a la izquierda; en el móvil están abajo.
+- [Músicas]: la biblioteca, con todas sus canciones.
+- [Alinhamentos]: las listas para tocar, y las carpetas.
+- [Faixas]: metrónomo, desplazamiento automático, pistas de acompañamiento, colchón y batería.
+- [Estúdio IA]: solo en el ordenador; crea una canción a partir de una grabación.
+- [Ligar]: compartir e imprimir la canción. En el móvil está en el botón redondo, en la esquina de la canción.
+- [Estilo]: el aspecto de la página, el tono, la cejilla y los colores.
+- [Mais]: todas las herramientas y ajustes, ordenados en [Esta música], [Adicionar], [Ferramentas], [Ligações], [Biblioteca] y [Definições]. La banda, el proyector y los pedales están en [Ligações].
+## La primera canción
+- En [Músicas], toque [Nova música] y elija cómo quiere traerla. Lo más rápido es [Importar da internet].
+- Toque el nombre de la canción para abrirla.
+- Para avanzar, toque la parte de abajo de la página; para retroceder, toque la de arriba. Un pedal o el teclado hacen lo mismo.
+## Más opciones en una canción
+En la biblioteca, mantenga el dedo sobre una canción (en el ordenador, clic derecho) para editarla, ponerla en favoritas, en una carpeta o en un repertorio, duplicarla o borrarla.
+## Este manual
+Está siempre en [Mais] › [Definições] › [Manual]. Use la búsqueda de arriba para encontrar un tema.
+
+# biblioteca Canciones
+Encontrar, ordenar y recuperar canciones.
+## Buscar
+Escriba en [Pesquisar músicas]: busca en el título, en el artista y en el resto de la canción.
+## Filtros
+- [Todas] y [Favoritas].
+- [Pastas]: por ejemplo una por banda.
+- [Grupos]: por etiqueta, estrellas, artista o tono.
+- [Tocadas há pouco]: para volver a lo que tocó.
+- [Música ao calhas]: abre una cualquiera.
+## Favoritas, estrellas y etiquetas
+En [Organizador], el icono de la etiqueta en la barra de arriba, marca la canción abierta como favorita, le da de una a cinco estrellas y añade etiquetas (por ejemplo Alabanza, Boda, Lenta). También ve allí las favoritas y las canciones en el mismo tono.
+## Hacer un repertorio con lo que está a la vista
+Después de filtrar, toque [+ Alinhamento com estas].
+## Ordenarlo todo de una vez
+- [Procurar e substituir]: cambia una palabra en todas las canciones; el último cambio se puede deshacer.
+- [Ordenar biblioteca por]: título, artista y otros órdenes, en [Estilo] › [Ecrã].
+- [Ignorar "The" ao ordenar]: en [Mais] › [Biblioteca].
+## Borrar y recuperar
+Lo que borra va a la [Reciclagem], en [Mais] › [Biblioteca]. Puede restaurar, borrar para siempre o vaciarla.
+
+# adicionar Añadir canciones
+Todas las formas de poner una canción en la app.
+## Importar de internet
+- Escriba el título (y el artista) y toque [Procurar].
+- Aparece una lista de acordes y tablaturas de varios sitios. En las de Cifra Club, un solo toque trae la canción a la biblioteca.
+- También puede pegar la dirección de una página. Ve el resultado y puede corregirlo antes de añadirlo.
+## Solo la letra
+[Só a letra (sem acordes)] es para cantantes: escriba o pegue la letra, o use [Procurar letra online].
+## Importar archivos
+Acepta PDF, imágenes, texto, ChordPro, OnSong, OpenSong, copias de SongbookPro y paquetes .palco. Si el archivo trae varios repertorios, elija cuáles quiere. Al importar varias canciones, la app pregunta si quiere un repertorio con ellas.
+## Pegar texto
+[Colar texto] acepta una canción con acordes copiada de otro sitio, con los acordes encima de la letra o entre corchetes. Separe varias canciones con una línea que tenga solo tres guiones (---).
+## Escribir desde cero
+[Nova música em branco] abre el editor con un ejemplo para cambiar.
+## (pc) A partir de una grabación
+El [Estúdio IA] escucha un MP3, un WAV o un enlace y escribe la letra y los acordes. Tiene su propio capítulo.
+## (pc) Soltar archivos en la ventana
+Arrastre PDF, imágenes o canciones a la ventana de la app. También puede abrir un archivo de acordes directamente con Palco.
+
+# editor Editar una canción
+Cambiar la letra, los acordes y los datos.
+## Escribir
+- La primera línea es el título y la segunda el artista.
+- Después puede poner Key: G, Tempo: 90, Time: 4/4, Capo: 2 y Duration: 3:30.
+- El nombre de cada parte acaba en dos puntos, por ejemplo «Estribillo:». Los botones de estrofa, estribillo y puente lo escriben por usted.
+- Un * al principio de la línea da negrita, / da cursiva, &red: cambia el color y >yellow: resalta.
+## Acordes
+Elija [Acordes por cima] para escribirlos en la línea de arriba, como en un cancionero, o dentro de la letra entre corchetes. [Converter acordes por cima] pasa de una forma a la otra.
+## Mover acordes sin escribir
+Con [Mover acordes com o dedo] (en el ordenador, con el ratón) arrastra cada acorde a la sílaba correcta. Toque una sílaba para poner un acorde; toque un acorde para cambiarlo o quitarlo.
+## Deshacer
+Las flechas del editor deshacen y rehacen. En el ordenador también Ctrl+Z y Ctrl+Y. Nada cambia en la canción antes de tocar [Guardar].
+## Orden de las partes
+[Ordem das secções] permite tocar las partes en otro orden sin reescribir la canción: tóquelas en el orden correcto, o escriba por ejemplo V1 E V2 E P E. Las que no entran quedan ocultas.
+
+# tocar Tocar: la pantalla de la canción
+Lo que hay alrededor de la canción y cómo verla.
+## La barra de arriba
+- A la izquierda, en este orden: modo de visualización, tamaño del texto, editar, anotaciones, mensajes, adjuntos, organizador (favorita, estrellas y etiquetas), proyector y pedales.
+- A la derecha, la hora y la batería.
+## Las herramientas del botón redondo
+[Ferramentas para tocar] es el botón redondo de la esquina de abajo, a la derecha. Un toque lo abre; otro toque lo cierra.
+- Metrónomo: se enciende y se apaga, con el BPM a la vista.
+- Desplazamiento automático: empieza y para.
+- Pistas de acompañamiento y compartir.
+- Cerrado, sigue parpadeando con el metrónomo y muestra cuánto falta del desplazamiento.
+## La barra de las partes
+Aparece debajo de la barra de arriba cuando usa un repertorio, o siempre, con [Barra de baixo (secções e posição)] activada en [Mais] › [Definições].
+- Muestra en qué canción del repertorio va y cuál es la siguiente.
+- Toque el nombre de una parte (estrofa, estribillo…) para saltar a ella. Con el proyector encendido, esa parte va también al proyector.
+## El nombre, el BPM y el tono
+- Toque el BPM o el compás para cambiarlos, o para marcar el ritmo con el dedo. Queda guardado en la canción.
+- Toque el tono para cambiarlo. Si la canción no dice el tono, la app lo descubre por los acordes.
+## Modo de visualización
+- [Rolar]: la canción en una página continua.
+- [Páginas]: las partes enteras, en páginas que se pasan.
+- [Palco]: una parte cada vez, en grande.
+- [Partitura]: el PDF o la imagen de la canción.
+## Tamaño del texto
+Junte o separe dos dedos sobre la canción, o use el botón de la lupa. Cada canción guarda su tamaño; [Repor 100%] vuelve al normal.
+## Pasar páginas
+- Toque la parte de abajo de la página para avanzar y la de arriba para retroceder, o use un pedal o el teclado.
+- Tocar en el centro oculta o muestra las barras.
+- Deslizar el dedo hacia un lado pasa la página en [Páginas]; en [Rolar] va a la canción siguiente o anterior.
+## La canción siguiente
+En un repertorio, siempre ve cuál es la próxima. En la última aparece [Fim].
+
+# estilo Estilo, tono y cejilla
+Todo lo que cambia el aspecto de la página, en [Estilo].
+## Tono
+- [Transpor]: sube o baja medio tono cada vez. [Repor] vuelve al original.
+- [Gravar na música]: reescribe los acordes en el tono nuevo.
+- [Capo]: diga en qué traste está; [Mostrar acordes para o capo] muestra las posiciones que hay que hacer.
+- [Instrumento transpositor]: para trompeta, saxofón y otros en Bb, Eb, F o G.
+## Acordes
+- Encima de la letra o en la misma línea.
+- En letras, números, romanos o Do Re Mi.
+- [Sustenidos e bemóis]: como está escrito, solo bemoles o solo sostenidos.
+- Decoración, menores en minúscula y el color de los acordes.
+## Texto
+- Letra y acordes, solo la letra o solo los acordes.
+- Tamaño, tipo de letra y espacio entre líneas.
+- Fondo de color en el estribillo y en el puente, y mostrar u ocultar tablaturas.
+## Pantalla
+- [Colunas por página] y [Ajustar a música a uma só página].
+- [Modo de pouca luz], para escenarios oscuros.
+- Colores de la página y de las barras, y el sitio de la barra.
+- Mostrar el tono, el tempo, las notas adhesivas, la hora y la batería.
+- En las partituras: dos páginas lado a lado, pasar media página, recortar márgenes blancos e invertir los colores.
+
+# alinhamentos Repertorios y carpetas
+Las listas para el concierto, la misa o el ensayo.
+## La diferencia
+Una carpeta reúne las canciones de una banda o de un tema. Un repertorio es la lista de un día, en el orden en que se toca. Una canción puede estar en varios.
+## Crear
+Escriba el nombre en [Nome do novo alinhamento] y toque [Criar]. Después, con [+ Adicionar músicas], toque las canciones en el orden que quiera. Puede tomarlas de la biblioteca o de una sola carpeta.
+## Ordenar
+Arrastre por las rayas de la derecha. En [Ordenar…] hay título, artista, tono y mezclar, y puede deshacer.
+## Tocar
+Toque [▶ Usar alinhamento]. Al final de cada canción pasa a la siguiente con el mismo gesto, pedal o tecla.
+## Un tono solo para ese día
+En cada canción del repertorio, [Tom neste alinhamento] cambia el tono sin tocar la canción original.
+## Una canción que aún no tiene
+[+ Por arranjar] guarda el sitio solo con el nombre, para ocuparse de ella más tarde.
+## Notas y compartir
+En [Notas e partilha] pone la fecha y notas, fija el repertorio arriba, copia la lista, la guarda como texto, la duplica o usa [Enviar pacote (com as músicas)], un archivo que otro Palco abre con todo dentro.
+
+# faixas Metrónomo, desplazamiento y pistas
+Todo en [Faixas].
+## Metrónomo
+Elija el BPM o use [Marcar o ritmo], el compás, el sonido y el volumen. [Esquerda / direita] manda el clic solo a un lado. [Guardar BPM e compasso na música] evita repetirlo.
+Para que no quede olvidado, en [Mais] › [Ferramentas] puede elegir después de cuántos minutos se para solo.
+## Desplazamiento automático
+La página baja sola durante la duración de la canción. Ajuste la duración, elija cuánto espera antes de empezar y guárdelo en la canción. [Rolar sempre ao abrir] lo pone en marcha solo.
+## Pista de acompañamiento
+Añada un archivo de audio a la canción. La barra redonda de abajo, a la izquierda, reproduce, vuelve al principio y salta. Puede sonar nada más abrir.
+## Colchón
+Un acorde suave y continuo en el tono de la canción, que cambia con ella.
+## Batería
+Sigue el tempo y el compás de la canción. [Virada] hace un redoble en el compás siguiente.
+## Grabar el ensayo
+[Gravar] usa el micrófono. La grabación queda en los adjuntos de la canción.
+
+# partituras Partituras, notas y dibujos
+Juntar archivos a la canción y escribir encima.
+## Adjuntos
+En [Mais] › [Esta música] › [Ficheiros da música], o en el icono del clip de la barra de arriba, añada la partitura (PDF o imagen), el audio y enlaces de YouTube o de otros sitios.
+## Marcadores y repeticiones
+- [Marcar esta página] permite saltar a ella más tarde.
+- [Ligar dois sítios (repetições)]: toque el signo de repetición y después el destino. Queda un círculo que salta con un toque.
+## Nota adhesiva
+Un recordatorio pegado a la canción, por ejemplo «entrada solo con piano». Está en [Anotações].
+## Dibujar
+[Desenhar sobre a página] permite marcar y subrayar con el dedo o el lápiz. El dibujo acompaña la página. Puede deshacer o borrarlo todo.
+
+# ferramentas Afinador y acordes
+En [Mais] › [Ferramentas].
+## Afinador
+Elija el instrumento y toque una cuerda: la aguja dice si debe apretar o aflojar. Necesita permiso para el micrófono. [Lá de referência] cambia los 440 Hz.
+## Generador de notas
+Toca una nota continua, para afinar o dar el tono al coro.
+## Diagramas de acordes
+Muestra dónde poner los dedos en la guitarra, ukelele, cavaquinho o piano, en los acordes de la canción o en cualquier otro que escriba. Pueden quedar siempre arriba de la canción, y hay diagramas para zurdos.
+
+# pedais Pedales y MIDI
+Pasar la página con el pie, en [Mais] › [Ligações].
+## Conectar un pedal
+- Empareje el pedal en los ajustes de Bluetooth del dispositivo, o conéctelo por cable.
+- Abra [Pedais]. Si el modelo es conocido, aparece un dibujo de él; si no, elija uno con el mismo número de pulsadores.
+- Toque un pulsador del dibujo y elija qué hace.
+- Si no pasa nada, use [Aprender] y pise el pedal.
+## Qué puede hacer un pulsador
+Avanzar o retroceder la página, cambiar de canción, ir al principio, encender el metrónomo, el desplazamiento o la pantalla completa.
+## Cuánto se mueve la página
+[Deslocamento por toque] elige qué parte de la pantalla se mueve cada vez.
+## MIDI
+Los pedales y teclados MIDI, por USB o Bluetooth, también pasan páginas. Al abrir una canción, la app puede mandar mensajes, por ejemplo para cambiar el sonido del teclado: escriba en la canción una línea como «MIDI: PC5».
+
+# banda Banda, proyector y mensajes
+Varios dispositivos tocando juntos.
+## Conectar la banda
+Todos en la misma red WiFi. Un dispositivo elige [Ser o líder (os outros seguem este)] y los demás [Seguir um líder]. Todos ven la misma canción y la misma página. Con la opción activada, reciben también las canciones que les faltan.
+## Mensajes
+En [Mensagens], el icono del globo en la barra de arriba, escriba un aviso o use uno de los rápidos, como «Repetir el estribillo». Aparece en grande sobre la canción; si este dispositivo es el líder, aparece en toda la banda.
+## Proyector
+[Ligar o projetor] muestra solo la letra en un televisor o en otra pantalla: abra en ese dispositivo la dirección indicada. Puede poner la pantalla en negro, mostrar solo el título y elegir cuántas líneas aparecen cada vez.
+## (pc) Ventana de proyección
+[Janela de projeção neste computador] abre una segunda ventana. Arrástrela a la otra pantalla y haga doble clic para ocuparla entera.
+
+# sincronizar Ordenador y tableta
+Las mismas canciones en los dos, sin cuenta y sin nube.
+## Por WiFi
+- En el ordenador, deje activado [Este aparelho recebe os outros].
+- En la tableta, abra [Mais] › [Ligações] › [Computador e tablet], elija el ordenador y escriba el código de cuatro cifras.
+- Toque [Sincronizar]. Lo que cambió en un lado pasa al otro.
+## Por cable USB
+Conecte el cable, toque [Ligar o cabo USB] en la tableta y active la conexión USB en la pantalla que se abre. Después elija el ordenador marcado como cable USB.
+## Qué pasa de un lado a otro
+Canciones, repertorios y adjuntos. Las grabaciones de audio se quedan solo en el ordenador. Lo que se borra en un lado va a la papelera en el otro.
+## Controlar a distancia
+Con [Controlar], un dispositivo manda y el otro muestra la misma canción, página y posición.
+Las dos apps tienen que estar en la misma versión.
+
+# estudio Estudio IA
+De la grabación a la canción con letra y acordes. Solo existe en el ordenador; la canción creada pasa después a la tableta.
+## (pc) Elegir la grabación
+Suelte un MP3 o WAV, pegue un enlace de YouTube o de otro sitio, o busque en Spotify. Use solo grabaciones que tenga derecho a usar.
+## (pc) La primera vez
+Hay que descargar los modelos, una sola vez. Después el análisis se hace en este ordenador, sin internet, y usa la tarjeta gráfica cuando la hay.
+## (pc) La letra
+Elija el idioma. Si tiene la letra correcta, péguela o búsquela en línea: la app encaja cada palabra en la grabación. Sin letra, la escribe de oído, y conviene revisarla.
+## (pc) Las partes
+La app pregunta si acertó con el estribillo. Arrastre sobre la onda para marcar otras partes, arrastre los bordes para ajustarlas y use [+ Nova parte] para darles un nombre suyo. La rueda del ratón acerca y aleja.
+## (pc) Los acordes
+Escuche la grabación con la letra acompañando y corrija: arrastre un acorde, haga clic encima de una sílaba para poner otro, o en la × para quitarlo.
+## (pc) Terminar
+[Criar a música] la guarda en la biblioteca. Puede guardar también la grabación sin la voz, como acompañamiento.
+
+# partilhar Compartir e imprimir
+Mandar una canción o una lista a alguien.
+## Copiar
+Con acordes, solo la letra o en ChordPro, para pegar en un mensaje.
+## PDF e impresión
+En [PDF, imprimir e enviar] guarda en PDF o imagen, imprime, o envía por WhatsApp y correo. [Imprimir o alinhamento] hace la hoja de la lista.
+## Archivos
+Guarda en .onsong, .chordpro o .txt, para usar en otras apps.
+## Cifra Club
+[Enviar para o Cifra Club] copia la canción y abre la página donde se pega, en su cuenta.
+
+# copias Copias de seguridad
+Para no perder nunca las canciones, en [Mais] › [Biblioteca].
+## Automática
+La app guarda una copia por semana en este dispositivo. [Fazer cópia de segurança] guarda una ahora mismo.
+## Google Drive y Dropbox
+- [Guardar cópia no Google Drive, Dropbox…]: un solo archivo con todo, en el sitio que elija.
+- [Cópia automática na nuvem]: elija el sitio una vez; cuando hay cambios, va una copia al día.
+- En el ordenador, instale primero Google Drive o Dropbox y elija su carpeta.
+- Algunos sitios solo aceptan la copia manual; la app avisa.
+## Restaurar
+[Restaurar e importar] trae de vuelta una copia. La biblioteca actual se guarda antes.
+## Servidor propio
+[Nuvem (WebDAV / Nextcloud)] funciona con un servidor suyo. Puede juntar los dos lados, solo enviar, o reemplazar por la de la nube.
+
+# definicoes Ajustes e historial
+Las preferencias de la app.
+## Ajustes
+- [Idioma]: portugués, inglés, francés o español.
+- [Modo de pouca luz], barra de las partes y canción siguiente.
+- Barra de acentos al escribir.
+- [Reabrir o alinhamento ao iniciar].
+## Perfiles
+Guarde los ajustes con un nombre, por ejemplo Voz o Guitarra, y cambie con un toque. La cuenta de la nube, el nombre en la banda y los pedales MIDI no cambian.
+## Historial y licencia CCLI
+[Histórico de atuações] muestra lo que tocó y cuándo. [Mais tocadas] cuenta cuántas veces, en el período que elija, y copia o guarda el informe.
+
+# atalhos Teclado y ayuda rápida
+Atajos y respuestas para lo que suele fallar.
+## Teclado
+- Espacio, Av Pág o flecha abajo: avanzar. Al final de la canción, pasa a la siguiente.
+- Re Pág o flecha arriba: retroceder.
+- Flechas a los lados: canción anterior o siguiente; en [Páginas], pasan la página.
+- Inicio y Fin: principio y final de la canción.
+- M: metrónomo. A: desplazamiento automático (menos en [Páginas]).
+- F11: pantalla completa. Esc: cerrar o salir.
+## (pc) Ratón
+El botón derecho sobre una canción abre las opciones. Ctrl con la rueda del ratón cambia el tamaño del texto.
+## Los dispositivos no se encuentran
+Compruebe que están en la misma red WiFi y que la app está abierta en los dos. Si no funciona, escriba la dirección a mano o use el cable USB.
+## El afinador o la grabación no oyen
+Autorice el micrófono en los ajustes del dispositivo y vuelva a abrir el panel.
+## Una búsqueda en internet falló
+Inténtelo de nuevo al poco rato. Si un sitio lo rechaza, abra la página en el navegador, copie la canción y use [Colar texto].

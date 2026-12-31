@@ -1,5 +1,5 @@
-//! Main screen: menubar, song viewer, live bar and the Songs menu.
-//! The menubar panels live in `app/panels.rs`.
+//! Main screen: navigation, song header, song viewer and the library.
+//! The panels live in `app/panels.rs`.
 
 mod backup;
 mod chordmove;
@@ -7,13 +7,17 @@ mod connect;
 mod extras;
 mod history;
 mod lyrics_only;
+mod manual;
 mod media;
 mod panels;
+mod autocopy;
+pub mod pedal;
 mod pcsync;
 mod present;
 mod stage;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod studio;
+mod tempo;
 mod tools;
 
 use crate::i18n::tr;
@@ -75,6 +79,8 @@ pub(crate) enum Panel {
     PdfSet,
     /// after a backup with several sets: keep them all, or only some?
     ImportSets,
+    /// everything the app does, in chapters
+    Manual,
 }
 
 pub(crate) struct Metronome {
@@ -169,6 +175,8 @@ pub struct PalcoApp {
     panel: Option<Panel>,
     songs_open: bool,
     songs_tab: usize,
+    /// The chip last scrolled into sight in the library.
+    songs_tab_shown: Option<(usize, bool)>,
     search: String,
     set_view: Option<usize>,
     new_set_name: String,
@@ -211,6 +219,10 @@ pub struct PalcoApp {
     sections_y: Vec<(String, f32, f32)>,
     selected_section: Option<usize>,
     style_tab: usize,
+    /// section of the utilities; none chosen yet when empty
+    util_tab: Option<usize>,
+    /// The song whose tools for playing are unfolded (see `floating_buttons`).
+    tools_open: Option<u64>,
     full_screen: bool,
     screenshot: Option<PathBuf>,
     frame_no: u64,
@@ -231,6 +243,13 @@ pub struct PalcoApp {
     shot_mode: bool,
     /// first start: the language window is open
     ask_language: bool,
+    /// First start, after the language: read the manual now?
+    ask_manual: bool,
+    /// The manual: the open chapter (None: the list) and what is searched.
+    manual_chapter: Option<usize>,
+    manual_search: String,
+    /// A chapter was just opened: show it from its top.
+    manual_top: bool,
     chord_lookup: String,
     tone: Option<crate::audio::ToneOut>,
     tone_on: bool,
@@ -253,6 +272,9 @@ pub struct PalcoApp {
     /// fails, to offer the way by hand
     web_page: Option<(String, String, String)>,
     web_failed: bool,
+    /// this start of the app is itself the second try at an import
+    web_resumed: bool,
+    web_looked: bool,
     web_paste: String,
     web_hits: Vec<crate::webimport::SearchHit>,
     web_preview: String,
@@ -290,12 +312,17 @@ pub struct PalcoApp {
     view_menu: Option<Rect>,
     /// the text-size (magnifier) menu, under its button
     zoom_menu: Option<Rect>,
+    /// the speed and time signature menu, under them in the name bar, and the
+    /// speed it last put in the song
+    tempo_menu: Option<Rect>,
+    tempo_seen: f32,
     /// the typeface in use (classic or not), to change it when the setting does
     fonts_classic: Option<bool>,
     /// Estúdio IA (computer)
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     studio: studio::StudioState,
     next_token: i64,
+    auto_copy: autocopy::AutoCopy,
     desktop_pick: Option<media::PickFor>,
     /// A computer's "open file" window that is open now, and where its answer arrives.
     picking: Option<(media::PickFor, std::sync::mpsc::Receiver<Vec<PathBuf>>)>,
@@ -346,15 +373,20 @@ pub struct PalcoApp {
     stage_cache: Option<(u64, f32)>,
 }
 
+/// Room under the last line of a song.
+const TAIL: f32 = 4.0;
+
 /// A song laid out as one long column (content coordinates from the top).
 struct SongLayout {
+    /// How much higher everything is than when the name was on the page (the
+    /// drawings are kept where they were made then).
+    lifted: f32,
     ops: Vec<Op>,
     height: f32,
     /// (name, top, bottom) of every section
     sections: Vec<(String, f32, f32)>,
     diagrams: Vec<(Rect, String)>,
     /// where "Key of …" is written in the header (touch it to change the key)
-    key_rect: Option<Rect>,
     /// top of every line (where a page may be cut)
     rows: Vec<f32>,
     /// where every blank line (a break between stanzas) starts
@@ -365,7 +397,7 @@ struct SongLayout {
 pub(crate) const SOUND_TAIL: f64 = 3.0;
 
 pub(crate) const CHORD_COLORS: [(&str, Color32); 6] = [
-    ("Padrão", Color32::from_rgb(0x00, 0x8C, 0x7F)),
+    ("Padrão", CHORD_INK),
     ("Preto", Color32::from_rgb(0x10, 0x10, 0x10)),
     ("Azul", Color32::from_rgb(0x00, 0x55, 0xD6)),
     ("Vermelho", Color32::from_rgb(0xD0, 0x10, 0x10)),
@@ -447,6 +479,7 @@ impl PalcoApp {
             panel: None,
             songs_open: false,
             songs_tab: 0,
+            songs_tab_shown: None,
             search: String::new(),
             set_view: None,
             new_set_name: String::new(),
@@ -480,6 +513,8 @@ impl PalcoApp {
             sections_y: Vec::new(),
             selected_section: None,
             style_tab: 0,
+            util_tab: None,
+            tools_open: None,
             full_screen: false,
             swipe_origin: None,
             swipe_last: None,
@@ -501,10 +536,13 @@ impl PalcoApp {
             pending_restore: None,
             view_menu: None,
             zoom_menu: None,
+            tempo_menu: None,
+            tempo_seen: 0.0,
             fonts_classic: None,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             studio: Default::default(),
             next_token: 0,
+            auto_copy: Default::default(),
             desktop_pick: None,
             picking: None,
             saving: None,
@@ -556,6 +594,10 @@ impl PalcoApp {
             tuner_flats: false,
             shot_mode: shot,
             ask_language: false,
+            ask_manual: false,
+            manual_chapter: None,
+            manual_search: String::new(),
+            manual_top: false,
             chord_lookup: String::new(),
             tone: None,
             tone_on: false,
@@ -576,6 +618,8 @@ impl PalcoApp {
             web_status: String::new(),
             web_page: None,
             web_failed: false,
+            web_resumed: false,
+            web_looked: false,
             web_paste: String::new(),
             web_hits: Vec::new(),
             web_preview: String::new(),
@@ -607,8 +651,14 @@ impl PalcoApp {
             }
         }
         app.ask_language = !shot && !app.lib.settings.language_chosen;
+        app.ask_manual = !shot && app.lib.settings.ask_manual;
         match launch.open.as_deref() {
             Some("language") => app.ask_language = true,
+            Some("askmanual") => app.ask_manual = true,
+            Some(o) if o.starts_with("manual") => {
+                app.open_manual();
+                app.manual_chapter = o.strip_prefix("manual:").and_then(|n| n.parse().ok());
+            }
             Some("songs") => app.songs_open = true,
             Some("sets") => {
                 app.songs_open = true;
@@ -655,7 +705,7 @@ impl PalcoApp {
             }
             // import check: a file brought in as new songs ("importlist:" then shows the song list)
             // "importstage:<file>[#n]": the imported song in stage mode, part n
-            Some(o) if shot && (o.starts_with("import:") || o.starts_with("importlist:") || o.starts_with("importstage:")) => {
+            Some(o) if shot && (o.starts_with("import:") || o.starts_with("importlist:") || o.starts_with("importstage:") || o.starts_with("importlook:")) => {
                 let (kind, path) = o.split_once(':').unwrap_or(("import", o));
                 let (path, part) = match path.rsplit_once('#') {
                     Some((p, n)) if kind == "importstage" => (p, n.parse().unwrap_or(0)),
@@ -667,6 +717,13 @@ impl PalcoApp {
                     app.lib.settings.stage_mode = true;
                     app.panel = None;
                     app.page = part;
+                }
+                // "importlook:<file>": one long low-light sheet, full screen
+                if kind == "importlook" {
+                    app.lib.settings.page_mode = false;
+                    app.lib.settings.low_light = true;
+                    app.full_screen = true;
+                    app.panel = None;
                 }
             }
             Some("files") => app.panel = Some(Panel::Attachments),
@@ -740,6 +797,7 @@ impl PalcoApp {
             // the view-mode menu open (placed under its button on the first frame)
             Some("viewmenu") => app.view_menu = Some(Rect::NOTHING),
             Some("zoommenu") => app.zoom_menu = Some(Rect::NOTHING),
+            Some("tempomenu") => app.tempo_menu = Some(Rect::NOTHING),
             // Estúdio IA: the start screen, or a finished analysis from a dump
             // made by the engine ("studiodump:<folder>|<recording>")
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1058,7 +1116,7 @@ impl PalcoApp {
         match self.s().sort_by {
             SortBy::Title => v.sort_by_key(|a| self.lib.sort_title(&a.1.title)),
             SortBy::Artist => v.sort_by_key(|a| (a.1.artist.to_lowercase(), self.lib.sort_title(&a.1.title))),
-            SortBy::Key => v.sort_by_key(|a| (a.1.key.clone().unwrap_or_default(), self.lib.sort_title(&a.1.title))),
+            SortBy::Key => v.sort_by_key(|a| (a.1.tone().unwrap_or_default().to_string(), self.lib.sort_title(&a.1.title))),
         }
         v
     }
@@ -1146,7 +1204,7 @@ impl PalcoApp {
 
     fn chord_opts(&self, song: &Song, meta: &Meta) -> ChordOpts {
         let (shift, _) = self.display_shift(song, meta);
-        let key = meta.key.as_deref().and_then(song::key_root);
+        let key = meta.tone().and_then(song::key_root);
         let flats = match self.s().enharmonic {
             Enharmonic::Flat => Some(true),
             Enharmonic::Sharp => Some(false),
@@ -1252,152 +1310,324 @@ impl PalcoApp {
         }
     }
 
-    // ------------------------------------------------------------ menubar
+    // ------------------------------------------------------------ navigation
 
-    fn menubar(&mut self, ctx: &egui::Context, now: f64) {
+    /// The places of the app: a rail down the left side, or a row of tabs at
+    /// the bottom of a phone. The one in use is lit.
+    fn nav(&mut self, ctx: &egui::Context, now: f64) {
         let wide = safe_rect(ctx).width() >= WIDE;
-        let mut bg = MENUBAR_BG;
-        if let Some((beat, on)) = self.metro_state(now) {
-            if on {
-                let c = if beat == 0 { APP_COLOR } else { GRAY };
-                bg = lerp_color(MENUBAR_BG, c, 0.55);
-            }
-        }
-        egui::TopBottomPanel::top("menubar")
-            .exact_height(MENUBAR_H)
-            .frame(Frame::default().fill(bg))
-            .show_separator_line(false)
-            .show(ctx, |ui| {
+        let fill = Frame::default().fill(MENUBAR_BG);
+        if wide {
+            egui::SidePanel::left("rail").exact_width(RAIL_W).resizable(false).frame(fill).show_separator_line(false).show(ctx, |ui| {
                 let full = ui.max_rect();
-                let mut x = full.left() + 4.0;
-                // Leading: Songs (with its label), Share, Video, Playback, Pedals
-                // room for the label in every language ("Songs", "Canciones"…)
-                let label_w = ui.fonts(|f| f.layout_no_wrap(tr("Músicas").to_string(), FontId::proportional(19.0), Color32::WHITE).size().x);
-                let songs_w = (label_w + 40.0).max(100.0);
-                let r = Rect::from_min_size(pos2(x, full.top()), vec2(songs_w, MENUBAR_H));
-                let resp = ui.interact(r, Id::new("mb_songs"), Sense::click());
-                let col = if self.songs_open { APP_COLOR } else { MENUBAR_FG };
-                {
-            let lit = anim::hover(ui, &resp);
-            if lit > 0.0 {
-                ui.painter().rect_filled(r.shrink(4.0), CornerRadius::same(6), anim::white(14.0 * lit));
-            }
-        }
-                ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, tr("Músicas"), FontId::proportional(19.0), col);
-                if resp.clicked() {
-                    self.songs_open = !self.songs_open;
-                    self.panel = None;
+                let mut items = vec![NavItem::Songs, NavItem::Sets, NavItem::Tracks];
+                if !cfg!(any(target_os = "android", target_os = "ios")) {
+                    items.push(NavItem::Studio);
                 }
-                x += songs_w - 16.0;
-                // view mode (scroll / pages / stage / sheet): its icon shows the mode in use
-                {
-                    let r = Rect::from_min_size(pos2(x, full.top()), vec2(44.0, MENUBAR_H));
-                    let resp = ui.interact(r, Id::new("mb_view"), Sense::click()).on_hover_text(tr("Modo de visualização"));
-                    if self.view_menu == Some(Rect::NOTHING) {
-                        self.view_menu = Some(r);
-                    }
-                    let open = self.view_menu.is_some();
-                    {
-            let lit = (14.0 * anim::hover(ui, &resp)).max(26.0 * anim::on(ui, resp.id.with("open"), open, anim::HOVER));
-            if lit > 0.0 {
-                ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), anim::white(lit));
-            }
-        }
-                    draw_icon(ui.painter(), self.view_icon(), r.center(), if open { APP_COLOR } else { MENUBAR_FG });
-                    if resp.clicked() {
-                        self.view_menu = if open { None } else { Some(r) };
-                        self.zoom_menu = None;
-                        self.panel = None;
-                    }
-                    x += 44.0;
+                items.extend([NavItem::Link, NavItem::Style, NavItem::More]);
+                let mark = if full.height() > 620.0 { 64.0 } else { 6.0 };
+                if mark > 20.0 {
+                    draw_mark(ui.painter(), pos2(full.center().x, full.top() + 34.0));
                 }
-                // text size (magnifier): − / + and a slider, also pinch on the song
-                {
-                    let r = Rect::from_min_size(pos2(x, full.top()), vec2(44.0, MENUBAR_H));
-                    let resp = ui.interact(r, Id::new("mb_zoom"), Sense::click()).on_hover_text(tr("Tamanho do texto"));
-                    if self.zoom_menu == Some(Rect::NOTHING) {
-                        self.zoom_menu = Some(r);
-                    }
-                    let open = self.zoom_menu.is_some();
-                    {
-            let lit = (14.0 * anim::hover(ui, &resp)).max(26.0 * anim::on(ui, resp.id.with("open"), open, anim::HOVER));
-            if lit > 0.0 {
-                ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), anim::white(lit));
-            }
-        }
-                    draw_icon(ui.painter(), Icon::Zoom, r.center(), if open { APP_COLOR } else { MENUBAR_FG });
-                    if resp.clicked() {
-                        self.zoom_menu = if open { None } else { Some(r) };
-                        self.view_menu = None;
-                        self.panel = None;
-                    }
-                    x += 44.0;
-                }
-                let mut leading = vec![(Icon::Share, Panel::Share), (Icon::Playback, Panel::Playback)];
-                if wide {
-                    leading.insert(1, (Icon::Video, Panel::Video));
-                }
-                // on a phone Pedals stays in Utilities, leaving room for Style
-                if wide || full.width() >= 480.0 {
-                    leading.push((Icon::Pedals, Panel::Pedals));
-                }
-                for (icon, panel) in leading {
-                    let r = Rect::from_min_size(pos2(x, full.top()), vec2(44.0, MENUBAR_H));
-                    self.menubar_button(ui, r, icon, panel);
-                    x += 44.0;
-                }
-                // Trailing, right to left: Settings, Style, Annotations, Attachments, Organizer, Messages
-                let mut trailing = vec![(Icon::Settings, Panel::Utilities), (Icon::Sliders, Panel::Style)];
-                // edit the song that is open
-                if self.current.is_some() {
-                    trailing.push((Icon::Edit, Panel::Editor));
-                }
-                if wide {
-                    trailing.push((Icon::Annotate, Panel::Annotations));
-                    trailing.push((Icon::Attach, Panel::Attachments));
-                }
-                trailing.push((Icon::Star, Panel::Organizer));
-                trailing.push((Icon::Message, Panel::Messages));
-                let mut rx = full.right() - 4.0;
-                for (icon, panel) in trailing {
-                    if rx - 44.0 < x {
-                        break;
-                    }
-                    let r = Rect::from_min_size(pos2(rx - 44.0, full.top()), vec2(44.0, MENUBAR_H));
-                    self.menubar_button(ui, r, icon, panel);
-                    rx -= 44.0;
-                }
-                // Clock and battery at the right of the middle (OpenSong action bar)
-                if self.lib.settings.show_clock && rx - x > 260.0 {
-                    let now_t = chrono::Local::now();
-                    if self.battery_at.is_none_or(|t| t.elapsed().as_secs() > 60) {
-                        self.battery = crate::ime::battery();
-                        self.battery_at = Some(std::time::Instant::now());
-                    }
-                    let mut t = now_t.format("%H:%M").to_string();
-                    if let Some(b) = self.battery {
-                        t += &format!("  {b}%");
-                    }
-                    let col = if self.battery.is_some_and(|b| b <= 15) { Color32::from_rgb(0xFF, 0x70, 0x60) } else { MENUBAR_FG };
-                    let g = ui.painter().layout_no_wrap(t, FontId::proportional(15.0), col);
-                    let w = g.size().x;
-                    ui.painter().galley(pos2(rx - 6.0 - w, full.center().y - g.size().y / 2.0), g, col);
-                    rx -= w + 12.0;
-                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(20));
-                }
-                // Middle: current song title when there is room
-                // (centred on the whole bar, bold white, like the original)
-                if rx - x > 140.0 {
-                    if let Some(song) = self.current_song() {
-                        let t = song::parse(&song.text).meta.title;
-                        let mid = Rect::from_min_max(pos2(x + 8.0, full.top()), pos2(rx - 8.0, full.bottom()));
-                        let size = if wide { 23.0 } else { 18.0 };
-                        let tw = ui.painter().layout_no_wrap(t.clone(), FontId::proportional(size), Color32::WHITE).size().x;
-                        let cx = (full.center().x - tw / 2.0).clamp(mid.left(), (mid.right() - tw).max(mid.left()));
-                        bold_text(&ui.painter().with_clip_rect(mid), pos2(cx, mid.center().y), Align2::LEFT_CENTER, &t, size, Color32::WHITE);
-                    }
+                let h = ((full.height() - mark - 6.0) / items.len() as f32).min(72.0);
+                for (i, item) in items.into_iter().enumerate() {
+                    let r = Rect::from_min_size(pos2(full.left(), full.top() + mark + i as f32 * h), vec2(full.width(), h));
+                    self.nav_item(ui, r, item, true);
                 }
             });
+        } else {
+            egui::TopBottomPanel::bottom("tabs").exact_height(TABS_H).frame(fill).show_separator_line(false).show(ctx, |ui| {
+                let full = ui.max_rect();
+                let items = [NavItem::Songs, NavItem::Sets, NavItem::Tracks, NavItem::Style, NavItem::More];
+                let w = full.width() / items.len() as f32;
+                for (i, item) in items.into_iter().enumerate() {
+                    let r = Rect::from_min_size(pos2(full.left() + i as f32 * w, full.top()), vec2(w, full.height()));
+                    self.nav_item(ui, r, item, false);
+                }
+            });
+        }
+        let _ = now;
+    }
+
+    fn nav_item(&mut self, ui: &mut Ui, r: Rect, item: NavItem, rail: bool) {
+        let panel = match item {
+            NavItem::Tracks => Some(Panel::Playback),
+            NavItem::Link => Some(Panel::Share),
+            NavItem::Style => Some(Panel::Style),
+            NavItem::More => Some(Panel::Utilities),
+            _ => None,
+        };
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let studio = self.studio.open;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let studio = false;
+        let in_sets = self.songs_tab == 1;
+        let active = match item {
+            NavItem::Songs => self.songs_open && !in_sets && !studio,
+            NavItem::Sets => self.songs_open && in_sets && !studio,
+            NavItem::Studio => studio,
+            _ => self.panel == panel,
+        };
+        let resp = ui.interact(r, Id::new(("nav", item as u8)), Sense::click());
+        let lit = anim::on(ui, resp.id.with("on"), active, anim::MOVE);
+        let hover = anim::hover(ui, &resp);
+        let label = match item {
+            NavItem::Songs => tr("Músicas"),
+            NavItem::Sets if r.width() < 84.0 => tr("Alinh."),
+            NavItem::Sets => tr("Alinhamentos"),
+            NavItem::Tracks => tr("Faixas"),
+            NavItem::Studio => tr("Estúdio IA"),
+            NavItem::Link => tr("Ligar"),
+            NavItem::Style => tr("Estilo"),
+            NavItem::More => tr("Mais"),
+        };
+        let named = r.height() >= 50.0;
+        let c = if named { pos2(r.center().x, r.center().y - 10.0) } else { r.center() };
+        // the place in use: its whole cell a shade lighter, no shape around the picture
+        let bg = anim::mix(anim::mix(MENUBAR_BG, SEGMENTED_TRACK, hover * 0.6), LIST_SELECTED, lit);
+        ui.painter().rect_filled(r, CornerRadius::ZERO, bg);
+        draw_nav_icon(ui.painter(), item, c, anim::mix(SEARCH_FG, APP_COLOR, lit));
+        if named {
+            let col = if active { APP_COLOR } else { SEARCH_FG };
+            let mut size = 12.0;
+            let mut g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(size), col);
+            while g.size().x > r.width() - 4.0 && size > 9.0 {
+                size -= 0.5;
+                g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(size), col);
+            }
+            ui.painter().galley(pos2(c.x - g.size().x / 2.0, c.y + 19.0), g, col);
+        }
+        if !resp.on_hover_text(label).clicked() {
+            return;
+        }
+        self.view_menu = None;
+        self.zoom_menu = None;
+        self.tempo_menu = None;
+        match item {
+            NavItem::Songs | NavItem::Sets => {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    self.studio.open = false;
+                }
+                self.panel = None;
+                self.songs_open = !active;
+                let tab = if item == NavItem::Sets { 1 } else { 0 };
+                if self.songs_open && (self.songs_tab == 1) != (tab == 1) {
+                    self.show_tab(tab, None, false);
+                }
+            }
+            NavItem::Studio => {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if studio {
+                    self.studio.open = false;
+                } else {
+                    self.panel = None;
+                    self.open_studio(None);
+                }
+            }
+            _ => {
+                self.panel = if active { None } else { panel };
+                if !rail {
+                    self.songs_open = false;
+                }
+            }
+        }
+    }
+
+    /// Show one part of the library (and forget what was being looked for).
+    fn show_tab(&mut self, tab: usize, view: Option<usize>, recent: bool) {
+        self.songs_tab = tab;
+        self.set_view = view;
+        self.set_pick = false;
+        self.set_search.clear();
+        self.lib_filter = if recent { Some(LibFilter::Recent) } else { None };
+    }
+
+    /// Whether the library has its own column beside the song (a wide window)
+    /// instead of lying over it.
+    fn songs_docked(&self, ctx: &egui::Context) -> bool {
+        self.songs_open && !self.full_screen && safe_rect(ctx).width() >= 1080.0
+    }
+
+    // ------------------------------------------------------------ song header
+
+    /// How the song is shown and what can be done with it, all on the left; the
+    /// time and the battery on the right. Its name is in a bar of its own (see
+    /// `name_bar`). A line under it pulses with the metronome.
+    fn song_header(&mut self, ctx: &egui::Context, now: f64) {
+        let wide = safe_rect(ctx).width() >= WIDE;
+        egui::TopBottomPanel::top("menubar").exact_height(MENUBAR_H).frame(Frame::default().fill(MENUBAR_BG)).show_separator_line(false).show(ctx, |ui| {
+            let full = ui.max_rect();
+            if let Some((beat, true)) = self.metro_state(now) {
+                let line = Rect::from_min_max(pos2(full.left(), full.bottom() - 4.0), full.max);
+                ui.painter().rect_filled(line, CornerRadius::ZERO, if beat == 0 { APP_COLOR } else { SECONDARY });
+            }
+            let mut actions = vec![];
+            if self.current.is_some() {
+                actions.push((Icon::Edit, Panel::Editor));
+            }
+            actions.extend([(Icon::Annotate, Panel::Annotations), (Icon::Message, Panel::Messages), (Icon::Attach, Panel::Attachments), (Icon::Tag, Panel::Organizer), (Icon::Video, Panel::Video), (Icon::Pedals, Panel::Pedals)]);
+            // the clock has its place in the right corner; the buttons share the rest
+            let has_clock = self.lib.settings.show_clock;
+            let buttons = actions.len() as f32 + 2.0;
+            let space = full.width() - 12.0;
+            let clock = match has_clock {
+                true if space - buttons * 42.0 >= tempo::CLOCK_WIDE => tempo::CLOCK_WIDE,
+                true => tempo::CLOCK_SMALL,
+                false => 0.0,
+            };
+            let step = ((space - clock) / buttons).clamp(32.0, if wide { 46.0 } else { 42.0 });
+            let mut lx = full.left() + 6.0;
+            // how the song is shown, and the size of its text
+            for which in [Icon::ViewScroll, Icon::Zoom] {
+                let r = Rect::from_min_size(pos2(lx, full.top()), vec2(step, MENUBAR_H));
+                lx += step;
+                let view = which == Icon::ViewScroll;
+                let (id, tip) = if view { ("mb_view", tr("Modo de visualização")) } else { ("mb_zoom", tr("Tamanho do texto")) };
+                let resp = ui.interact(r, Id::new(id), Sense::click()).on_hover_text(tip);
+                let icon = if view { self.view_icon() } else { Icon::Zoom };
+                let menu = if view { &mut self.view_menu } else { &mut self.zoom_menu };
+                if *menu == Some(Rect::NOTHING) {
+                    *menu = Some(r);
+                }
+                let open = menu.is_some();
+                header_button(ui, r, &resp, icon, open);
+                if resp.clicked() {
+                    *menu = if open { None } else { Some(r) };
+                    if view {
+                        self.zoom_menu = None;
+                    } else {
+                        self.view_menu = None;
+                    }
+                    self.panel = None;
+                }
+            }
+            let rx = full.right() - 6.0;
+            for (icon, panel) in actions {
+                if lx + step > rx + 0.5 {
+                    break;
+                }
+                let r = Rect::from_min_size(pos2(lx, full.top()), vec2(step, MENUBAR_H));
+                self.menubar_button(ui, r, icon, panel);
+                lx += step;
+            }
+            if has_clock && rx - lx >= tempo::CLOCK_SMALL - 1.0 {
+                self.clock(ui, Rect::from_min_max(pos2(lx, full.top()), pos2(rx, full.bottom())));
+            }
+        });
+    }
+
+    /// The name of the open song and who it is by, in a bar right above the
+    /// page: the page itself is left to the chords and the lyrics.
+    fn name_bar(&mut self, ctx: &egui::Context) {
+        let Some(song) = self.current_song() else { return };
+        let meta = song::parse(&song.text).meta;
+        let low = self.s().low_light;
+        let key = meta.tone().map(|k| {
+            let (shift, capo) = self.display_shift(&song, &meta);
+            let heard = song::transpose_key(k, shift + if self.s().capo_modulates_down { capo } else { -capo }, self.s().enharmonic);
+            if self.s().chord_style == song::ChordStyle::Solfege { song::solfege(&heard) } else { heard }
+        });
+        // the song's name is always the largest of the three, then the key and
+        // the artist; the two names follow the sizes picked in Style › Text
+        let (title_size, artist_size, key_size): (f32, f32, f32) = match (self.full_screen, safe_rect(ctx).width() >= 560.0) {
+            (true, _) => (22.0, 15.0, 17.0),
+            (_, true) => (30.0, 19.0, 21.0),
+            _ => (24.0, 16.5, 18.0),
+        };
+        let title_size = title_size * self.s().title_scale.clamp(0.7, 1.8);
+        let artist_size = (artist_size * self.s().artist_scale.clamp(0.7, 1.8)).min(title_size);
+        let key_size = key_size.min(title_size * 0.85);
+        // the speed and the time of the song, next to its key. A song that has no
+        // speed yet still keeps the place: a tap there is where it is set.
+        let tempo = match (meta.tempo, self.full_screen) {
+            (Some(t), _) => Some(format!("{t:.0}")),
+            (None, false) => Some("–".to_string()),
+            (None, true) => None,
+        };
+        let time = meta.time.map(|(a, b)| format!("{a}/{b}"));
+        let h = ((title_size + artist_size) * 1.2 + if self.full_screen { 8.0 } else { 16.0 }).round();
+        let bg = if low { BAND_LOW } else { BAND_BG };
+        egui::TopBottomPanel::top("song_name").exact_height(h).frame(Frame::default().fill(bg)).show_separator_line(false).show(ctx, |ui| {
+            let full = ui.max_rect();
+            let wide = full.width() >= 560.0;
+            let fonts = ui.ctx().clone();
+            let line = |text: &str, font: FontId, col: Color32, room: f32| {
+                let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, col);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
+                fonts.fonts(|f| f.layout_job(job))
+            };
+            let left = full.left() + 16.0;
+            // full screen keeps its close button in this corner
+            let end = full.right() - if self.full_screen { 64.0 } else { 16.0 };
+            let mid = full.center().y;
+            // the key in the right corner, plain: the word small, the note a little larger
+            let mut stop = end;
+            // on a narrow screen the speed goes under the key, else to its left
+            let stacked = !wide && key.is_some() && tempo.is_some();
+            let small = (key_size * 0.75).max(12.5);
+            if let Some(sounding) = key {
+                let k = line(&sounding, crate::theme::bold(key_size), APP_COLOR, 160.0);
+                let at = pos2(end - k.size().x, if stacked { mid - k.size().y } else { mid - k.size().y / 2.0 });
+                let bottom = at.y + k.size().y;
+                ui.painter().galley(at, k, APP_COLOR);
+                stop = at.x;
+                if wide {
+                    let word = line(tr("Tom"), FontId::proportional(key_size * 0.75), BAND_SUB, 80.0);
+                    stop -= word.size().x + 8.0;
+                    ui.painter().galley(pos2(stop, bottom - word.size().y - key_size * 0.055), word, BAND_SUB);
+                }
+                let low_edge = if stacked { mid + 1.0 } else { full.bottom() };
+                self.key_hotspot(ui, Rect::from_min_max(pos2(stop.min(end - 34.0) - 10.0, full.top()), pos2(end + 10.0, low_edge)), meta.guess.is_some());
+                stop -= if stacked { 0.0 } else { 16.0 };
+            }
+            if let Some(tempo) = tempo {
+                let known = meta.tempo.is_some();
+                let size = if stacked { small } else { key_size };
+                let n = line(&tempo, if known { crate::theme::bold(size) } else { FontId::proportional(size) }, if known { MENUBAR_FG } else { BAND_SUB }, 80.0);
+                let unit = match &time {
+                    Some(t) => format!("BPM  {t}"),
+                    _ => "BPM".to_string(),
+                };
+                let u = line(&unit, FontId::proportional(small), BAND_SUB, 120.0);
+                let right = if stacked { end } else { stop - 8.0 };
+                let x = right - n.size().x - 5.0 - u.size().x;
+                let y = if stacked { mid + 2.0 } else { mid - n.size().y / 2.0 };
+                let bottom = y + n.size().y;
+                ui.painter().galley(pos2(right - u.size().x, bottom - u.size().y - (size - small) * 0.22), u, BAND_SUB);
+                ui.painter().galley(pos2(x, y), n, MENUBAR_FG);
+                let spot = Rect::from_min_max(pos2(x - 8.0, if stacked { mid + 1.0 } else { full.top() }), pos2(right + 6.0, full.bottom()));
+                let resp = ui.interact(spot, Id::new("song-tempo"), Sense::click()).on_hover_text(if known { tr("Mudar o BPM e o compasso") } else { tr("Marcar o BPM desta música") });
+                if self.tempo_menu == Some(Rect::NOTHING) {
+                    self.open_tempo_menu(spot);
+                }
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    match self.tempo_menu {
+                        Some(_) => self.tempo_menu = None,
+                        None => self.open_tempo_menu(spot),
+                    }
+                }
+                stop = stop.min(x);
+                stop -= 16.0;
+            }
+            // the title, and under it who it is by
+            let room = stop - left;
+            // a long name shrinks a little before it is cut short
+            let whole = fonts.fonts(|f| f.layout_no_wrap(meta.title.clone(), crate::theme::bold(title_size), MENUBAR_FG)).size().x;
+            let fit = (room / whole.max(1.0)).clamp(0.78, 1.0);
+            let title = line(&meta.title, crate::theme::bold((title_size * fit).max(key_size * 1.1)), MENUBAR_FG, room);
+            let artist = (!meta.artist.is_empty()).then(|| line(&meta.artist, FontId::proportional(artist_size), BAND_SUB, room));
+            let tall = title.size().y + artist.as_ref().map_or(0.0, |a| a.size().y);
+            let top = mid - tall / 2.0;
+            let under = top + title.size().y;
+            ui.painter().galley(pos2(left, top), title, MENUBAR_FG);
+            if let Some(a) = artist {
+                ui.painter().galley(pos2(left, under), a, BAND_SUB);
+            }
+        });
     }
 
     /// Which view is in use: the sheet music of this song, one section at a time
@@ -1423,7 +1653,7 @@ impl PalcoApp {
         let current = self.view_icon();
         let mut choice = None;
         let area = egui::Area::new(Id::new("view_menu")).order(egui::Order::Foreground).fixed_pos(pos2(btn.left().min(safe_rect(ctx).right() - 360.0).max(safe_rect(ctx).left() + 4.0), btn.bottom() + 2.0)).show(ctx, |ui| {
-            Frame::default().fill(Color32::from_rgb(0x24, 0x24, 0x24)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(6)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
+            Frame::default().fill(MENU_DARK_BG).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
                 ui.set_width(340.0);
                 ui.label(RichText::new(tr("Modo de visualização")).size(13.0).color(DARK_LABEL));
                 let mut rows = vec![
@@ -1439,7 +1669,7 @@ impl PalcoApp {
                     let sel = icon == current;
                     let lit = anim::hover(ui, &resp);
                     if sel || lit > 0.0 {
-                        ui.painter().rect_filled(r, CornerRadius::same(6), if sel { Color32::from_rgba_unmultiplied(0x2D, 0xC6, 0xB4, 40) } else { anim::white(12.0 * lit) });
+                        ui.painter().rect_filled(r, CornerRadius::same(5), if sel { LIST_SELECTED } else { anim::white(12.0 * lit) });
                     }
                     let col = if sel { APP_COLOR } else { Color32::WHITE };
                     draw_icon(ui.painter(), icon, pos2(r.left() + 24.0, r.center().y), col);
@@ -1487,7 +1717,7 @@ impl PalcoApp {
         let before = self.current_song().and_then(|s| s.zoom).unwrap_or(general);
         let mut scale = before;
         let area = egui::Area::new(Id::new("zoom_menu")).order(egui::Order::Foreground).fixed_pos(pos2(btn.left().min(safe_rect(ctx).right() - 320.0).max(safe_rect(ctx).left() + 4.0), btn.bottom() + 2.0)).show(ctx, |ui| {
-            Frame::default().fill(Color32::from_rgb(0x24, 0x24, 0x24)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
+            Frame::default().fill(MENU_DARK_BG).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(10)).stroke(Stroke::new(1.0_f32, MENU_DARK_STROKE)).show(ui, |ui| {
                 ui.set_width(300.0);
                 ui.label(RichText::new(tr("Tamanho do texto")).size(13.0).color(DARK_LABEL));
                 ui.add_space(6.0);
@@ -1537,14 +1767,7 @@ impl PalcoApp {
             resp = resp.on_hover_text(tr("Editar música"));
         }
         let active = self.panel == Some(panel);
-        {
-            let lit = (14.0 * anim::hover(ui, &resp)).max(26.0 * anim::on(ui, resp.id.with("open"), active, anim::HOVER));
-            if lit > 0.0 {
-                ui.painter().rect_filled(r.shrink(5.0), CornerRadius::same(6), anim::white(lit));
-            }
-        }
-        draw_icon(ui.painter(), icon, r.center(), if active { APP_COLOR } else { MENUBAR_FG });
-        if resp.clicked() {
+        header_button(ui, r, &resp, icon, active);        if resp.clicked() {
             if panel == Panel::Editor && !active {
                 // the editor opens with the open song's text
                 let c = self.current;
@@ -1558,150 +1781,80 @@ impl PalcoApp {
         }
     }
 
-    // ------------------------------------------------------------ live bar
+    // ------------------------------------------------------------ set strip
 
+    /// The strip under the header while a set is played: the set and the place
+    /// in it, the sections of the song by name, and the song that comes next.
     fn live_bar(&mut self, ctx: &egui::Context, now: f64) {
-        egui::TopBottomPanel::bottom("livebar")
+        egui::TopBottomPanel::top("livebar")
             .exact_height(LIVEBAR_H)
-            .frame(Frame::default().fill(MENUBAR_BG))
+            .frame(Frame::default().fill(WINDOW_BG))
             .show_separator_line(false)
             .show(ctx, |ui| {
                 let full = ui.max_rect();
-                ui.painter().line_segment([full.left_top(), full.right_top()], Stroke::new(1.0_f32, MENU_DARK_STROKE));
-                // left: previous / position / next
-                let mut x = full.left() + 4.0;
-                let prev = Rect::from_min_size(pos2(x, full.top()), vec2(40.0, LIVEBAR_H));
-                if icon_text_button(ui, prev, "‹", 28.0, Id::new("lb_prev")).clicked() {
+                let mut x = full.left() + 8.0;
+                let set = self.active_set.and_then(|i| self.lib.sets.get(i).map(|s| (i, s.name.clone(), s.songs.len())));
+                // one pill: ‹  set  2/7  ›
+                let (name, pos) = match &set {
+                    Some((_, name, n)) => (name.clone(), format!("{}/{n}", (self.set_pos + 1).min(*n))),
+                    None => (tr("Biblioteca").to_string(), String::new()),
+                };
+                let pg = ui.painter().layout_no_wrap(pos, FontId::proportional(13.0), SEARCH_FG);
+                // The name gets what the counter leaves, and ends in "…" when it does not fit.
+                let most = ((full.width() * 0.36).clamp(90.0, 260.0) - pg.size().x).max(40.0);
+                let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(14.0), APP_COLOR);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(most);
+                let ng = ui.painter().layout_job(job);
+                let room = ng.size().x.min(most);
+                let w = 36.0 + room + 6.0 + pg.size().x + 36.0;
+                let pill = Rect::from_min_size(pos2(x, full.top() + 6.0), vec2(w, LIVEBAR_H - 12.0));
+                ui.painter().rect_filled(pill, CornerRadius::same(4), LIST_ROW);
+                let prev = Rect::from_min_size(pos2(x, full.top()), vec2(34.0, LIVEBAR_H));
+                if icon_text_button(ui, prev, "‹", 24.0, Id::new("lb_prev")).clicked() {
                     self.step_song(-1, now);
                 }
-                x += 40.0;
-                match self.active_set.and_then(|i| self.lib.sets.get(i).map(|s| (i, s))) {
-                    Some((si, set)) => {
-                        // the set in use, by name, and the place in it; tap to see the set
-                        let pos = format!("{}/{}", (self.set_pos + 1).min(set.songs.len()), set.songs.len());
-                        let name = set.name.clone();
-                        let pg = ui.painter().layout_no_wrap(pos, FontId::proportional(14.0), DARK_LABEL);
-                        let ng = ui.painter().layout_no_wrap(name.clone(), FontId::proportional(14.0), APP_COLOR);
-                        let max_w = (full.width() * 0.3).clamp(90.0, 260.0);
-                        let w = (ng.size().x + 8.0 + pg.size().x + 12.0).clamp(44.0, max_w);
-                        let r = Rect::from_min_size(pos2(x, full.top()), vec2(w, LIVEBAR_H));
-                        let resp = ui.interact(r, Id::new("lb_set"), Sense::click()).on_hover_text(crate::tf!("Alinhamento em uso: {name}"));
-                        {
-                            let lit = anim::hover(ui, &resp);
-                            if lit > 0.0 {
-                                ui.painter().rect_filled(r.shrink2(vec2(0.0, 6.0)), CornerRadius::same(6), anim::white(14.0 * lit));
-                            }
-                        }
-                        let name_room = (w - pg.size().x - 14.0).max(0.0);
-                        let clip = ui.painter().with_clip_rect(Rect::from_min_size(pos2(x + 4.0, full.top()), vec2(name_room, LIVEBAR_H)));
-                        let cy = full.center().y;
-                        clip.galley(pos2(x + 4.0, cy - ng.size().y / 2.0), ng.clone(), APP_COLOR);
-                        if ng.size().x > name_room {
-                            // fade the cut end of a long name
-                            let fade = Rect::from_min_max(pos2(x + 4.0 + name_room - 14.0, full.top()), pos2(x + 4.0 + name_room, full.bottom()));
-                            ui.painter().rect_filled(fade, CornerRadius::ZERO, MENUBAR_BG.gamma_multiply(0.85));
-                        }
-                        let px = (x + 4.0 + ng.size().x.min(name_room) + 6.0).min(r.right() - pg.size().x - 4.0);
-                        ui.painter().galley(pos2(px, cy - pg.size().y / 2.0), pg, DARK_LABEL);
-                        if resp.clicked() {
-                            self.songs_open = true;
-                            self.songs_tab = 1;
-                            self.set_view = Some(si);
-                            self.panel = None;
-                        }
-                        x += w;
-                    }
-                    None => {
-                        ui.painter().text(pos2(x + 22.0, full.center().y), Align2::CENTER_CENTER, tr("Bibl."), FontId::proportional(14.0), DARK_LABEL);
-                        x += 44.0;
-                    }
-                }
-                let next = Rect::from_min_size(pos2(x, full.top()), vec2(40.0, LIVEBAR_H));
-                if icon_text_button(ui, next, "›", 28.0, Id::new("lb_next")).clicked() {
+                let next = Rect::from_min_size(pos2(x + w - 34.0, full.top()), vec2(34.0, LIVEBAR_H));
+                if icon_text_button(ui, next, "›", 24.0, Id::new("lb_next")).clicked() {
                     self.step_song(1, now);
                 }
-                x += 44.0;
-
-                // right: metronome and autoscroll
-                let mut rx = full.right() - 6.0;
-                let mr = Rect::from_min_size(pos2(rx - 46.0, full.top()), vec2(46.0, LIVEBAR_H));
-                let mresp = ui.interact(mr, Id::new("lb_metro"), Sense::click());
-                let (beat, on) = self.metro_state(now).unwrap_or((0, false));
-                let dot = if on {
-                    if beat == 0 {
-                        APP_COLOR
-                    } else {
-                        GRAY
-                    }
-                } else {
-                    Color32::from_rgb(0x55, 0x55, 0x55)
-                };
-                ui.painter().circle_filled(pos2(mr.center().x, mr.center().y - 6.0), 6.0, dot);
-                ui.painter().text(
-                    pos2(mr.center().x, mr.center().y + 10.0),
-                    Align2::CENTER_CENTER,
-                    format!("{:.0}", self.metro.bpm),
-                    FontId::proportional(11.0),
-                    if self.metro.running { Color32::WHITE } else { DARK_LABEL },
-                );
-                if mresp.clicked() {
-                    self.toggle_metronome(now);
-                }
-                rx -= 50.0;
-                let ar = Rect::from_min_size(pos2(rx - 46.0, full.top()), vec2(46.0, LIVEBAR_H));
-                let aresp = ui.interact(ar, Id::new("lb_auto"), Sense::click());
-                let ac = if self.auto.running { APP_COLOR } else { Color32::WHITE };
-                let c = ar.center();
-                ui.painter().line_segment([pos2(c.x, c.y - 11.0), pos2(c.x, c.y + 3.0)], Stroke::new(2.0_f32, ac));
-                ui.painter().add(Shape::convex_polygon(vec![pos2(c.x - 6.0, c.y + 1.0), pos2(c.x + 6.0, c.y + 1.0), pos2(c.x, c.y + 9.0)], ac, Stroke::NONE));
-                if self.auto.running {
-                    let p = self.auto.progress.clamp(0.0, 1.0);
-                    let bar = Rect::from_min_size(pos2(ar.left() + 8.0, ar.bottom() - 7.0), vec2(30.0, 3.0));
-                    ui.painter().rect_filled(bar, CornerRadius::same(1), Color32::from_gray(70));
-                    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(30.0 * p, 3.0)), CornerRadius::same(1), APP_COLOR);
-                }
-                if aresp.clicked() {
-                    if self.auto.running {
-                        self.auto.running = false;
-                    } else {
-                        self.start_autoscroll(now, 0.0);
+                let mid = Rect::from_min_max(pos2(prev.right(), full.top()), pos2(next.left(), full.bottom()));
+                let clip = ui.painter().with_clip_rect(Rect::from_min_size(pos2(x + 36.0, full.top()), vec2(room, LIVEBAR_H)));
+                clip.galley(pos2(x + 36.0, full.center().y - ng.size().y / 2.0), ng, APP_COLOR);
+                ui.painter().galley(pos2(x + 36.0 + room + 6.0, full.center().y - pg.size().y / 2.0), pg, SEARCH_FG);
+                if let Some((si, name, _)) = set {
+                    if ui.interact(mid, Id::new("lb_set"), Sense::click()).on_hover_text(crate::tf!("Alinhamento em uso: {name}")).clicked() {
+                        self.songs_open = true;
+                        self.show_tab(1, Some(si), false);
+                        self.panel = None;
                     }
                 }
-                rx -= 50.0;
+                x += w + 6.0;
+                let mut rx = full.right() - 8.0;
 
                 // next song of the set (SongbookPro "Next song (Compact)"); tap to go
-                if self.s().show_next_song && rx - x > 420.0 {
-                    let next = self.active_set.and_then(|i| self.lib.sets.get(i)).and_then(|set| {
-                        let id = *set.songs.get(self.set_pos + 1)?;
-                        let s = self.lib.song(id)?;
-                        let m = song::parse(&s.text).meta;
-                        let shift = set.keys.get(&id).copied().unwrap_or(s.transpose);
-                        let key = m.key.as_deref().map(|k| song::transpose_key(k, shift, self.lib.settings.enharmonic));
-                        Some(match key {
-                            Some(k) => format!("{} ({k})", m.title),
-                            None => m.title,
-                        })
-                    });
-                    let text = match next {
-                        Some(t) => crate::tf!("A seguir: {t}"),
-                        None if self.active_set.is_some() => tr("Última música").to_string(),
+                if self.s().show_next_song {
+                    let text = match self.comes_next() {
+                        Some(tempo::ComesNext::Song(t)) => crate::tf!("A seguir: {t}"),
+                        Some(tempo::ComesNext::End) => tr("Fim").to_string(),
                         None => String::new(),
                     };
                     if !text.is_empty() {
-                        let w = ((rx - x) * 0.4).min(260.0);
+                        // a narrow screen leaves the shortcuts out, never the next song
+                        let w = if rx - x > 420.0 { ((rx - x) * 0.45).min(300.0) } else { rx - x };
                         let r = Rect::from_min_max(pos2(rx - w, full.top()), pos2(rx - 6.0, full.bottom()));
-                        let g = ui.painter().layout_no_wrap(text.clone(), FontId::proportional(13.0), Color32::from_gray(190));
+                        let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), FontId::proportional(14.0), MENUBAR_FG);
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(r.width());
+                        let g = ui.painter().layout_job(job);
                         let clip = ui.painter().with_clip_rect(r);
-                        clip.galley(pos2((r.right() - g.size().x).max(r.left()), r.center().y - g.size().y / 2.0), g, Color32::WHITE);
+                        clip.galley(pos2((r.right() - g.size().x).max(r.left()), r.center().y - g.size().y / 2.0), g, SEARCH_FG);
                         if ui.interact(r, Id::new("lb_next_song"), Sense::click()).on_hover_text(text).clicked() {
                             self.step_song(1, now);
                         }
                         rx -= w;
                     }
                 }
-
                 // middle: section shortcuts
-                let mid = Rect::from_min_max(pos2(x + 4.0, full.top() + 6.0), pos2(rx - 4.0, full.bottom() - 6.0));
+                let mid = Rect::from_min_max(pos2(x + 4.0, full.top() + 6.0), pos2(rx - 14.0, full.bottom() - 6.0));
                 if mid.width() > 40.0 {
                     let mut child = ui.new_child(UiBuilder::new().max_rect(mid).layout(Layout::left_to_right(Align::Center)));
                     let paused = self.paused_set.filter(|_| self.active_set.is_none()).and_then(|(si, pos)| self.lib.sets.get(si).map(|s| (s.name.clone(), pos)));
@@ -1709,18 +1862,19 @@ impl PalcoApp {
                     ScrollArea::horizontal().id_salt("lb_sections").show(&mut child, |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         if let Some((name, pos)) = &paused {
-                            let b = egui::Button::new(RichText::new(crate::tf!("‹ Voltar a {name} (n.º {})", pos + 1)).size(13.0).color(Color32::BLACK))
+                            let b = egui::Button::new(RichText::new(crate::tf!("‹ Voltar a {name} (n.º {})", pos + 1)).size(13.0).color(ON_ACCENT))
                                 .fill(APP_COLOR)
-                                .min_size(vec2(34.0, 28.0));
+                                .corner_radius(CornerRadius::same(4))
+                                .min_size(vec2(40.0, 30.0));
                             resume = ui.add(b).clicked();
                         }
                         let secs = self.sections_y.clone();
                         for (i, (name, y, _)) in secs.iter().enumerate() {
-                            let short = abbreviate_section(name);
                             let sel = self.selected_section == Some(i);
-                            let b = egui::Button::new(RichText::new(short).size(13.0).color(if sel { Color32::BLACK } else { Color32::WHITE }))
-                                .fill(if sel { APP_COLOR } else { SEGMENTED_TRACK })
-                                .min_size(vec2(34.0, 28.0));
+                            let b = egui::Button::new(RichText::new(name).size(14.0).color(if sel { APP_COLOR } else { SEARCH_FG }))
+                                .fill(if sel { LIST_SELECTED } else { WINDOW_BG })
+                                .corner_radius(CornerRadius::same(4))
+                                .min_size(vec2(40.0, 30.0));
                             if ui.add(b).on_hover_text(name).clicked() {
                                 self.selected_section = Some(i);
                                 if !self.s().stage_mode {
@@ -1742,101 +1896,136 @@ impl PalcoApp {
             });
     }
 
-    // ------------------------------------------------------------ floating buttons
 
-    /// The four round buttons at the bottom right of the original's song
-    /// view: connect, playback, metronome, autoscroll.
+    // -------------------------------------------------------------- play strip
+
+    /// One see-through button in the bottom right corner of the song. A tap lets
+    /// the tools for playing grow out of it: metronome with its speed,
+    /// autoscroll, backing tracks and the link to other devices. Another tap,
+    /// here or beside it, folds them away. A song always opens with it folded.
     fn floating_buttons(&mut self, ctx: &egui::Context, now: f64) {
-        if self.drawing || self.songs_open {
+        if self.drawing || (self.songs_open && !self.songs_docked(ctx)) {
+            self.tools_open = None;
             return;
         }
-        let screen = safe_rect(ctx);
-        let wide = screen.width() >= WIDE;
-        let d = if wide { 60.0 } else { 50.0 };
-        let gap = if wide { 12.0 } else { 10.0 };
-        let bottom = screen.bottom() - if self.live_bar_visible() { LIVEBAR_H } else { 0.0 } - 20.0;
-        let right = screen.right() - 20.0;
-        let origin = pos2(right - 2.0 * d - gap, bottom - 2.0 * d - gap);
+        if self.tools_open.is_some_and(|song| Some(song) != self.current) {
+            self.tools_open = None;
+        }
+        let room = ctx.available_rect();
+        let open = self.tools_open.is_some();
+        let time = if open { anim::OPEN + 0.04 } else { anim::CLOSE + 0.04 };
+        let t = ctx.animate_bool_with_time_and_easing(Id::new("fab-open"), open, time, egui::emath::easing::cubic_out);
+        // 0 metronome, 1 autoscroll, 2 tracks, 3 link
+        let cells = [(0u8, 60.0_f32), (1, 46.0), (2, 46.0), (3, 46.0)];
+        let w = 48.0;
+        // a low window squeezes the strip
+        let list_h: f32 = cells.iter().map(|c| c.1).sum::<f32>() + 4.0;
+        let squeeze = ((room.height() - 20.0 - w) / list_h).min(1.0);
+        let corner = pos2(room.right() - if room.width() < 480.0 { 8.0 } else { 14.0 }, room.bottom() - 14.0);
+        let button = Rect::from_min_max(corner - vec2(w, w), corner);
+        let all = Rect::from_min_max(pos2(button.left(), button.top() - list_h * squeeze * t), corner);
         let (beat, on) = self.metro_state(now).unwrap_or((0, false));
-        egui::Area::new(Id::new("fab")).order(Order::Middle).fixed_pos(origin).show(ctx, |ui| {
-            let cells = [(0, 0, 0u8), (1, 0, 1), (0, 1, 2), (1, 1, 3)];
-            for (cx, cy, which) in cells {
-                let c = pos2(origin.x + d / 2.0 + cx as f32 * (d + gap), origin.y + d / 2.0 + cy as f32 * (d + gap));
-                let r = Rect::from_center_size(c, vec2(d, d));
-                let resp = ui.interact(r, Id::new(("fab", which)), Sense::click());
+        egui::Area::new(Id::new("fab")).order(Order::Middle).fixed_pos(all.min).constrain(false).show(ctx, |ui| {
+            // taps between two tools stay here
+            ui.interact(all, Id::new("fab-back"), Sense::click());
+            let near = anim::on(ui, Id::new("fab-near"), ui.rect_contains_pointer(all), anim::MOVE);
+            ui.painter().rect_filled(all, CornerRadius::same(5), CAPSULE_BG.gamma_multiply(0.55 + 0.4 * near.max(t)));
+            let inside = ui.painter().with_clip_rect(all);
+            // laid out from the button upwards, so that each one rises into place
+            let mut bottom = button.top();
+            for (place, (which, ch)) in cells.into_iter().rev().enumerate() {
+                if t <= 0.01 {
+                    break;
+                }
+                let ch = ch * squeeze;
+                let shown = ((t - place as f32 * 0.12) / 0.64).clamp(0.0, 1.0);
+                let r = Rect::from_min_max(pos2(all.left() + 4.0, bottom - ch), pos2(all.right() - 4.0, bottom)).translate(vec2(0.0, 14.0 * (1.0 - shown)));
+                bottom -= ch;
+                let resp = ui.interact(r, Id::new(("fab", which)), if open { Sense::click() } else { Sense::hover() });
                 let active = match which {
-                    1 => self.panel == Some(Panel::Playback),
-                    2 => self.metro.running,
-                    3 => self.auto.running,
+                    0 => self.metro.running,
+                    1 => self.auto.running,
+                    2 => self.panel == Some(Panel::Playback),
                     _ => self.panel == Some(Panel::Share),
                 };
-                let mut fill = if active { APP_COLOR } else { ROUND_BTN };
-                if which == 2 && on {
-                    fill = if beat == 0 { APP_COLOR } else { lerp_color(ROUND_BTN, APP_COLOR, 0.5) };
-                }
-                let alpha = (215.0 + 30.0 * anim::hover(ui, &resp)) as u8;
-                let fill = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), alpha);
-                let p = ui.painter();
-                p.circle_filled(c, d / 2.0, fill);
-                let fg = Color32::from_rgb(0xE6, 0xE6, 0xE6);
-                let k = d / 60.0;
+                let lit = anim::on(ui, resp.id.with("on"), active, anim::MOVE);
+                let over = anim::hover(ui, &resp);
+                let bg = anim::mix(SEGMENTED_TRACK, APP_COLOR, lit).gamma_multiply(over.max(lit) * shown);
+                let p = &inside;
+                p.rect_filled(r.shrink2(vec2(0.0, 1.0)), CornerRadius::same(5), bg);
+                let fg = anim::mix(MENUBAR_FG, ON_ACCENT, lit).gamma_multiply(shown);
+                let c = r.center();
                 match which {
                     0 => {
-                        // connect (wifi waves)
-                        p.circle_filled(pos2(c.x, c.y + 11.0 * k), 4.0 * k, fg);
-                        for (i, rad) in [9.0_f32, 17.0, 25.0].iter().enumerate() {
-                            if i == 0 {
-                                continue;
-                            }
-                            let pts: Vec<egui::Pos2> = (0..=16)
-                                .map(|t| {
-                                    let a = std::f32::consts::PI * (1.25 + 0.5 * t as f32 / 16.0);
-                                    pos2(c.x + rad * k * a.cos(), c.y + 11.0 * k + rad * k * a.sin())
-                                })
-                                .collect();
-                            p.add(Shape::line(pts, Stroke::new(4.5 * k, fg)));
-                        }
+                        // the case with a pendulum that swings, and the beats per minute
+                        let base = pos2(c.x, r.bottom() - 25.0);
+                        let case = [(-10.0, 0.0), (-5.0, -23.0), (5.0, -23.0), (10.0, 0.0)].map(|(x, y)| base + vec2(x, y));
+                        p.add(egui::Shape::closed_line(case.to_vec(), Stroke::new(2.0_f32, fg)));
+                        let lean = if !self.metro.running { 7.0 } else if on == (beat % 2 == 0) { 9.0 } else { -9.0 };
+                        p.line_segment([base - vec2(0.0, 5.0), base + vec2(lean, -20.0)], Stroke::new(2.0_f32, fg));
+                        p.line_segment([base - vec2(8.6, 5.5), base + vec2(8.6, -5.5)], Stroke::new(1.6_f32, fg));
+                        bold_text(p, pos2(c.x, r.bottom() - 13.0), Align2::CENTER_CENTER, &format!("{:.0}", self.metro.bpm), 14.0, fg);
                     }
                     1 => {
-                        let pts = vec![pos2(c.x - 7.0 * k, c.y - 13.0 * k), pos2(c.x + 12.0 * k, c.y), pos2(c.x - 7.0 * k, c.y + 13.0 * k)];
-                        p.add(Shape::convex_polygon(pts, fg, Stroke::NONE));
-                    }
-                    2 => {
-                        let st = Stroke::new(3.5 * k, fg);
-                        let (t, bl, br) = (pos2(c.x, c.y - 16.0 * k), pos2(c.x - 13.0 * k, c.y + 14.0 * k), pos2(c.x + 13.0 * k, c.y + 14.0 * k));
-                        p.line_segment([t, bl], st);
-                        p.line_segment([t, br], st);
-                        p.line_segment([bl, br], st);
-                        p.line_segment([pos2(c.x - 3.0 * k, c.y + 9.0 * k), pos2(c.x + 10.0 * k, c.y - 10.0 * k)], st);
-                    }
-                    _ => {
-                        let st = Stroke::new(6.0 * k, fg);
-                        p.line_segment([pos2(c.x, c.y - 16.0 * k), pos2(c.x, c.y + 12.0 * k)], st);
-                        p.line_segment([pos2(c.x - 13.0 * k, c.y), pos2(c.x, c.y + 14.0 * k)], st);
-                        p.line_segment([pos2(c.x + 13.0 * k, c.y), pos2(c.x, c.y + 14.0 * k)], st);
-                    }
-                }
-                let tip = [tr("Ligar à banda / partilhar"), tr("Faixas de acompanhamento"), tr("Metrónomo"), if self.s().stage_mode && !self.drawing { tr("Secção seguinte") } else if self.page_mode_on() { tr("Página seguinte") } else { tr("Rolagem automática") }][which as usize];
-                if resp.on_hover_text(tip).clicked() {
-                    match which {
-                        0 => self.panel = if self.panel == Some(Panel::Share) { None } else { Some(Panel::Share) },
-                        1 => self.panel = if self.panel == Some(Panel::Playback) { None } else { Some(Panel::Playback) },
-                        2 => self.toggle_metronome(now),
-                        _ if self.page_mode_on() => self.turn_page(1, now),
-                        _ => {
-                            if self.auto.running {
-                                self.auto.running = false;
-                            } else {
-                                self.start_autoscroll(now, 0.0);
-                            }
+                        // lines of text with an arrow going down
+                        for (i, len) in [9.0_f32, 9.0, 6.0].iter().enumerate() {
+                            let y = c.y - 7.0 + i as f32 * 7.0;
+                            p.line_segment([pos2(c.x - 12.0, y), pos2(c.x - 12.0 + len, y)], Stroke::new(2.2_f32, fg));
                         }
+                        p.line_segment([pos2(c.x + 7.0, c.y - 9.0), pos2(c.x + 7.0, c.y + 8.0)], Stroke::new(2.2_f32, fg));
+                        p.line_segment([pos2(c.x + 2.0, c.y + 3.0), pos2(c.x + 7.0, c.y + 8.5)], Stroke::new(2.2_f32, fg));
+                        p.line_segment([pos2(c.x + 12.0, c.y + 3.0), pos2(c.x + 7.0, c.y + 8.5)], Stroke::new(2.2_f32, fg));
+                    }
+                    2 => draw_nav_icon(p, NavItem::Tracks, c, fg),
+                    _ => draw_nav_icon(p, NavItem::Link, c, fg),
+                }
+                let tip = [tr("Metrónomo"), tr("Rolagem automática"), tr("Faixas de acompanhamento"), tr("Ligar à banda / partilhar")][which as usize];
+                if resp.on_hover_text(tip).clicked() {
+                    // the metronome stays at hand; the others leave the song clear
+                    if which != 0 {
+                        self.tools_open = None;
+                    }
+                    match which {
+                        0 => self.toggle_metronome(now),
+                        1 if self.auto.running => self.auto.running = false,
+                        1 => self.start_autoscroll(now, 0.0),
+                        2 => self.panel = if active { None } else { Some(Panel::Playback) },
+                        _ => self.panel = if active { None } else { Some(Panel::Share) },
                     }
                 }
+            }
+            // the button itself: two sliders that cross when it is open
+            let resp = ui.interact(button, Id::new("fab-main"), Sense::click());
+            let over = anim::hover(ui, &resp);
+            let p = ui.painter();
+            p.rect_filled(button.shrink(4.0), CornerRadius::same(5), SEGMENTED_TRACK.gamma_multiply(over));
+            let c = button.center();
+            for (side, knob) in [(-1.0_f32, 4.0_f32), (1.0, -4.0)] {
+                let mid = c + vec2(0.0, side * 5.5 * (1.0 - t));
+                let turn = egui::emath::Rot2::from_angle(-side * t * std::f32::consts::FRAC_PI_4);
+                let half = turn * vec2(10.0 - t, 0.0);
+                p.line_segment([mid - half, mid + half], Stroke::new(2.2_f32, MENUBAR_FG));
+                p.circle_filled(mid + turn * vec2(knob, 0.0), 3.8 * (1.0 - t), MENUBAR_FG);
+            }
+            // folded, it still tells what is running
+            if self.metro.running && t < 0.5 {
+                p.circle_filled(button.right_top() + vec2(-9.0, 9.0), if on { 4.5 } else { 3.0 }, if beat == 0 { STAR_ON } else { anim::white(170.0) });
+            }
+            if self.auto.running {
+                let bar = Rect::from_min_size(pos2(c.x - 15.0, button.bottom() - 8.0), vec2(30.0, 3.0));
+                p.rect_filled(bar, CornerRadius::same(1), anim::white(50.0));
+                p.rect_filled(Rect::from_min_size(bar.min, vec2(30.0 * self.auto.progress.clamp(0.0, 1.0), 3.0)), CornerRadius::same(1), STAR_ON);
+            }
+            let tip = if open { tr("Fechar") } else { tr("Ferramentas para tocar") };
+            if resp.on_hover_text(tip).clicked() {
+                self.tools_open = if open { None } else { self.current };
+            } else if open && ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|at| !all.contains(at))) {
+                self.tools_open = None;
             }
         });
     }
 
-    /// The bottom bar (set position, section shortcuts) only shows while a
+    /// The strip under the header (set position, section shortcuts) only shows while a
     /// set is being played or the user turned it on.
     fn live_bar_visible(&self) -> bool {
         !self.full_screen && (self.active_set.is_some() || self.paused_set.is_some() || self.s().show_live_bar)
@@ -1928,7 +2117,7 @@ impl PalcoApp {
                 let content_w = (avail - margin * 2.0).min(900.0);
                 let left = ui.max_rect().left() + (avail - content_w) / 2.0;
                 let top = ui.max_rect().top();
-                let SongLayout { ops, height, sections, diagrams, key_rect, .. } = self.layout_song(ui, &song, &parsed, content_w, 1.0);
+                let SongLayout { ops, height, sections, diagrams, lifted, .. } = self.layout_song(ui, &song, &parsed, content_w, 1.0);
                 let sense = if self.drawing { Sense::click_and_drag() } else { Sense::click() };
                 let (rect, resp) = ui.allocate_exact_size(vec2(avail, height + 80.0), sense);
                 let painter = ui.painter_at(rect);
@@ -1949,14 +2138,11 @@ impl PalcoApp {
                 let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
                 let inst = self.s().diagram_instrument;
                 for (r, n) in &diagrams {
-                    extras::draw_diagram(&painter, r.translate(origin.to_vec2()), n, inst, fg, APP_COLOR);
+                    extras::draw_diagram(&painter, r.translate(origin.to_vec2()), n, inst, fg, if low { APP_COLOR } else { CHORD_INK });
                 }
-                self.paint_strokes(&painter, &song, origin);
-                self.handle_pen(&resp, origin);
-                // the key in the header: touch it to change the key
-                if let Some(kr) = key_rect.filter(|_| !self.drawing) {
-                    self.key_hotspot(ui, kr.translate(origin.to_vec2()).expand(6.0));
-                }
+                let pen = origin - vec2(0.0, lifted);
+                self.paint_strokes(&painter, &song, pen);
+                self.handle_pen(&resp, pen);
                 if resp.clicked() && !self.drawing {
                     if let Some(p) = resp.interact_pointer_pos() {
                         let ly = p.y - origin.y;
@@ -2047,8 +2233,9 @@ impl PalcoApp {
         let wide = full.width() >= WIDE;
         let margin = if wide { 36.0 } else { 16.0 };
         let gap = 40.0;
+        // room for the page number
         let footer = 30.0;
-        let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + 8.0), pos2(full.right() - margin, full.bottom() - footer));
+        let area = Rect::from_min_max(pos2(full.left() + margin, full.top() + 8.0), pos2(full.right() - if wide { STRIP_ROOM } else { margin }, full.bottom() - footer));
         let ncols = crate::pages::column_count(self.s().page_columns, area.width(), area.height());
         let col_w = ((area.width() - gap * (ncols as f32 - 1.0)) / ncols as f32).min(900.0);
         let col_h = area.height();
@@ -2102,7 +2289,6 @@ impl PalcoApp {
         let low = self.s().low_light;
         let fg = if low { Color32::from_gray(225) } else { Color32::from_gray(30) };
         let inst = self.s().diagram_instrument;
-        let mut key_spot: Option<Rect> = None;
         // the page, and beside it the one leaving or the one the finger is pulling in
         let w = full.width();
         let mut draws: Vec<(usize, f32, f32)> = Vec::new();
@@ -2141,13 +2327,10 @@ impl PalcoApp {
                 }
                 for (r, n) in &l.diagrams {
                     if r.top() >= col.y0 - 1.0 && r.top() < col.y1 {
-                        extras::draw_diagram(&clip, r.translate(off), n, inst, fg, APP_COLOR);
+                        extras::draw_diagram(&clip, r.translate(off), n, inst, fg, if low { APP_COLOR } else { CHORD_INK });
                     }
                 }
-                if let Some(kr) = l.key_rect.filter(|r| dx == 0.0 && r.top() >= col.y0 - 1.0 && r.top() < col.y1) {
-                    key_spot = Some(kr.translate(off).expand(6.0));
-                }
-                self.paint_strokes(&clip, song, pos2(off.x, off.y));
+                self.paint_strokes(&clip, song, pos2(off.x, off.y - l.lifted));
                 if k > 0 {
                     let lx = cx - gap / 2.0;
                     painter.line_segment([pos2(lx, area.top() + 10.0), pos2(lx, area.bottom() - 10.0)], Stroke::new(1.0_f32, Color32::from_black_alpha(if low { 0 } else { 30 })));
@@ -2156,33 +2339,34 @@ impl PalcoApp {
         }
         // page number and dots
         if pages > 1 {
-            let y = full.bottom() - footer / 2.0;
+            let y = full.bottom() - footer / 2.0 + 2.0;
             let col = if low { Color32::from_gray(150) } else { Color32::from_gray(110) };
-            painter.text(pos2(full.center().x, y), Align2::CENTER_CENTER, format!("{} / {}", self.page + 1, pages), FontId::proportional(14.0), col);
+            // in the middle: the dots and then the number
             let n = pages.min(12);
+            let number = painter.layout_no_wrap(format!("{} / {}", self.page + 1, pages), FontId::proportional(14.0), col);
+            let from = full.center().x - (n as f32 * 12.0 + 8.0 + number.size().x) / 2.0;
+            painter.galley(pos2(from + n as f32 * 12.0 + 8.0, y - number.size().y / 2.0), number, col);
             for i in 0..n {
-                let c = if i == self.page { APP_COLOR } else { col.gamma_multiply(0.5) };
-                painter.circle_filled(pos2(full.center().x + 34.0 + i as f32 * 12.0, y), 3.5, c);
+                let c = if i == self.page { if low { APP_COLOR } else { CHORD_INK } } else { col.gamma_multiply(0.5) };
+                painter.circle_filled(pos2(from + 6.0 + i as f32 * 12.0, y), 3.5, c);
             }
         }
         // MobileSheets "Show semi-transparent arrows for page turns"
         if self.s().page_arrows && pages > 1 {
             let c = if low { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(38) };
-            let y = full.center().y;
+            // above the play strip; in a low window the strip's own arrow does
+            let y = full.center().y.min(full.bottom() - 310.0).max(full.top() + 40.0);
             let st = Stroke::new(5.0_f32, c);
             if self.page > 0 {
                 let x = full.left() + 14.0;
                 painter.line_segment([pos2(x + 12.0, y - 24.0), pos2(x, y)], st);
                 painter.line_segment([pos2(x, y), pos2(x + 12.0, y + 24.0)], st);
             }
-            if self.page + 1 < pages {
+            if self.page + 1 < pages && full.bottom() - y > 300.0 {
                 let x = full.right() - 14.0;
                 painter.line_segment([pos2(x - 12.0, y - 24.0), pos2(x, y)], st);
                 painter.line_segment([pos2(x, y), pos2(x - 12.0, y + 24.0)], st);
             }
-        }
-        if let Some(kr) = key_spot {
-            self.key_hotspot(ui, kr);
         }
         // taps: left third back, right third forward, middle full screen
         if resp.clicked() {
@@ -2205,10 +2389,11 @@ impl PalcoApp {
         self.auto_pages(ui.ctx(), share, now);
     }
 
-    /// The key written in the song's header can be touched: it opens a small
-    /// box with the twelve keys, and the chart changes key at once.
-    fn key_hotspot(&mut self, ui: &mut Ui, r: Rect) {
-        let resp = ui.interact(r, Id::new("song-key"), Sense::click()).on_hover_text(tr("Mudar o tom"));
+    /// The key beside the song's name can be touched: it opens a small box
+    /// with the twelve keys, and the chart changes key at once.
+    fn key_hotspot(&mut self, ui: &mut Ui, r: Rect, guessed: bool) {
+        let tip = if guessed { format!("{} ({})", tr("Mudar o tom"), tr("detetado pelos acordes")) } else { tr("Mudar o tom").to_string() };
+        let resp = ui.interact(r, Id::new("song-key"), Sense::click()).on_hover_text(tip);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -2226,7 +2411,7 @@ impl PalcoApp {
         }
         let w = 300.0_f32.min(ctx.screen_rect().width() - 16.0);
         let area = egui::Area::new(Id::new("song-key-box")).order(egui::Order::Foreground).fixed_pos(pos2(at.x - w, at.y)).constrain(true).show(ctx, |ui| {
-            Frame::popup(ui.style()).fill(MENU_DARK_BG).inner_margin(egui::Margin::same(12)).corner_radius(CornerRadius::same(10)).show(ui, |ui| {
+            Frame::popup(ui.style()).fill(MENU_DARK_BG).inner_margin(egui::Margin::same(12)).corner_radius(CornerRadius::same(5)).show(ui, |ui| {
                 ui.set_width(w - 24.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(tr("Tom")).size(16.0).strong().color(Color32::WHITE));
@@ -2254,109 +2439,89 @@ impl PalcoApp {
     fn layout_song(&self, ui: &Ui, song: &Song, parsed: &Parsed, width: f32, mul: f32) -> SongLayout {
         let s = self.s();
         let low = s.low_light;
-        let text_col = if low { Color32::from_rgb(0xF0, 0xF0, 0xF0) } else { Color32::from_rgb(0x10, 0x10, 0x10) };
-        let sub_col = if low { Color32::from_gray(170) } else { Color32::from_gray(95) };
-        // Default look (as in the original): bold black chord on a teal box.
-        let chord_box = s.chord_color == 0 && !low;
-        let chord_col = if chord_box {
-            Color32::BLACK
-        } else if low && s.chord_color == 0 {
-            APP_COLOR
-        } else {
-            CHORD_COLORS[s.chord_color.min(5)].1
-        };
+        let text_col = if low { Color32::from_rgb(0xF0, 0xF0, 0xF0) } else { PAGE_INK };
+        let sub_col = if low { Color32::from_gray(170) } else { PAGE_SUB };
+        // Chords stand out by their colour alone: burnt orange on the light
+        // page, amber on the dark one.
+        let chord_col = if low && s.chord_color == 0 { CHORD_LOW } else { CHORD_COLORS[s.chord_color.min(5)].1 };
         let fam = if s.monospace { FontFamily::Monospace } else { FontFamily::Proportional };
         let sc = song.zoom.unwrap_or(s.font_scale) * mul;
         let mut rows_y: Vec<f32> = Vec::new();
         let lyric_f = FontId::new(21.0 * sc, fam.clone());
         let chord_f = FontId::new(20.0 * sc, fam.clone());
-        let label_f = FontId::new(21.0 * sc, fam.clone());
+        let label_f = FontId::new(16.0 * sc, FontFamily::Proportional);
         let opts = self.chord_opts(song, &parsed.meta);
         let (shift, capo_used) = self.display_shift(song, &parsed.meta);
         let measure = |t: &str, f: &FontId| -> f32 { ui.fonts(|fs| fs.layout_no_wrap(t.to_string(), f.clone(), Color32::WHITE).size().x) };
         let lyric_h = ui.fonts(|fs| fs.row_height(&lyric_f));
-        let chord_h = ui.fonts(|fs| fs.row_height(&chord_f)) + if chord_box { 6.0 } else { 0.0 };
+        let chord_h = ui.fonts(|fs| fs.row_height(&chord_f));
         let mut ops: Vec<Op> = Vec::new();
-        let mut y = 20.0;
+        let mut y = 6.0;
 
-        // Header: title and artist on the left; key and tempo/time on the
-        // right ("Key of F" / "135 BPM in 4/4" in the original).
+        // The capo and the length as tags (the title, the artist, the key and
+        // the speed are in the bar above the page).
         let m = &parsed.meta;
         let mut right: Vec<String> = Vec::new();
         let mut parts: Vec<String> = Vec::new();
         if s.show_metadata {
-            if let Some(k) = &m.key {
-                let sounding = song::transpose_key(k, shift + if s.capo_modulates_down { capo_used } else { -capo_used }, s.enharmonic);
-                let sounding = if s.chord_style == song::ChordStyle::Solfege { song::solfege(&sounding) } else { sounding };
-                right.push(crate::tf!("Tom de {sounding}"));
-            }
             if capo_used > 0 {
-                match &m.key {
+                match m.tone() {
                     Some(k) => right.push(crate::tf!("Capo {capo_used} (formas em {})", song::transpose_key(k, shift, s.enharmonic))),
                     None => right.push(crate::tf!("Capo {capo_used}")),
                 }
             } else if let Some(c) = m.capo.filter(|c| *c > 0) {
                 right.push(crate::tf!("Capo {c}"));
             }
-            match (m.tempo, m.time) {
-                (Some(t), Some((a, b))) => right.push(crate::tf!("{t:.0} BPM em {a}/{b}")),
-                (Some(t), None) => right.push(format!("{t:.0} BPM")),
-                (None, Some((a, b))) => right.push(format!("{a}/{b}")),
-                _ => {}
-            }
             if let Some(d) = m.duration {
                 parts.push(crate::tf!("Duração {}", song::format_duration(d)));
             }
         }
-        let meta_f = FontId::new(21.0 * sc, fam.clone());
-        let meta_h = ui.fonts(|fs| fs.row_height(&meta_f));
-        let mut right_w: f32 = 0.0;
-        let mut key_rect = None;
-        for (i, line) in right.iter().enumerate() {
-            let w = measure(line, &meta_f);
-            right_w = right_w.max(w);
-            let at = pos2(width - w, y + 4.0 + i as f32 * meta_h);
-            // the key is the first line when the song has one
-            if i == 0 && m.key.is_some() {
-                key_rect = Some(Rect::from_min_size(at, vec2(w, meta_h)));
-                ops.push(Op::Rect { rect: Rect::from_min_size(pos2(at.x, at.y + meta_h - 2.0), vec2(w, 1.5)), color: APP_COLOR });
-            }
-            ops.push(Op::text(at, line, meta_f.clone(), text_col));
-        }
-        let right_bottom = y + 4.0 + right.len() as f32 * meta_h;
-        let title_w = if right.is_empty() { width } else { (width - right_w - 24.0).max(width * 0.45) };
-        let title_f = FontId::new(34.0 * sc, fam.clone());
-        let g = ui.fonts(|fs| fs.layout(m.title.clone(), title_f.clone(), text_col, title_w));
-        let th = g.size().y;
-        ops.push(Op::Galley { pos: pos2(0.0, y), galley: g, color: text_col, bold: true });
-        y += th + 2.0;
+        // Drawings are kept where they were made when the name was still on
+        // the page: this is how much higher everything is now.
+        let mut lifted = 14.0 + 22.0 - 12.0;
+        let old_line = |t: &str, size: f32| ui.fonts(|fs| fs.layout(t.to_string(), FontId::new(size * sc, fam.clone()), text_col, width)).size().y;
+        lifted += old_line(&m.title, 32.0) + 1.0;
         if !m.artist.is_empty() {
-            let f = FontId::new(21.0 * sc, fam.clone());
-            let g = ui.fonts(|fs| fs.layout(m.artist.clone(), f.clone(), text_col, title_w));
-            let h = g.size().y;
-            ops.push(Op::Galley { pos: pos2(0.0, y), galley: g, color: text_col, bold: false });
-            y += h + 2.0;
+            lifted += old_line(&m.artist, 19.0) + 2.0;
         }
-        if !parts.is_empty() {
-            let f = FontId::new(15.0 * sc, fam.clone());
-            let g = ui.fonts(|fs| fs.layout(parts.join("   ·   "), f.clone(), sub_col, title_w));
-            let h = g.size().y;
-            ops.push(Op::Galley { pos: pos2(0.0, y), galley: g, color: sub_col, bold: false });
+        // the facts of the song as a row of tags
+        right.append(&mut parts);
+        let f = FontId::new(16.0 * sc, FontFamily::Proportional);
+        let h = ui.fonts(|fs| fs.row_height(&f)) + 8.0 * sc;
+        if right.is_empty() && s.show_metadata && (m.key.is_some() || m.tempo.is_some() || m.time.is_some()) {
+            // the key and the speed used to take this row
+            lifted += 8.0 + h;
+        }
+        if !right.is_empty() {
+            let mut x = 0.0;
+            lifted += 8.0;
+            for line in &right {
+                let w = measure(line, &f) + 24.0 * sc;
+                if x > 0.0 && x + w > width {
+                    x = 0.0;
+                    y += h + 6.0;
+                }
+                let r = Rect::from_min_size(pos2(x, y), vec2(w, h));
+                let bg = if low { SEGMENTED_TRACK } else { Color32::from_rgb(0xF1, 0xE9, 0xDA) };
+                ops.push(Op::Rect { rect: r, color: bg, round: 4 });
+                ops.push(Op::text(pos2(x + 12.0 * sc, y + 4.0 * sc), line, f.clone(), text_col));
+                x += w + 8.0;
+            }
             y += h;
         }
-        y = y.max(right_bottom);
-        y += 10.0;
-        y += 14.0;
+        y += 12.0;
         if s.show_notes && !song.notes.trim().is_empty() {
+            // a quiet card with a coloured edge
             let f = FontId::new(16.0 * sc, FontFamily::Proportional);
-            let note_w = width.min(420.0);
-            let g = ui.fonts(|fs| fs.layout(song.notes.clone(), f, Color32::from_rgb(0x3A, 0x32, 0x00), note_w - 24.0));
+            let note_w = width.min(460.0);
+            let g = ui.fonts(|fs| fs.layout(song.notes.clone(), f, text_col, note_w - 34.0));
             let h = g.size().y + 20.0;
-            ops.push(Op::Rect { rect: Rect::from_min_size(pos2(0.0, y), vec2(note_w, h)), color: Color32::from_rgb(0xFF, 0xF1, 0x76) });
-            ops.push(Op::Galley { pos: pos2(12.0, y + 10.0), galley: g, color: Color32::BLACK, bold: false });
+            let bg = if low { LIST_ROW } else { Color32::from_rgb(0xF6, 0xEF, 0xE2) };
+            ops.push(Op::Rect { rect: Rect::from_min_size(pos2(0.0, y), vec2(note_w, h)), color: bg, round: 4 });
+            ops.push(Op::Rect { rect: Rect::from_min_size(pos2(8.0, y + 9.0), vec2(4.0, h - 18.0)), color: SECONDARY, round: 2 });
+            ops.push(Op::Galley { pos: pos2(22.0, y + 10.0), galley: g, color: text_col, bold: false });
             y += h + 16.0;
-        }
-        // chord diagrams strip
+        }        // chord diagrams strip
         let mut diagrams: Vec<(Rect, String)> = Vec::new();
         if s.show_diagrams_bar {
             let size = extras::diagram_size(s.diagram_instrument);
@@ -2384,7 +2549,7 @@ impl PalcoApp {
         let close_tint = |ops: &mut Vec<Op>, tint: &mut Option<(usize, f32, Color32)>, bottom: f32| {
             if let Some((i, top, c)) = tint.take() {
                 if bottom > top {
-                    ops.insert(i, Op::Rect { rect: Rect::from_min_max(pos2(-10.0, top - 4.0), pos2(width + 6.0, bottom)), color: c });
+                    ops.insert(i, Op::Rect { rect: Rect::from_min_max(pos2(-10.0, top - 4.0), pos2(width + 6.0, bottom)), color: c, round: 4 });
                 }
             }
         };
@@ -2406,9 +2571,13 @@ impl PalcoApp {
                     }
                     y += 4.0;
                     sections.push((name.clone(), y, y));
-                    let shown = if name.ends_with(':') { name.clone() } else { format!("{name}:") };
-                    ops.push(Op::Text { pos: pos2(0.0, y), text: shown, font: label_f.clone(), color: text_col, bold: true, italic: false });
-                    y += ui.fonts(|fs| fs.row_height(&label_f)) + 4.0;
+                    let shown = name.trim_end_matches([':', ' ']);
+                    let (bg, fg) = section_tag(name, low);
+                    let h = ui.fonts(|fs| fs.row_height(&label_f)) + 6.0 * sc;
+                    let w = measure(shown, &label_f) + 24.0 * sc;
+                    ops.push(Op::Rect { rect: Rect::from_min_size(pos2(0.0, y), vec2(w.min(width), h)), color: bg, round: 4 });
+                    ops.push(Op::Text { pos: pos2(12.0 * sc, y + 3.0 * sc), text: shown.to_string(), font: label_f.clone(), color: fg, bold: true, italic: false });
+                    y += h + 5.0;
                 }
                 Block::Comment(c) => {
                     rows_y.push(y);
@@ -2437,10 +2606,7 @@ impl PalcoApp {
                             let c = song::render_chord(c, &opts);
                             let cw = measure(&c, &chord_f);
                             let x = (*at as f32 * col_w).max(end);
-                            if chord_box {
-                                ops.push(Op::Rect { rect: Rect::from_min_size(pos2(x - 3.0, y), vec2(cw + 6.0, chord_h - 2.0)), color: CHORD_BOX });
-                            }
-                            ops.push(Op::Text { pos: pos2(x, if chord_box { y + 2.0 } else { y }), text: c, font: chord_f.clone(), color: chord_col, bold: true, italic: false });
+                            ops.push(Op::Text { pos: pos2(x, y), text: c, font: chord_f.clone(), color: chord_col, bold: true, italic: false });
                             end = x + cw + gap + 6.0;
                         }
                         if !piece.chords.is_empty() {
@@ -2471,16 +2637,12 @@ impl PalcoApp {
                     rows_y.push(y);
                     let mut x = 0.0;
                     for (c, is_chord) in chords {
-                        let chord_box = chord_box && is_chord;
                         let cw = measure(&c, &chord_f);
                         if x > 0.0 && x + cw > width {
                             x = 0.0;
                             y += chord_h + 6.0;
                         }
-                        if chord_box {
-                            ops.push(Op::Rect { rect: Rect::from_min_size(pos2(x - 3.0, y), vec2(cw + 6.0, chord_h - 2.0)), color: CHORD_BOX });
-                        }
-                        ops.push(Op::Text { pos: pos2(x, if chord_box { y + 2.0 } else { y }), text: c, font: chord_f.clone(), color: if is_chord { chord_col } else { sub_col }, bold: is_chord, italic: false });
+                        ops.push(Op::Text { pos: pos2(x, y), text: c, font: chord_f.clone(), color: if is_chord { chord_col } else { sub_col }, bold: is_chord, italic: false });
                         x += cw + chord_f.size * 1.4;
                     }
                     y += chord_h + 8.0;
@@ -2524,7 +2686,7 @@ impl PalcoApp {
                             } else if inline && !(marks && t.trim().is_empty()) {
                                 cw + 6.0 + tw + if marks { gap } else { 0.0 }
                             } else {
-                                tw.max(cw + gap + if chord_box { 6.0 } else { 0.0 })
+                                tw.max(cw + gap)
                             };
                             parts.push((w, ch, t, adv));
                             w += adv;
@@ -2575,18 +2737,14 @@ impl PalcoApp {
                         let ly = y + if has_chord { chord_h } else { 0.0 };
                         if let Some(hl) = fmt.highlight.as_deref().and_then(named_color) {
                             let end = row.last().map(|p| p.0 + p.3).unwrap_or(0.0);
-                            ops.push(Op::Rect { rect: Rect::from_min_size(pos2(-4.0, ly - 1.0), vec2(end + 8.0, lyric_h + 2.0)), color: hl.gamma_multiply(0.55) });
+                            ops.push(Op::Rect { rect: Rect::from_min_size(pos2(-4.0, ly - 1.0), vec2(end + 8.0, lyric_h + 2.0)), color: hl.gamma_multiply(0.55), round: 6 });
                         }
                         for (px, ch, t, _) in &row {
                             let mut tx = *px;
                             if let Some(c) = ch {
                                 let cw = measure(c, &chord_f);
                                 let cy = if inline { ly + (lyric_h - chord_h) * 0.5 } else { y };
-                                if chord_box {
-                                    ops.push(Op::Rect { rect: Rect::from_min_size(pos2(*px - 3.0, cy), vec2(cw + 6.0, chord_h - 2.0)), color: CHORD_BOX });
-                                }
-                                let ty = if chord_box { cy + 2.0 } else { cy };
-                                ops.push(Op::Text { pos: pos2(*px, ty), text: c.clone(), font: chord_f.clone(), color: chord_col, bold: true, italic: false });
+                                                                ops.push(Op::Text { pos: pos2(*px, cy), text: c.clone(), font: chord_f.clone(), color: chord_col, bold: true, italic: false });
                                 if inline {
                                     tx += cw + 6.0;
                                 }
@@ -2606,255 +2764,169 @@ impl PalcoApp {
             last.2 = y;
         }
         close_tint(&mut ops, &mut tint, y);
-        SongLayout { ops, height: y + 20.0, sections, diagrams, key_rect, rows: rows_y, breaks }
+        SongLayout { ops, height: y + TAIL, sections, diagrams, rows: rows_y, breaks, lifted }
     }
 
-    // ------------------------------------------------------------ songs menu
+    // ------------------------------------------------------------ library
 
+    /// The library: a column beside the rail (over the song when there is no
+    /// room for both), the whole screen above the tabs on a phone.
     fn songs_menu(&mut self, ctx: &egui::Context, now: f64) {
         let screen = safe_rect(ctx);
         let wide = screen.width() >= WIDE;
+        let docked = self.songs_docked(ctx);
         let rect = if wide {
-            let w = (screen.width() - 16.0).min(860.0);
-            let h = (screen.height() - MENUBAR_H - 16.0).min(720.0);
-            Rect::from_min_size(pos2(screen.left() + 8.0, screen.top() + MENUBAR_H + 8.0), vec2(w, h))
+            let left = screen.left() + RAIL_W;
+            Rect::from_min_max(pos2(left, screen.top()), pos2((left + LIBRARY_W).min(screen.right()), screen.bottom()))
         } else {
-            screen
+            Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - if self.full_screen { 0.0 } else { TABS_H }))
         };
         let mut close = false;
-        let head_h = 56.0;
-        let foot_h = if wide { 56.0 } else { 0.0 };
-        let menu = egui::Area::new(Id::new("songs_menu")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+        let order = if docked { Order::Middle } else { Order::Foreground };
+        let menu = egui::Area::new(Id::new("songs_menu")).order(order).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
             ui.set_clip_rect(rect);
-            let cr = if wide { 12 } else { 0 };
-            ui.painter().rect_filled(rect, CornerRadius::same(cr), MENU_DARK_BG);
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, MENU_DARK_BG);
             if wide {
-                // little arrow pointing at the "Songs" button, like the original popover
-                let ax = rect.left() + 34.0;
-                ui.painter().add(Shape::convex_polygon(
-                    vec![pos2(ax - 12.0, rect.top()), pos2(ax + 12.0, rect.top()), pos2(ax, rect.top() - 11.0)],
-                    PANE_HEADER_BG,
-                    Stroke::NONE,
-                ));
-            }
-            let (left, right) = if wide {
-                let half = (rect.width() / 2.0).round();
-                (Some(Rect::from_min_size(rect.min, vec2(half, rect.height()))), Rect::from_min_max(pos2(rect.left() + half, rect.top()), rect.max))
-            } else {
-                (None, rect)
-            };
-
-            // ---- left pane: Browse (collections and sets)
-            if let Some(l) = left {
-                let hr = Rect::from_min_size(l.min, vec2(l.width(), head_h));
-                ui.painter().rect_filled(hr, CornerRadius { nw: cr, ne: 0, sw: 0, se: 0 }, PANE_HEADER_BG);
-                bold_text(ui.painter(), hr.center(), Align2::CENTER_CENTER, tr("Explorar"), 19.0, Color32::WHITE);
-                let fr = Rect::from_min_max(pos2(l.left(), l.bottom() - foot_h), l.max);
-                ui.painter().rect_filled(fr, CornerRadius { nw: 0, ne: 0, sw: cr, se: 0 }, PANE_HEADER_BG);
-                let gear = Rect::from_min_size(fr.min, vec2(56.0, foot_h));
-                if ui.interact(gear, Id::new("browse_gear"), Sense::click()).clicked() {
-                    self.panel = Some(Panel::Utilities);
-                }
-                draw_icon(ui.painter(), Icon::Settings, gear.center(), Color32::WHITE);
-                let mid = Rect::from_min_max(pos2(fr.left() + 60.0, fr.top()), pos2(fr.right() - 60.0, fr.bottom()));
-                if text_button(ui, mid, tr("Gerir biblioteca"), Color32::WHITE, Id::new("browse_manage")).clicked() {
-                    self.panel = Some(Panel::Restore);
-                }
-                let imp = Rect::from_min_size(pos2(fr.right() - 56.0, fr.top()), vec2(56.0, foot_h));
-                draw_import(ui.painter(), imp.center(), Color32::WHITE);
-                if ui.interact(imp, Id::new("browse_import"), Sense::click()).on_hover_text(tr("Importar")).clicked() {
-                    self.panel = Some(Panel::Import);
-                    self.import_text.clear();
-                }
-                let body = Rect::from_min_max(pos2(l.left(), hr.bottom()), pos2(l.right(), fr.top()));
-                ui.painter().rect_filled(body, CornerRadius::ZERO, LIST_HEADER);
-                let mut child = ui.new_child(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
-                child.set_clip_rect(body);
-                child.spacing_mut().item_spacing.y = 0.0;
-                let total = self.lib.songs.len();
-                let favs = self.lib.songs.iter().filter(|s| s.favorite).count();
-                let mut pick: Option<(usize, Option<usize>)> = None;
-                let mut recent = false;
-                let mut random = false;
-                ScrollArea::vertical().id_salt("browse").auto_shrink([false, false]).show(&mut child, |ui| {
-                    list_header(ui, tr("Coleções"));
-                    if browse_row(ui, tr("Todas as músicas"), Some(total), self.songs_tab == 0).clicked() {
-                        pick = Some((0, None));
-                    }
-                    if browse_row(ui, tr("Favoritas"), Some(favs), self.songs_tab == 2).clicked() {
-                        pick = Some((2, None));
-                    }
-                    if browse_row(ui, tr("Recentes"), None, self.lib_filter == Some(LibFilter::Recent)).clicked() {
-                        recent = true;
-                    }
-                    if browse_row(ui, tr("Etiquetas, estrelas, artistas, tons"), None, self.songs_tab == 4).clicked() {
-                        pick = Some((4, None));
-                    }
-                    list_header(ui, tr("Pastas (bandas)"));
-                    for i in self.lib.set_order(true) {
-                        let set = &self.lib.sets[i];
-                        let sel = self.set_view == Some(i);
-                        if browse_row(ui, &set.name, Some(set.songs.len()), sel).clicked() {
-                            pick = Some((3, Some(i)));
-                        }
-                    }
-                    if browse_row(ui, tr("+ Nova pasta"), None, self.songs_tab == 3 && self.set_view.is_none()).clicked() {
-                        pick = Some((3, None));
-                    }
-                    list_header(ui, tr("Alinhamentos"));
-                    for i in self.lib.set_order(false) {
-                        let set = &self.lib.sets[i];
-                        if set.parent.is_some() {
-                            continue;
-                        }
-                        let sel = self.set_view == Some(i);
-                        if browse_row(ui, &set.name, Some(set.songs.len()), sel).clicked() {
-                            pick = Some((1, Some(i)));
-                        }
-                    }
-                    if browse_row(ui, tr("Todos os alinhamentos"), None, self.songs_tab == 1 && self.set_view.is_none()).clicked() {
-                        pick = Some((1, None));
-                    }
-                    list_header(ui, tr("Ferramentas"));
-                    if browse_row(ui, tr("Histórico de atuações"), None, false).clicked() {
-                        self.panel = Some(Panel::History);
-                    }
-                    if browse_row(ui, tr("Reciclagem"), Some(self.lib.trash.len()), false).clicked() {
-                        self.panel = Some(Panel::Trash);
-                    }
-                    if browse_row(ui, tr("Importar da internet"), None, false).clicked() {
-                        self.panel = Some(Panel::WebImport);
-                    }
-                    if browse_row(ui, tr("Mais tocadas (relatório CCLI)"), None, false).clicked() {
-                        self.panel = Some(Panel::Usage);
-                    }
-                    if browse_row(ui, tr("Procurar e substituir"), None, false).clicked() {
-                        self.panel = Some(Panel::Replace);
-                    }
-                    if browse_row(ui, tr("Música ao calhas"), None, false).clicked() {
-                        random = true;
-                    }
-                });
-                if recent {
-                    pick = Some((0, None));
-                }
-                if random {
-                    self.random_song(now);
-                }
-                if let Some((tab, view)) = pick {
-                    self.songs_tab = tab;
-                    self.set_view = view;
-                    self.set_pick = false;
-                    self.set_search.clear();
-                    self.lib_filter = if recent { Some(LibFilter::Recent) } else { None };
-                }
-                ui.painter().line_segment([pos2(l.right(), l.top()), pos2(l.right(), l.bottom())], Stroke::new(1.0_f32, MENU_DARK_STROKE));
+                ui.painter().line_segment([rect.right_top(), rect.right_bottom()], Stroke::new(2.0_f32, MENU_DARK_STROKE));
             }
 
-            // ---- right pane (whole sheet on a phone)
-            let hr = Rect::from_min_size(right.min, vec2(right.width(), head_h));
-            ui.painter().rect_filled(hr, CornerRadius { nw: if wide { 0 } else { cr }, ne: cr, sw: 0, se: 0 }, PANE_HEADER_BG);
+            // ---- name and count on the left, "+" and "×" on the right
+            let head_h = 70.0;
+            let hr = Rect::from_min_size(rect.min, vec2(rect.width(), head_h));
             let title = match (self.songs_tab, self.set_view) {
                 (1 | 3, Some(i)) => self.lib.sets.get(i).map(|s| s.name.clone()).unwrap_or_default(),
                 (1, None) => tr("Alinhamentos").to_string(),
                 (3, None) => tr("Pastas").to_string(),
                 (2, _) => tr("Favoritas").to_string(),
                 (4, _) => tr("Grupos").to_string(),
+                (5, _) => tr("Ferramentas").to_string(),
                 (0, _) if self.lib_filter.is_some() => self.lib_filter.as_ref().map(|f| f.title()).unwrap_or_default(),
-                _ => if wide { tr("Todas as músicas").to_string() } else { tr("Músicas").to_string() },
+                _ => tr("Músicas").to_string(),
             };
-            let tg = ui.painter().layout_no_wrap(title.clone(), FontId::proportional(19.0), Color32::WHITE);
-            let tw = tg.size().x.min(hr.width() - 180.0);
-            let tclip = Rect::from_center_size(hr.center(), vec2(tw + 4.0, head_h));
-            bold_text(&ui.painter().with_clip_rect(tclip), pos2(hr.center().x - tw / 2.0, hr.center().y), Align2::LEFT_CENTER, &title, 19.0, Color32::WHITE);
-            let done = Rect::from_min_size(pos2(hr.right() - 84.0, hr.top()), vec2(80.0, head_h));
-            if text_button(ui, done, "OK", APP_COLOR, Id::new("songs_done")).clicked() {
+            let count = match (self.songs_tab, self.set_view) {
+                (1 | 3, Some(i)) => self.lib.sets.get(i).map(|s| s.songs.len()).unwrap_or(0),
+                (1, None) => self.lib.sets.iter().filter(|s| !s.folder).count(),
+                (3, None) => self.lib.sets.iter().filter(|s| s.folder).count(),
+                (2, _) => self.lib.songs.iter().filter(|s| s.favorite).count(),
+                (4, _) => self.lib.groups().artists.len(),
+                _ => self.lib.songs.len(),
+            };
+            let what = match (self.songs_tab, self.set_view) {
+                (1, None) => tr("alinhamentos"),
+                (3, None) => tr("pastas"),
+                (4, _) => tr("artistas"),
+                _ => tr("músicas"),
+            };
+            let name = ui.painter().with_clip_rect(Rect::from_min_max(hr.min, pos2(hr.right() - 112.0, hr.bottom())));
+            bold_text(&name, pos2(hr.left() + 20.0, hr.top() + 28.0), Align2::LEFT_CENTER, &title, 24.0, MENUBAR_FG);
+            name.text(pos2(hr.left() + 20.0, hr.top() + 52.0), Align2::LEFT_CENTER, format!("{count} {what}"), FontId::proportional(13.0), DARK_LABEL);
+            if close_button(ui, pos2(hr.right() - 32.0, hr.center().y), Id::new("songs_done")).clicked() {
                 close = true;
             }
-            if !wide {
-                let addr = Rect::from_min_size(pos2(hr.left() + 4.0, hr.top()), vec2(50.0, head_h));
-                if icon_text_button(ui, addr, "+", 28.0, Id::new("songs_add")).clicked() {
-                    self.panel = Some(Panel::Import);
-                    self.import_text.clear();
-                    close = true;
-                }
+            let c = pos2(hr.right() - 78.0, hr.center().y);
+            let add = ui.interact(Rect::from_center_size(c, vec2(44.0, 44.0)), Id::new("songs_add"), Sense::click());
+            let side = 36.0 + 2.0 * anim::hover(ui, &add);
+            ui.painter().rect_filled(Rect::from_center_size(c, vec2(side, side)), CornerRadius::same(5), APP_COLOR);
+            ui.painter().line_segment([pos2(c.x - 7.0, c.y), pos2(c.x + 7.0, c.y)], Stroke::new(2.6_f32, ON_ACCENT));
+            ui.painter().line_segment([pos2(c.x, c.y - 7.0), pos2(c.x, c.y + 7.0)], Stroke::new(2.6_f32, ON_ACCENT));
+            if add.on_hover_text(tr("Nova música")).clicked() {
+                self.panel = Some(Panel::Import);
+                self.import_text.clear();
+                close |= !wide;
             }
-            let fr = Rect::from_min_max(pos2(right.left(), right.bottom() - foot_h), right.max);
-            if wide {
-                ui.painter().rect_filled(fr, CornerRadius { nw: 0, ne: 0, sw: 0, se: cr }, PANE_HEADER_BG);
-                let count = match (self.songs_tab, self.set_view) {
-                    (1 | 3, Some(i)) => self.lib.sets.get(i).map(|s| s.songs.len()).unwrap_or(0),
-                    (1, None) => self.lib.sets.iter().filter(|s| !s.folder).count(),
-                    (3, None) => self.lib.sets.iter().filter(|s| s.folder).count(),
-                    (2, _) => self.lib.songs.iter().filter(|s| s.favorite).count(),
-                    (4, _) => self.lib.groups().artists.len(),
-                    _ => self.lib.songs.len(),
-                };
-                let what = match (self.songs_tab, self.set_view) {
-                    (1, None) => tr("alinhamentos"),
-                    (3, None) => tr("pastas"),
-                    (4, _) => tr("artistas"),
-                    _ => tr("músicas"),
-                };
-                ui.painter().text(fr.center(), Align2::CENTER_CENTER, format!("{count} {what}"), FontId::proportional(16.0), Color32::WHITE);
-                let add = Rect::from_min_size(pos2(fr.right() - 56.0, fr.top()), vec2(56.0, foot_h));
-                if icon_text_button(ui, add, "+", 28.0, Id::new("songs_add")).on_hover_text(tr("Nova música")).clicked() {
-                    self.panel = Some(Panel::Import);
-                    self.import_text.clear();
+
+            // ---- one row of chips: what to show
+            let chips = Rect::from_min_size(pos2(rect.left(), hr.bottom()), vec2(rect.width(), 40.0));
+            let mut row = ui.new_child(UiBuilder::new().max_rect(chips.shrink2(vec2(14.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
+            let recent = self.lib_filter == Some(LibFilter::Recent);
+            let mut pick = None;
+            ScrollArea::horizontal().id_salt("lib_chips").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut row, |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for (label, tab, rec) in [
+                    (tr("Todas"), 0, false),
+                    (tr("Favoritas"), 2, false),
+                    (tr("Recentes"), 0, true),
+                    (tr("Alinhamentos"), 1, false),
+                    (tr("Pastas"), 3, false),
+                    (tr("Grupos"), 4, false),
+                    (tr("Ferramentas"), 5, false),
+                ] {
+                    let sel = self.songs_tab == tab && (tab != 0 || (if rec { recent } else { self.lib_filter.is_none() }));
+                    let r = chip(ui, label, sel);
+                    if sel && self.songs_tab_shown != Some((tab, rec)) {
+                        r.scroll_to_me(Some(Align::Center));
+                        self.songs_tab_shown = Some((tab, rec));
+                    }
+                    if r.clicked() {
+                        pick = Some((tab, rec));
+                    }
                 }
+            });
+            if let Some((tab, rec)) = pick {
+                self.show_tab(tab, None, rec);
             }
-            let body = Rect::from_min_max(pos2(right.left(), hr.bottom()), pos2(right.right(), fr.top()));
+
+            let body = Rect::from_min_max(pos2(rect.left(), chips.bottom() + 4.0), rect.max);
             let mut child = ui.new_child(UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
             child.set_clip_rect(body);
             let ui = &mut child;
-            if !wide {
-                ui.add_space(8.0);
-                // tabs: Todas, Favoritas, Pastas, Alinhamentos, Grupos
-                let mut tab = match self.songs_tab {
-                    1 => 3,
-                    2 => 1,
-                    3 => 2,
-                    4 => 4,
-                    _ => 0,
-                };
-                let inner = body.shrink2(vec2(12.0, 0.0));
-                let mut seg = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
-                segmented(&mut seg, &[tr("Todas"), tr("Favor."), tr("Pastas"), tr("Alinh."), tr("Grupos")], &mut tab, inner.width());
-                let used = seg.min_rect().height();
-                ui.add_space(used + 6.0);
-                let t = [0, 2, 3, 1, 4][tab.min(4)];
-                if t != self.songs_tab {
-                    self.songs_tab = t;
-                    self.set_view = None;
-                    self.lib_filter = None;
+            match self.songs_tab {
+                1 | 3 => {
+                    ui.add_space(8.0);
+                    let r = ui.available_rect_before_wrap().shrink2(vec2(10.0, 0.0));
+                    let mut inner = ui.new_child(UiBuilder::new().max_rect(r).layout(Layout::top_down(Align::Min)));
+                    let folders = self.songs_tab == 3;
+                    self.sets_list(&mut inner, now, wide, &mut close, folders);
                 }
-            }
-            if self.songs_tab == 1 || self.songs_tab == 3 {
-                ui.add_space(8.0);
-                let r = ui.available_rect_before_wrap().shrink2(vec2(10.0, 0.0));
-                let mut inner = ui.new_child(UiBuilder::new().max_rect(r).layout(Layout::top_down(Align::Min)));
-                let folders = self.songs_tab == 3;
-                self.sets_list(&mut inner, now, wide, &mut close, folders);
-            } else if self.songs_tab == 4 {
-                self.groups_list(ui);
-            } else {
-                let fav_only = self.songs_tab == 2;
-                self.library_list(ui, now, wide, &mut close, fav_only);
+                4 => self.groups_list(ui),
+                5 => self.tools_list(ui, now, wide, &mut close),
+                tab => self.library_list(ui, now, wide, &mut close, tab == 2),
             }
         });
-        anim::pop(ctx, menu.response.layer_id, if wide { vec2(0.0, -12.0) } else { vec2(0.0, 40.0) });
+        if !docked {
+            anim::pop(ctx, menu.response.layer_id, if wide { vec2(-40.0, 0.0) } else { vec2(0.0, 40.0) });
+        }
         if close {
             self.songs_open = false;
         }
     }
 
+    /// What can be done with the library as a whole.
+    fn tools_list(&mut self, ui: &mut Ui, now: f64, wide: bool, close: &mut bool) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let trash = self.lib.trash.len();
+        ScrollArea::vertical().id_salt("tools").auto_shrink([false, false]).show(ui, |ui| {
+            for (title, rows) in [
+                (tr("Trazer músicas"), vec![(tr("Importar da internet"), None, Panel::WebImport), (tr("Importar"), None, Panel::Import)]),
+                (tr("Tocar"), vec![(tr("Histórico de atuações"), None, Panel::History), (tr("Mais tocadas (relatório CCLI)"), None, Panel::Usage)]),
+                (tr("Arrumar"), vec![(tr("Procurar e substituir"), None, Panel::Replace), (tr("Gerir biblioteca"), None, Panel::Restore), (tr("Reciclagem"), Some(trash), Panel::Trash)]),
+            ] {
+                list_header(ui, title);
+                let play = rows.iter().any(|r| r.2 == Panel::History);
+                for (label, n, panel) in rows {
+                    if browse_row(ui, label, n, false).clicked() {
+                        if panel == Panel::Import {
+                            self.import_text.clear();
+                        }
+                        self.panel = Some(panel);
+                        *close |= !wide;
+                    }
+                }
+                if play && browse_row(ui, tr("Música ao calhas"), None, false).clicked() {
+                    self.random_song(now);
+                    *close |= !wide;
+                }
+            }
+            ui.add_space(20.0);
+        });
+    }
     /// Library grouped by artist, key, tag and stars; a tap shows only
     /// those songs (MobileSheets library tabs, SongbookPro tags).
     fn groups_list(&mut self, ui: &mut Ui) {
         let g = self.lib.groups();
         let mut pick: Option<LibFilter> = None;
         ui.add_space(8.0);
-        ui.painter().rect_filled(ui.available_rect_before_wrap(), CornerRadius::ZERO, LIST_ROW);
+        ui.painter().rect_filled(ui.available_rect_before_wrap(), CornerRadius::ZERO, MENU_DARK_BG);
         ui.spacing_mut().item_spacing.y = 0.0;
         let empty = |ui: &mut Ui, msg: &str| {
             Frame::NONE.inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| ui.label(RichText::new(msg).color(LIST_SUB)));
@@ -2927,7 +2999,7 @@ impl PalcoApp {
             .into_iter()
             .filter(|(id, m, _)| match filter {
                 Some(LibFilter::Artist(a)) => m.artist.trim().to_lowercase() == a.to_lowercase(),
-                Some(LibFilter::Key(k)) => m.key.as_deref().map(str::trim) == Some(k.as_str()),
+                Some(LibFilter::Key(k)) => m.tone().map(str::trim) == Some(k.as_str()),
                 Some(LibFilter::Tag(t)) => m.tags.iter().any(|x| x.eq_ignore_ascii_case(t)),
                 Some(LibFilter::NoTags) => m.tags.is_empty(),
                 Some(LibFilter::Stars(n)) => rating(*id) >= *n,
@@ -2981,7 +3053,6 @@ impl PalcoApp {
         let sr = ui.available_rect_before_wrap().shrink2(vec2(10.0, 0.0));
         let mut sui = ui.new_child(UiBuilder::new().max_rect(sr).layout(Layout::top_down(Align::Min)));
         search_field(&mut sui, &mut self.search, tr("Pesquisar músicas"));
-        sui.label(RichText::new(more_options_hint()).size(12.0).color(DARK_LABEL));
         let sh = sui.min_rect().height();
         ui.add_space(sh + 8.0);
         let q = self.search.trim().to_lowercase();
@@ -2995,7 +3066,7 @@ impl PalcoApp {
             })
             .collect();
         let list_bg = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(list_bg, CornerRadius::ZERO, LIST_ROW);
+        ui.painter().rect_filled(list_bg, CornerRadius::ZERO, MENU_DARK_BG);
         ui.spacing_mut().item_spacing.y = 0.0;
         let show_index = items.len() >= self.s().min_rows_for_index && self.s().sort_by == SortBy::Title;
         let mut open: Option<u64> = None;
@@ -3012,7 +3083,7 @@ impl PalcoApp {
                     }
                 }
                 let sel = self.current == Some(*id);
-                let resp = song_row(ui, &m.title, &m.artist, m.key.as_deref(), *fav, sel, None);
+                let resp = song_row(ui, &m.title, &m.artist, m.tone(), *fav, sel, None);
                 if resp.clicked() {
                     open = Some(*id);
                 }
@@ -3046,7 +3117,7 @@ impl PalcoApp {
                         action = Some((*id, 4, 0));
                         ui.close_menu();
                     }
-                    if ui.button(RichText::new(tr("Apagar")).color(Color32::from_rgb(0xFF, 0x5A, 0x50))).clicked() {
+                    if ui.button(RichText::new(tr("Apagar")).color(DANGER)).clicked() {
                         action = Some((*id, 3, 0));
                         ui.close_menu();
                     }
@@ -3118,7 +3189,7 @@ impl PalcoApp {
         }
         ui.horizontal(|ui| {
             let hint = if folders { tr("Nova pasta (ex.: nome da banda)") } else { tr("Nome do novo alinhamento") };
-            ui.add(egui::TextEdit::singleline(&mut self.new_set_name).hint_text(hint).desired_width(ui.available_width() - 80.0));
+            ui.add(crate::theme::field(&mut self.new_set_name).hint_text(hint).desired_width(ui.available_width() - 80.0));
             if ui.button(tr("Criar")).clicked() {
                 let n = self.lib.sets.iter().filter(|s| s.folder == folders).count() + 1;
                 let name = if self.new_set_name.trim().is_empty() {
@@ -3136,7 +3207,7 @@ impl PalcoApp {
         });
         ui.add_space(4.0);
         let mut view = None;
-        ui.painter().rect_filled(ui.available_rect_before_wrap(), CornerRadius::ZERO, LIST_ROW);
+        ui.painter().rect_filled(ui.available_rect_before_wrap(), CornerRadius::ZERO, MENU_DARK_BG);
         ui.spacing_mut().item_spacing.y = 0.0;
         ScrollArea::vertical().id_salt(if folders { "folders" } else { "sets" }).auto_shrink([false, false]).show(ui, |ui| {
             let mut any = false;
@@ -3202,7 +3273,7 @@ impl PalcoApp {
             if !folder {
                 ui.horizontal(|ui| {
                     ui.label(tr("Data"));
-                    changed |= ui.add(egui::TextEdit::singleline(&mut set.date).hint_text(tr("AAAA-MM-DD")).desired_width(110.0)).changed();
+                    changed |= ui.add(crate::theme::field(&mut set.date).hint_text(tr("AAAA-MM-DD")).desired_width(110.0)).changed();
                     if ui.button(tr("Hoje")).clicked() {
                         let (y, m, d, _, _) = library::civil(library::unix_now());
                         set.date = format!("{y:04}-{m:02}-{d:02}");
@@ -3271,7 +3342,7 @@ impl PalcoApp {
             return;
         }
         let mut name = set.name.clone();
-        if ui.add(egui::TextEdit::singleline(&mut name).font(FontId::proportional(18.0)).desired_width(f32::INFINITY)).changed() {
+        if ui.add(crate::theme::field(&mut name).font(FontId::proportional(18.0)).desired_width(f32::INFINITY)).changed() {
             self.lib.rename_set(si, name);
             self.dirty = true;
         }
@@ -3334,7 +3405,7 @@ impl PalcoApp {
                 }
                 ui.menu_button(tr("+ Por arranjar"), |ui| {
                     ui.label(RichText::new(tr("Música que ainda não tem (fica só o nome):")).size(12.5));
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.placeholder_name).hint_text(tr("Nome da música")).desired_width(220.0));
+                    let r = ui.add(crate::theme::field(&mut self.placeholder_name).hint_text(tr("Nome da música")).desired_width(220.0));
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if (ui.button(tr("Adicionar")).clicked() || enter) && !self.placeholder_name.trim().is_empty() {
                         place = true;
@@ -3410,10 +3481,10 @@ impl PalcoApp {
             let m = song::parse(&s.text).meta;
             // key as played in this set (its own key, else the song's transposition)
             let shift = set.keys.get(&id).copied().unwrap_or(s.transpose);
-            let key = m.key.as_deref().map(|k| song::transpose_key(k, shift, lib.settings.enharmonic));
+            let key = m.tone().map(|k| song::transpose_key(k, shift, lib.settings.enharmonic));
             Some(Row { title: m.title, sub: m.artist, key, fav: s.favorite, selected, number })
         };
-        ui.painter().rect_filled(ui.available_rect_before_wrap(), CornerRadius::ZERO, LIST_ROW);
+        ui.painter().rect_filled(ui.available_rect_before_wrap(), CornerRadius::ZERO, MENU_DARK_BG);
         ui.spacing_mut().item_spacing.y = 0.0;
 
         if self.set_pick {
@@ -3432,7 +3503,7 @@ impl PalcoApp {
                         ui.label(RichText::new(tr("Pasta:")).color(LIST_SUB));
                         // light chips on the light list
                         let chip = |ui: &mut Ui, on: bool, text: &str| {
-                            ui.add(egui::Button::new(RichText::new(text).color(if on { Color32::WHITE } else { Color32::from_gray(40) })).fill(if on { Color32::from_rgb(0x00, 0x8C, 0x7E) } else { Color32::from_gray(0xE2) }).min_size(vec2(0.0, 30.0))).clicked()
+                            ui.add(egui::Button::new(RichText::new(text).color(if on { ON_ACCENT } else { MENUBAR_FG })).fill(if on { APP_COLOR } else { SEGMENTED_TRACK }).min_size(vec2(0.0, 30.0))).clicked()
                         };
                         if chip(ui, self.pick_folder.is_none(), tr("Todas as músicas")) {
                             self.pick_folder = None;
@@ -3574,7 +3645,7 @@ impl PalcoApp {
                         action = Some((i, 2));
                         ui.close_menu();
                     }
-                    if ui.button(RichText::new(if set.folder { tr("Remover da pasta") } else { tr("Remover do alinhamento") }).color(Color32::from_rgb(0xFF, 0x5A, 0x50))).clicked() {
+                    if ui.button(RichText::new(if set.folder { tr("Remover da pasta") } else { tr("Remover do alinhamento") }).color(DANGER)).clicked() {
                         action = Some((i, 0));
                         ui.close_menu();
                     }
@@ -3602,7 +3673,7 @@ impl PalcoApp {
             }
             ui.add_space(16.0);
             Frame::NONE.inner_margin(Margin::symmetric(14, 0)).show(ui, |ui| {
-                if ui.button(RichText::new(crate::tf!("Apagar {what}")).color(Color32::from_rgb(0xFF, 0x5A, 0x50))).clicked() {
+                if ui.button(RichText::new(crate::tf!("Apagar {what}")).color(DANGER)).clicked() {
                     action = Some((usize::MAX, 0));
                 }
             });
@@ -3716,8 +3787,8 @@ impl PalcoApp {
                 let area = egui::Area::new(Id::new("flash")).order(Order::Foreground).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
                     let g = ui.painter().layout(msg, FontId::proportional(40.0), Color32::WHITE, screen.width() - 80.0);
                     let r = Rect::from_center_size(screen.center(), g.size() + vec2(48.0, 32.0));
-                    ui.painter().rect_filled(r, CornerRadius::same(16), Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 225));
-                    ui.painter().rect_stroke(r, CornerRadius::same(16), Stroke::new(2.0_f32, APP_COLOR), egui::StrokeKind::Inside);
+                    ui.painter().rect_filled(r, CornerRadius::same(6), Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 225));
+                    ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(2.0_f32, APP_COLOR), egui::StrokeKind::Inside);
                     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
                 });
                 anim::pop(ctx, area.response.layer_id, egui::Vec2::ZERO);
@@ -3728,11 +3799,11 @@ impl PalcoApp {
             if now > until {
                 self.toast = None;
             } else {
-                let screen = safe_rect(ctx);
+                let screen = ctx.available_rect();
                 let area = egui::Area::new(Id::new("toast")).order(Order::Tooltip).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
                     let g = ui.painter().layout(msg, FontId::proportional(14.0), Color32::WHITE, screen.width() - 60.0);
-                    let r = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 40.0 - if self.live_bar_visible() { LIVEBAR_H } else { 0.0 }), g.size() + vec2(28.0, 16.0));
-                    ui.painter().rect_filled(r, CornerRadius::same(18), Color32::from_rgba_unmultiplied(0x30, 0x30, 0x30, 240));
+                    let r = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 96.0), g.size() + vec2(28.0, 16.0));
+                    ui.painter().rect_filled(r, CornerRadius::same(6), CAPSULE_BG);
                     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
                 });
                 anim::pop(ctx, area.response.layer_id, vec2(0.0, 14.0));
@@ -3743,7 +3814,7 @@ impl PalcoApp {
             let screen = safe_rect(ctx);
             egui::Area::new(Id::new("fs_exit")).order(Order::Foreground).fixed_pos(pos2(screen.right() - 52.0, screen.top() + 8.0)).show(ctx, |ui| {
                 let (r, resp) = ui.allocate_exact_size(vec2(44.0, 32.0), Sense::click());
-                ui.painter().rect_filled(r, CornerRadius::same(8), Color32::from_rgba_unmultiplied(0x24, 0x24, 0x24, 200));
+                ui.painter().rect_filled(r, CornerRadius::same(5), CAPSULE_BG);
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, "×", FontId::proportional(16.0), Color32::WHITE);
                 if resp.clicked() {
                     self.full_screen = false;
@@ -3766,11 +3837,16 @@ impl PalcoApp {
             ctx.memory_mut(|m| m.close_popup());
         } else if self.alert.is_some() {
             self.alert = None;
+        } else if self.ask_manual && !self.ask_language {
+            self.manual_answered();
         } else if self.key_pick.is_some() {
             self.key_pick = None;
-        } else if self.view_menu.is_some() || self.zoom_menu.is_some() {
+        } else if self.view_menu.is_some() || self.zoom_menu.is_some() || self.tempo_menu.is_some() {
+            self.tempo_menu = None;
             self.view_menu = None;
             self.zoom_menu = None;
+        } else if self.manual_back() {
+            // one step back inside the manual
         } else if let Some(panel) = self.panel {
             if panel == Panel::Editor {
                 self.save_editor(now);
@@ -3792,6 +3868,31 @@ impl PalcoApp {
         true
     }
 
+    /// One page or screen on; at the end of the song, the next one.
+    fn page_forward(&mut self, now: f64) {
+        if self.sheet.active || self.page_mode_on() {
+            return self.turn_page(1, now);
+        }
+        let max = (self.content_h - self.view_h).max(0.0);
+        if self.scroll_to.unwrap_or(self.scroll_offset) >= max - 1.0 {
+            self.step_song(1, now);
+        } else {
+            self.glide_by(self.view_h * self.s().scroll_percentage);
+        }
+    }
+
+    fn page_back(&mut self, now: f64) {
+        if self.sheet.active || self.page_mode_on() {
+            return self.turn_page(-1, now);
+        }
+        // at the very top there is only the song before
+        if self.scroll_to.unwrap_or(self.scroll_offset) <= 1.0 {
+            self.step_song(-1, now);
+        } else {
+            self.glide_by(-self.view_h * self.s().scroll_percentage);
+        }
+    }
+
     fn keyboard(&mut self, ctx: &egui::Context, now: f64) {
         // F11: the song fills the whole screen; again, Esc or × goes back
         if ctx.input(|i| i.key_pressed(Key::F11)) {
@@ -3801,26 +3902,32 @@ impl PalcoApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
             }
         }
+        if self.panel.is_some() {
+            let learning = self.conn.pedal_learn.is_some();
+            self.pedal_keys_on_page(ctx, now);
+            if learning {
+                return;
+            }
+        }
         if ctx.wants_keyboard_input() || self.panel.is_some() {
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.manual_back() {
                 self.panel = None;
             }
             return;
         }
-        let page = self.view_h * self.s().scroll_percentage;
-        let (down, up, next, prev, home, end, m, a, esc) = ctx.input(|i| {
-            (
-                i.key_pressed(Key::PageDown) || i.key_pressed(Key::Space) || i.key_pressed(Key::ArrowDown),
-                i.key_pressed(Key::PageUp) || i.key_pressed(Key::ArrowUp),
-                i.key_pressed(Key::ArrowRight),
-                i.key_pressed(Key::ArrowLeft),
-                i.key_pressed(Key::Home),
-                i.key_pressed(Key::End),
-                i.key_pressed(Key::M),
-                i.key_pressed(Key::A),
-                i.key_pressed(Key::Escape),
-            )
-        });
+        // the keys of the pedal do what its page says, the others what they always do
+        let taken = self.pedal_keys(ctx, now);
+        for (_, act) in &taken {
+            self.pedal_do(*act, now);
+        }
+        // one press, one move: a foot left on the pedal must not run past songs
+        let fresh = pedal::pressed(ctx);
+        let hit = |k: Key| fresh.contains(&k) && !taken.iter().any(|t| t.0 == k);
+        let down = hit(Key::PageDown) || hit(Key::Space) || hit(Key::ArrowDown);
+        let up = hit(Key::PageUp) || hit(Key::ArrowUp);
+        let (next, prev) = (hit(Key::ArrowRight), hit(Key::ArrowLeft));
+        let (home, end) = (hit(Key::Home), hit(Key::End));
+        let (m, a, esc) = (hit(Key::M), hit(Key::A), hit(Key::Escape));
         if self.page_mode_on() {
             // pedals and keys turn pages; past the ends they change song
             if down || next {
@@ -3845,15 +3952,10 @@ impl PalcoApp {
             return;
         }
         if down {
-            let max = (self.content_h - self.view_h).max(0.0);
-            if self.scroll_to.unwrap_or(self.scroll_offset) >= max - 1.0 {
-                self.step_song(1, now);
-            } else {
-                self.glide_by(page);
-            }
+            self.page_forward(now);
         }
         if up {
-            self.glide_by(-page);
+            self.page_back(now);
         }
         if next {
             self.step_song(1, now);
@@ -4027,7 +4129,16 @@ impl eframe::App for PalcoApp {
             }
         }
         if !self.full_screen {
-            self.menubar(ctx, now);
+            self.nav(ctx, now);
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let studio = self.studio.open;
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let studio = false;
+            if self.songs_docked(ctx) && !studio {
+                // room beside the song for the library
+                egui::SidePanel::left("library_room").exact_width(LIBRARY_W).resizable(false).frame(Frame::NONE.fill(MENU_DARK_BG)).show_separator_line(false).show(ctx, |_| {});
+            }
+            self.song_header(ctx, now);
             self.view_menu_popup(ctx);
             self.zoom_menu_popup(ctx);
         }
@@ -4073,6 +4184,9 @@ impl eframe::App for PalcoApp {
         self.poll_files(ctx, now);
         self.conn_tick(ctx, now);
         self.present_tick(ctx);
+        self.name_bar(ctx);
+        self.tempo_menu_popup(ctx, now);
+        self.next_line(ctx, now);
         self.viewer(ctx, now);
         self.floating_buttons(ctx, now);
         self.track_bar(ctx, now);
@@ -4132,12 +4246,17 @@ impl eframe::App for PalcoApp {
                             self.lib.settings.language_chosen = true;
                             crate::i18n::set_language(i);
                             self.ask_language = false;
+                            self.ask_manual = true;
+                            self.lib.settings.ask_manual = true;
                             self.dirty = true;
                         }
                         ui.add_space(4.0);
                     }
                 });
             });
+        }
+        if self.ask_manual && !self.ask_language {
+            self.ask_manual_question(ctx);
         }
         if let Some(msg) = self.alert.clone() {
             egui::Modal::new(egui::Id::new("palco-alert")).show(ctx, |ui| {
@@ -4157,22 +4276,44 @@ impl eframe::App for PalcoApp {
     }
 }
 
-/// Background tint for a section (OpenSong "Chorus background", "Bridge background",
-/// "Prechorus background"); None for verses and the rest.
-fn section_tint(name: &str, low: bool) -> Option<Color32> {
+/// The colour of a kind of section: chorus, pre-chorus, bridge, the parts
+/// that are only played, and the verses.
+fn kind_color(name: &str) -> (u8, u8, u8) {
     let n = name.trim().to_lowercase();
-    let c = if n.starts_with("pre") || n.starts_with("pré") {
-        (0x8C, 0xDC, 0x8C)
-    } else if n.starts_with("chorus") || n.starts_with("refr") || n.starts_with("coro") || n.starts_with("estribillo") {
-        (0xFF, 0xD8, 0x50)
-    } else if n.starts_with("bridge") || n.starts_with("pont") || n.starts_with("puente") {
-        (0x8C, 0xBC, 0xFF)
+    let is = |starts: &[&str]| starts.iter().any(|s| n.starts_with(s));
+    if is(&["pre", "pré"]) {
+        (0x5F, 0xB8, 0x95)
+    } else if is(&["chorus", "refr", "coro", "estribillo"]) {
+        (0xF5, 0xB0, 0x41)
+    } else if is(&["bridge", "pont", "puente"]) {
+        (0xA9, 0x8B, 0xF0)
+    } else if is(&["intro", "solo", "instr", "interl", "outro", "final", "coda", "tab"]) {
+        (0x9A, 0xA0, 0xB8)
     } else {
-        return None;
-    };
-    Some(if low { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 34) } else { Color32::from_rgba_unmultiplied(c.0, c.1, c.2, 110) })
+        (0x8F, 0xB4, 0xFF)
+    }
 }
 
+/// Background and text of the tag with the name of a section.
+fn section_tag(name: &str, low: bool) -> (Color32, Color32) {
+    let (r, g, b) = kind_color(name);
+    let c = Color32::from_rgb(r, g, b);
+    if low {
+        (c.gamma_multiply(0.28), c)
+    } else {
+        (anim::mix(PAGE_BG, c, 0.5), PAGE_INK)
+    }
+}
+
+/// Background tint for a section when it is asked for in the settings; None
+/// for verses and the rest.
+fn section_tint(name: &str, low: bool) -> Option<Color32> {
+    let c = kind_color(name);
+    if matches!(c.0, 0x8F | 0x9A) {
+        return None;
+    }
+    Some(Color32::from_rgba_unmultiplied(c.0, c.1, c.2, if low { 30 } else { 48 }))
+}
 /// How many bytes of a word too long for one line go on it: up to the last
 /// "-" or "/" in its second half when there is one, or else as many letters
 /// as fit (always one at least).

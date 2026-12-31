@@ -103,6 +103,9 @@ pub struct Settings {
     pub chord_color: usize,
     // Style ▸ Text
     pub font_scale: f32,
+    /// the song's and the artist's names in the bar above the page (1 = as designed)
+    pub title_scale: f32,
+    pub artist_scale: f32,
     pub monospace: bool,
     /// the older typeface instead of the modern one (whole app)
     pub classic_font: bool,
@@ -177,6 +180,16 @@ pub struct Settings {
     // MIDI: next/previous song or page from these notes/controllers
     pub midi_next: Option<u8>,
     pub midi_prev: Option<u8>,
+    // the page-turn pedal: which one ("" = found by its name) and its switches
+    pub pedal_model: String,
+    pub pedal_switches: Vec<crate::app::pedal::Switch>,
+    // a copy kept by itself in a cloud folder: where (a folder, or the address
+    // Android gave for the file), how it is called there, when it last went and
+    // what went wrong since
+    pub copy_to: String,
+    pub copy_name: String,
+    pub copy_last: u64,
+    pub copy_error: String,
     // MIDI channel 1-16 for messages sent when a song opens
     pub midi_channel: u8,
     // WebDAV: folder address, user and password, sync at start
@@ -192,7 +205,9 @@ pub struct Settings {
     pub show_mode: usize,
     // tint behind choruses, bridges and pre-choruses (OpenSong "Chorus background", "Bridge background")
     pub section_colors: bool,
-    // clock and battery in the top bar (OpenSong action bar "Clock", "Battery")
+    // clock and battery in the top bar (OpenSong action bar "Clock", "Battery"); on
+    // for everyone since 0.8 (a new name: older libraries carry the old "off")
+    #[serde(rename = "show_clock_top")]
     pub show_clock: bool,
     // OpenSong "Stage Mode": one section at a time, as large as fits, in a box
     pub stage_mode: bool,
@@ -201,6 +216,9 @@ pub struct Settings {
     /// The language was picked on the first start (a library from before has it)
     #[serde(default = "yes")]
     pub language_chosen: bool,
+    /// The question about the manual, right after the language, waits for an answer
+    #[serde(default)]
+    pub ask_manual: bool,
     // metronome sound: 0 click, 1 wood, 2 bell, 3 hi-hat, 4 digital (OpenSong metronome sounds)
     pub metronome_sound: usize,
     // tuner instrument (index into audio::TUNINGS; 0 chromatic)
@@ -229,6 +247,8 @@ impl Default for Settings {
             lowercase_minor: 0,
             chord_color: 0,
             font_scale: 1.0,
+            title_scale: 1.0,
+            artist_scale: 1.0,
             monospace: false,
             classic_font: false,
             line_spacing: 1.0,
@@ -273,6 +293,12 @@ impl Default for Settings {
             band_name: String::new(),
             midi_next: None,
             midi_prev: None,
+            pedal_model: String::new(),
+            pedal_switches: Vec::new(),
+            copy_to: String::new(),
+            copy_name: String::new(),
+            copy_last: 0,
+            copy_error: String::new(),
             midi_channel: 1,
             cloud_url: String::new(),
             cloud_user: String::new(),
@@ -282,10 +308,11 @@ impl Default for Settings {
             autoscroll_track: true,
             show_mode: 0,
             section_colors: false,
-            show_clock: false,
+            show_clock: true,
             stage_mode: false,
             language: 0,
             language_chosen: false,
+            ask_manual: false,
             metronome_sound: 0,
             tuner_instrument: 0,
             sync_device: String::new(),
@@ -480,7 +507,7 @@ impl Library {
             let t = self.sort_title(&m.title);
             match how {
                 SetSort::Artist => (m.artist.to_lowercase(), t),
-                SetSort::Key => (m.key.unwrap_or_default().to_lowercase(), t),
+                SetSort::Key => (m.tone().unwrap_or_default().to_lowercase(), t),
                 _ => (t, String::new()),
             }
         };
@@ -545,7 +572,7 @@ impl Library {
             if !a.is_empty() && a != PLACEHOLDER_ARTIST {
                 artists.entry(a.to_lowercase()).or_insert_with(|| (a.to_string(), 0)).1 += 1;
             }
-            if let Some(k) = m.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+            if let Some(k) = m.tone().map(str::trim).filter(|k| !k.is_empty()) {
                 *keys.entry(k.to_string()).or_default() += 1;
             }
             if m.tags.is_empty() {
@@ -769,7 +796,7 @@ impl Library {
             let Some(s) = self.song(*id) else { continue };
             let m = song::parse(&s.text).meta;
             let shift = set.keys.get(id).copied().unwrap_or(s.transpose);
-            let key = m.key.as_deref().map(|k| song::transpose_key(k, shift, self.settings.enharmonic)).unwrap_or_default();
+            let key = m.tone().map(|k| song::transpose_key(k, shift, self.settings.enharmonic)).unwrap_or_default();
             let mut line = format!("{}. {}", i + 1, m.title);
             if !m.artist.is_empty() && m.artist != PLACEHOLDER_ARTIST {
                 line += &format!(" — {}", m.artist);
@@ -859,8 +886,15 @@ impl Library {
             band_name: keep.band_name,
             midi_next: keep.midi_next,
             midi_prev: keep.midi_prev,
+            pedal_model: keep.pedal_model,
+            pedal_switches: keep.pedal_switches,
+            copy_to: keep.copy_to,
+            copy_name: keep.copy_name,
+            copy_last: keep.copy_last,
+            copy_error: keep.copy_error,
             language: keep.language,
             language_chosen: keep.language_chosen,
+            ask_manual: keep.ask_manual,
             ..p
         };
     }
@@ -1078,6 +1112,7 @@ Ponte:
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[test]
     fn a_copy_is_attached_and_the_original_stays() {
         let base = std::env::temp_dir().join(format!("palco-test-copy-{}", std::process::id()));
@@ -1120,8 +1155,6 @@ mod tests {
         lib.remove_set(0);
         assert_eq!(lib.sets[0].parent, None);
     }
-
-    use super::*;
 
     #[test]
     fn each_set_keeps_its_own_key() {

@@ -24,8 +24,8 @@ impl PalcoApp {
     pub(super) fn replace_panel(&mut self, ui: &mut Ui, now: f64) {
         let w = ui.available_width();
         ui.label(RichText::new(tr("Troca uma palavra ou frase em todas as músicas de uma vez (por exemplo um erro repetido, ou um nome).")).color(DARK_LABEL));
-        ui.add(egui::TextEdit::singleline(&mut self.tools.find).hint_text(tr("Procurar")).desired_width(f32::INFINITY));
-        ui.add(egui::TextEdit::singleline(&mut self.tools.with).hint_text(tr("Substituir por")).desired_width(f32::INFINITY));
+        ui.add(crate::theme::field(&mut self.tools.find).hint_text(tr("Procurar")).desired_width(f32::INFINITY));
+        ui.add(crate::theme::field(&mut self.tools.with).hint_text(tr("Substituir por")).desired_width(f32::INFINITY));
         ui.checkbox(&mut self.tools.case, tr("Maiúsculas e minúsculas têm de ser iguais"));
         segmented(ui, &[tr("Todas as músicas"), tr("Só a música aberta")], &mut self.tools.scope, w);
         let only = if self.tools.scope == 1 { self.current } else { None };
@@ -82,7 +82,7 @@ impl PalcoApp {
                 .color(DARK_LABEL),
         );
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.tools.profile_name).hint_text(tr("Nome (ex.: Voz, Guitarra)")).desired_width(220.0));
+            ui.add(crate::theme::field(&mut self.tools.profile_name).hint_text(tr("Nome (ex.: Voz, Guitarra)")).desired_width(220.0));
             if ui.button(tr("Guardar as definições atuais")).clicked() && !self.tools.profile_name.trim().is_empty() {
                 let n = self.tools.profile_name.trim().to_string();
                 self.lib.save_profile(&n);

@@ -121,7 +121,7 @@ impl PalcoApp {
         self.words_new.search.tick(ui.ctx());
         let d = &mut self.words_new;
         let field = |ui: &mut Ui, text: &mut String, hint: &str| {
-            let r = ui.add(egui::TextEdit::singleline(text).hint_text(hint).margin(Margin::symmetric(8, 8)).desired_width(f32::INFINITY));
+            let r = ui.add(crate::theme::field(text).hint_text(hint).margin(Margin::symmetric(8, 8)).desired_width(f32::INFINITY));
             r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
         };
         group_label(ui, tr("Música"));

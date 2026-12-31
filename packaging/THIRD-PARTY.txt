@@ -5,6 +5,8 @@ whisper.cpp / ggml — MIT License, Copyright (c) 2023-2024 The ggml authors.
 ChordMini chord model (BTC, downloaded on first use of the AI Studio) — MIT License,
 Copyright (c) 2026 ChordMini contributors (https://github.com/ptnghia-j/ChordMini).
 (The MIT License text is in LICENSE.)
+Inter and Barlow (the lettering) — SIL Open Font License 1.1, Copyright (c) the Inter and
+Barlow project authors. (The license texts are in assets/fonts, with the source code.)
 
 Dawn (libwebgpu_dawn.so / webgpu_dawn.dll) — BSD 3-Clause License
 

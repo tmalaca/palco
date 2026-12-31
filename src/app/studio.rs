@@ -149,7 +149,7 @@ fn track_row(ui: &mut Ui, t: &spotify::Track) -> bool {
         return resp.clicked();
     }
     let hover = resp.hovered();
-    ui.painter().rect(r, CornerRadius::same(8), if hover { Color32::from_rgb(0x1F, 0x33, 0x31) } else { Color32::from_rgb(0x2A, 0x2A, 0x2D) }, Stroke::new(1.0_f32, if hover { APP_COLOR } else { MENU_DARK_STROKE }), egui::StrokeKind::Inside);
+    ui.painter().rect(r, CornerRadius::same(5), if hover { Color32::from_rgb(0x2F, 0x34, 0x54) } else { Color32::from_rgb(0x23, 0x26, 0x3C) }, Stroke::new(1.0_f32, if hover { APP_COLOR } else { MENU_DARK_STROKE }), egui::StrokeKind::Inside);
     let text = ui.painter().with_clip_rect(r.with_max_x(r.right() - 64.0).intersect(ui.clip_rect()));
     text.text(r.left_top() + vec2(12.0, 5.0), Align2::LEFT_TOP, &t.title, FontId::proportional(16.0), Color32::WHITE);
     let under = if t.album.is_empty() { t.artist.clone() } else { format!("{} · {}", t.artist, t.album) };
@@ -588,7 +588,7 @@ impl PalcoApp {
             // the recording
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(720.0), 150.0), Sense::click());
             let hover = resp.hovered() || ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-            ui.painter().rect(r, CornerRadius::same(12), if hover { Color32::from_rgb(0x1F, 0x33, 0x31) } else { Color32::from_rgb(0x22, 0x22, 0x24) }, Stroke::new(2.0_f32, if hover { APP_COLOR } else { MENU_DARK_STROKE }), egui::StrokeKind::Inside);
+            ui.painter().rect(r, CornerRadius::same(6), if hover { Color32::from_rgb(0x2F, 0x34, 0x54) } else { Color32::from_rgb(0x1E, 0x20, 0x33) }, Stroke::new(2.0_f32, if hover { APP_COLOR } else { MENU_DARK_STROKE }), egui::StrokeKind::Inside);
             let (line1, line2) = match &self.studio.path {
                 Some(p) => (p.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string(), tr("Clique para escolher outro ficheiro").to_string()),
                 None => (tr("Largue aqui um MP3 ou WAV").to_string(), tr("ou clique para escolher um ficheiro").to_string()),
@@ -614,7 +614,7 @@ impl PalcoApp {
                 self.studio_spotify(ui);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    let edit = ui.add(egui::TextEdit::singleline(&mut self.studio.link).hint_text(tr("ou cole um link (YouTube ou outro site)")).desired_width(470.0));
+                    let edit = ui.add(crate::theme::field(&mut self.studio.link).hint_text(tr("ou cole um link (YouTube ou outro site)")).desired_width(470.0));
                     let go = ui.add_enabled(engine::is_link(&self.studio.link), egui::Button::new(tr("Buscar o áudio"))).clicked()
                         || (edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && engine::is_link(&self.studio.link));
                     if go {
@@ -627,10 +627,10 @@ impl PalcoApp {
             if self.studio.path.is_some() {
                 egui::Grid::new("studio_names").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     ui.label(tr("Título"));
-                    ui.add(egui::TextEdit::singleline(&mut self.studio.title).desired_width(420.0));
+                    ui.add(crate::theme::field(&mut self.studio.title).desired_width(420.0));
                     ui.end_row();
                     ui.label(tr("Artista"));
-                    ui.add(egui::TextEdit::singleline(&mut self.studio.artist).desired_width(420.0));
+                    ui.add(crate::theme::field(&mut self.studio.artist).desired_width(420.0));
                     ui.end_row();
                     ui.label(tr("Língua da letra"));
                     egui::ComboBox::from_id_salt("studio_lang").selected_text(tr(LANGS[self.studio.lang].1)).show_ui(ui, |ui| {
@@ -705,7 +705,7 @@ impl PalcoApp {
     fn studio_spotify(&mut self, ui: &mut Ui) {
         let searching = self.studio.spot_job.is_some();
         ui.horizontal(|ui| {
-            let edit = ui.add(egui::TextEdit::singleline(&mut self.studio.spot_query).hint_text(tr("procure no Spotify: música, artista ou álbum")).desired_width(470.0));
+            let edit = ui.add(crate::theme::field(&mut self.studio.spot_query).hint_text(tr("procure no Spotify: música, artista ou álbum")).desired_width(470.0));
             let ready = !searching && !self.studio.spot_query.trim().is_empty();
             let go = ui.add_enabled(ready, egui::Button::new(tr("Procurar"))).clicked() || (ready && edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
             if searching {
@@ -794,7 +794,7 @@ impl PalcoApp {
         let t0 = self.studio.view_t0.clamp(0.0, (dur - vd).max(0.0));
         let (r, resp) = ui.allocate_exact_size(vec2(w, 210.0), Sense::click_and_drag());
         let p = ui.painter_at(r);
-        p.rect_filled(r, CornerRadius::same(8), Color32::from_rgb(0x1B, 0x1B, 0x1D));
+        p.rect_filled(r, CornerRadius::same(5), Color32::from_rgb(0x17, 0x19, 0x29));
         let band = Rect::from_min_size(r.min, vec2(w, 30.0));
         let chord_row = Rect::from_min_size(pos2(r.left(), band.bottom()), vec2(w, 22.0));
         let wave = Rect::from_min_max(pos2(r.left(), chord_row.bottom() + 4.0), pos2(r.right(), r.bottom() - 18.0));
@@ -815,7 +815,7 @@ impl PalcoApp {
             let x = x_of(c.start);
             p.line_segment([pos2(x, chord_row.top() + 2.0), pos2(x, wave.bottom())], Stroke::new(1.0_f32, Color32::from_white_alpha(18)));
             if x - last_x > 26.0 {
-                p.text(pos2(x + 2.0, chord_row.center().y), Align2::LEFT_CENTER, studio::chord_name(c, a.key), FontId::proportional(12.0), Color32::from_rgb(0x9F, 0xE8, 0xDF));
+                p.text(pos2(x + 2.0, chord_row.center().y), Align2::LEFT_CENTER, studio::chord_name(c, a.key), FontId::proportional(12.0), Color32::from_rgb(0xFF, 0xD9, 0x8E));
                 last_x = x;
             }
         }
@@ -917,7 +917,7 @@ impl PalcoApp {
     /// (finger or mouse) onto the syllable where it really changes.
     fn studio_placing(&mut self, ui: &mut Ui, now: f64) {
         let Some(mut text) = self.studio.placing.take() else { return };
-        Frame::default().fill(Color32::from_rgb(0x2B, 0x26, 0x18)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+        Frame::default().fill(Color32::from_rgb(0x26, 0x2A, 0x42)).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(tr("Confira os acordes: arraste-os para a sílaba onde mudam, clique por cima de uma sílaba para adicionar um e no × para remover. Pode ouvir a gravação enquanto acerta.")).size(15.0).color(Color32::from_rgb(0xFF, 0xE0, 0xA0)));
         });
@@ -970,7 +970,7 @@ impl PalcoApp {
             ui.add_space(6.0);
         }
         egui::ScrollArea::both().id_salt("studio_placing").auto_shrink([false, false]).show(ui, |ui| {
-            Frame::default().fill(Color32::from_rgb(0xF4, 0xF4, 0xF4)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+            Frame::default().fill(Color32::from_rgb(0xFB, 0xF7, 0xEF)).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let before = text.clone();
                 if super::chordmove::editor_singing(ui, "studio", &mut text, false, sung) {
@@ -1012,9 +1012,9 @@ impl PalcoApp {
         // facts and names
         ui.horizontal(|ui| {
             ui.label(tr("Título"));
-            ui.add(egui::TextEdit::singleline(&mut self.studio.title).desired_width(260.0));
+            ui.add(crate::theme::field(&mut self.studio.title).desired_width(260.0));
             ui.label(tr("Artista"));
-            ui.add(egui::TextEdit::singleline(&mut self.studio.artist).desired_width(200.0));
+            ui.add(crate::theme::field(&mut self.studio.artist).desired_width(200.0));
             ui.add_space(12.0);
             ui.label(RichText::new(crate::tf!("Tom {k}  ·  {t} BPM  ·  {m}/4", k = studio::key_name(a.key), t = a.tempo.round() as i32, m = a.meter)).size(15.0).color(APP_COLOR));
         });
@@ -1022,7 +1022,7 @@ impl PalcoApp {
         // the question
         let chorus: Vec<Section> = a.sections.iter().filter(|s| s.part == Part::Chorus).cloned().collect();
         let banner = |ui: &mut Ui, text: &str| {
-            Frame::default().fill(Color32::from_rgb(0x2B, 0x26, 0x18)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+            Frame::default().fill(Color32::from_rgb(0x26, 0x2A, 0x42)).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(text).size(15.0).color(Color32::from_rgb(0xFF, 0xE0, 0xA0)));
             });
@@ -1194,7 +1194,7 @@ impl PalcoApp {
                     }
                 }
                 // a part of a kind not on the list ("Interlúdio", "Rap"…)
-                ui.add(egui::TextEdit::singleline(&mut self.studio.new_part).hint_text(tr("Outra parte…")).desired_width(120.0));
+                ui.add(crate::theme::field(&mut self.studio.new_part).hint_text(tr("Outra parte…")).desired_width(120.0));
                 let name = self.studio.new_part.trim().to_string();
                 if ui.add_enabled(!name.is_empty() && a.part_names.len() < 40, egui::Button::new(tr("Marcar com este nome"))).clicked() {
                     let i = match a.part_names.iter().position(|n| n.to_lowercase() == name.to_lowercase()) {
@@ -1289,7 +1289,7 @@ impl PalcoApp {
         });
         ui.add_space(6.0);
         egui::ScrollArea::vertical().id_salt("studio_chart").show(ui, |ui| {
-            Frame::default().fill(Color32::from_rgb(0xEE, 0xEE, 0xEE)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+            Frame::default().fill(Color32::from_rgb(0xFB, 0xF7, 0xEF)).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(&text).font(FontId::monospace(14.0)).color(Color32::from_gray(25)));
             });

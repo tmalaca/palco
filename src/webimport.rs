@@ -36,6 +36,7 @@ pub enum JobResult {
 /// A download running on its own thread.
 pub struct Job {
     rx: Receiver<JobResult>,
+    searching: bool,
 }
 
 impl Job {
@@ -44,7 +45,7 @@ impl Job {
         std::thread::spawn(move || {
             let _ = tx.send(JobResult::Search(search(&query)));
         });
-        Job { rx }
+        Job { rx, searching: true }
     }
 
     pub fn song(url: String) -> Job {
@@ -53,7 +54,7 @@ impl Job {
             let r = fetch(&url).and_then(|html| extract(&html));
             let _ = tx.send(JobResult::Song(r));
         });
-        Job { rx }
+        Job { rx, searching: false }
     }
 
     pub fn poll(&self) -> Option<JobResult> {
@@ -62,6 +63,7 @@ impl Job {
             Ok(r) => Some(r),
             Err(TryRecvError::Empty) => None,
             // the worker is gone without an answer: say so instead of waiting for ever
+            Err(TryRecvError::Disconnected) if self.searching => Some(JobResult::Search(Err(tr("a pesquisa parou a meio; tente outra vez").into()))),
             Err(TryRecvError::Disconnected) => Some(JobResult::Song(Err(tr("não encontrei acordes nesta página").into()))),
         }
     }
@@ -73,7 +75,7 @@ pub fn fetch(url: &str) -> Result<String, String> {
     // (decided by the answer itself, not by the wording of the message, which is
     // translated into the app's language)
     match fetch_direct(&url, 25) {
-        Err((true, e)) => fetch_like_browser(&url).ok_or(e),
+        Err((true, e)) => fetch_like_browser(&url).map_err(|why| why.unwrap_or(e)),
         Err((false, e)) => Err(e),
         Ok(b) => Ok(b),
     }
@@ -88,10 +90,16 @@ pub fn fetch_quick(url: &str) -> Result<String, String> {
 /// The page, or (the site blocks apps, the message).
 fn fetch_direct(url: &str, seconds: u64) -> Result<String, (bool, String)> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(seconds)).user_agent(UA).build();
-    let resp = agent
-        .get(url)
-        .set("Accept-Language", "pt-PT,pt;q=0.9,en;q=0.8")
-        .call()
+    let ask = || agent.get(url).set("Accept-Language", "pt-PT,pt;q=0.9,en;q=0.8").call();
+    let resp = ask()
+        .or_else(|e| match e {
+            // a hiccup of the network or of the site: ask once more
+            ureq::Error::Transport(_) | ureq::Error::Status(500..=599, _) => {
+                std::thread::sleep(Duration::from_millis(600));
+                ask()
+            }
+            e => Err(e),
+        })
         .map_err(|e| match e {
             ureq::Error::Status(403, _) | ureq::Error::Status(429, _) => (true, tr("o site recusou o pedido (bloqueia aplicações)").to_string()),
             ureq::Error::Status(404, _) => (false, tr("página não encontrada").to_string()),
@@ -118,26 +126,36 @@ fn page_text(body: Vec<u8>) -> String {
 /// Android the page is opened in the system's browser engine, out of
 /// sight; on Windows in a small browser window that closes by itself; on
 /// other computers the system's `curl` program is used (it talks like a
-/// browser: HTTP/2 and compression).
+/// browser: HTTP/2 and compression). The error is a better explanation
+/// than "refused", when there is one.
 #[cfg(windows)]
-fn fetch_like_browser(url: &str) -> Option<String> {
-    crate::webwindow::get(url, tr("Palco — a ler a cifra (esta janela fecha sozinha)"))
+fn fetch_like_browser(url: &str) -> Result<String, Option<String>> {
+    crate::webwindow::get(url, tr("Palco — a ler a cifra (esta janela fecha sozinha)")).ok_or(None)
 }
 
 #[cfg(not(windows))]
-fn fetch_like_browser(url: &str) -> Option<String> {
+fn fetch_like_browser(url: &str) -> Result<String, Option<String>> {
     // a chord page is ready once its chart block is there
     let looks_ok = |h: &str| h.contains("data-chord-content") && h.contains("</pre>");
-    if let Some(h) = crate::ime::web_get(url, &looks_ok, Duration::from_secs(30)) {
-        return Some(h).filter(|h| !h.contains("<H1>Access Denied</H1>"));
+    match crate::ime::web_get(url, &looks_ok, Duration::from_secs(30)) {
+        Ok(h) if h.contains("<H1>Access Denied</H1>") => return Err(None),
+        Ok(h) => return Ok(h),
+        Err(true) => {
+            ENGINE_DEAD.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Err(Some(tr("o navegador interno do Android não respondeu; feche a app, volte a abri-la e tente outra vez").into()));
+        }
+        Err(false) => {}
     }
     let out = quiet_command("curl")
         .args(["-sSL", "--compressed", "--max-time", "25", "-A", UA, "-H", "Accept-Language: pt-PT,pt;q=0.9,en;q=0.8", "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "--", url])
         .output()
-        .ok()?;
+        .map_err(|_| None)?;
     let body = String::from_utf8_lossy(&out.stdout).into_owned();
-    (out.status.success() && !body.is_empty() && !body.contains("<H1>Access Denied</H1>")).then_some(body)
+    (out.status.success() && !body.is_empty() && !body.contains("<H1>Access Denied</H1>")).then_some(body).ok_or(None)
 }
+
+/// Android refused to start the browser engine; only opening the app again helps.
+pub static ENGINE_DEAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A helper program that runs without showing itself: on Windows every
 /// console program started by a windowed one opens a black window.
@@ -905,6 +923,15 @@ mod live {
         }
     }
     /// Cifra Club: search and import a Portuguese song.
+    #[test]
+    #[ignore]
+    fn live_pedro_mafama() {
+        let hits = super::search("Pedro Mafama").expect("search");
+        let h = hits.iter().find(|h| h.url.contains("cifraclub")).expect("a chord page on Cifra Club");
+        let text = super::fetch(&h.url).and_then(|p| super::extract(&p)).expect("import");
+        assert!(!crate::song::chords_in(&crate::song::parse(&text)).is_empty(), "{text}");
+    }
+
     #[test]
     #[ignore]
     fn live_cifraclub() {

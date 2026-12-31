@@ -317,7 +317,7 @@ impl PalcoApp {
         let hint = if cfg!(any(target_os = "android", target_os = "ios")) { tr("Tablet") } else { tr("Computador") };
         ui.horizontal(|ui| {
             ui.label(tr("Nome deste aparelho"));
-            if ui.add(egui::TextEdit::singleline(&mut self.lib.settings.band_name).hint_text(hint).desired_width(160.0)).changed() {
+            if ui.add(crate::theme::field(&mut self.lib.settings.band_name).hint_text(hint).desired_width(160.0)).changed() {
                 self.dirty = true;
             }
         });
@@ -340,7 +340,7 @@ impl PalcoApp {
             card(ui, |ui| {
                 ui.label(RichText::new(crate::tf!("Código: {pin}")).size(26.0).strong().color(APP_COLOR));
                 ui.label(crate::tf!("Endereço: {ip}"));
-                ui.label(RichText::new(tr("No tablet: Utilitários › Computador e tablet, escolha este aparelho e escreva o código.")).size(12.0).color(DARK_LABEL));
+                ui.label(RichText::new(tr("No tablet: Utilitários › Ligações › Computador e tablet, escolha este aparelho e escreva o código.")).size(12.0).color(DARK_LABEL));
                 ui.label(RichText::new(tr("Por cabo USB: ligue o tablet ao computador e, no mesmo ecrã do tablet, toque em «Ligar o cabo USB».")).size(12.0).color(DARK_LABEL));
             });
             if ui.small_button(tr("Mudar o código")).clicked() {
@@ -373,7 +373,7 @@ impl PalcoApp {
         let busy = self.sync.client.is_some();
         ui.horizontal(|ui| {
             ui.label(tr("Código do computador"));
-            ui.add(egui::TextEdit::singleline(&mut self.sync.pin_text).hint_text("0000").desired_width(70.0));
+            ui.add(crate::theme::field(&mut self.sync.pin_text).hint_text("0000").desired_width(70.0));
         });
         if self.sync.pin_text.is_empty() && !self.lib.settings.sync_last_pin.is_empty() {
             self.sync.pin_text = self.lib.settings.sync_last_pin.clone();
@@ -389,7 +389,7 @@ impl PalcoApp {
                 ui.label(RichText::new(tr("À procura de computadores na rede… (no computador, abra este ecrã ou deixe a opção de cima ligada)")).size(12.0).color(DARK_LABEL));
             }
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.sync.addr_text).hint_text(tr("ou o endereço (ex.: 192.168.1.20)")).desired_width(240.0));
+                ui.add(crate::theme::field(&mut self.sync.addr_text).hint_text(tr("ou o endereço (ex.: 192.168.1.20)")).desired_width(240.0));
                 if ui.button(tr("Sincronizar")).clicked() && !self.sync.addr_text.trim().is_empty() {
                     pick = Some(self.sync.addr_text.trim().to_string());
                 }

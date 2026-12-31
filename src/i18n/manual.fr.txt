@@ -1,0 +1,293 @@
+# inicio Pour commencer
+L'essentiel en deux minutes : où se trouve chaque chose.
+## Les boutons principaux
+Sur une tablette tenue à l'horizontale et sur l'ordinateur, ils sont à gauche ; sur le téléphone, ils sont en bas.
+- [Músicas] : la bibliothèque, avec toutes vos chansons.
+- [Alinhamentos] : les listes pour jouer, et les dossiers.
+- [Faixas] : métronome, défilement automatique, pistes d'accompagnement, nappe et batterie.
+- [Estúdio IA] : seulement sur l'ordinateur ; crée une chanson à partir d'un enregistrement.
+- [Ligar] : partager et imprimer la chanson. Sur le téléphone, c'est dans le bouton rond, au coin de la chanson.
+- [Estilo] : l'aspect de la page, la tonalité, le capo et les couleurs.
+- [Mais] : tous les outils et réglages, rangés dans [Esta música], [Adicionar], [Ferramentas], [Ligações], [Biblioteca] et [Definições]. Le groupe, le projecteur et les pédales sont dans [Ligações].
+## La première chanson
+- Dans [Músicas], touchez [Nova música] et choisissez comment l'ajouter. Le plus rapide est [Importar da internet].
+- Touchez le nom de la chanson pour l'ouvrir.
+- Pour avancer, touchez le bas de la page ; pour reculer, touchez le haut. Une pédale ou le clavier font la même chose.
+## Plus d'options pour une chanson
+Dans la bibliothèque, gardez le doigt sur une chanson (sur l'ordinateur, clic droit) pour la modifier, la mettre dans les favorites, dans un dossier ou dans une setlist, la dupliquer ou la supprimer.
+## Ce manuel
+Il est toujours dans [Mais] › [Definições] › [Manual]. Utilisez la recherche en haut pour trouver un sujet.
+
+# biblioteca Chansons
+Trouver, ranger et récupérer des chansons.
+## Chercher
+Écrivez dans [Pesquisar músicas] : la recherche regarde le titre, l'artiste et le reste de la chanson.
+## Filtres
+- [Todas] et [Favoritas].
+- [Pastas] : par exemple un par groupe.
+- [Grupos] : par étiquette, étoiles, artiste ou tonalité.
+- [Tocadas há pouco] : pour revenir à ce que vous avez joué.
+- [Música ao calhas] : en ouvre une au hasard.
+## Favorites, étoiles et étiquettes
+Dans [Organizador], l'icône de l'étiquette dans la barre du haut, vous marquez la chanson ouverte comme favorite, lui donnez de une à cinq étoiles et ajoutez des étiquettes (par exemple Louange, Mariage, Lente). Vous y voyez aussi les favorites et les chansons dans la même tonalité.
+## Faire une setlist avec ce qui est affiché
+Après avoir filtré, touchez [+ Alinhamento com estas].
+## Tout ranger d'un coup
+- [Procurar e substituir] : change un mot dans toutes les chansons ; le dernier changement peut être annulé.
+- [Ordenar biblioteca por] : titre, artiste et d'autres ordres, dans [Estilo] › [Ecrã].
+- [Ignorar "The" ao ordenar] : dans [Mais] › [Biblioteca].
+## Supprimer et récupérer
+Ce que vous supprimez va dans la [Reciclagem], dans [Mais] › [Biblioteca]. Vous pouvez restaurer, supprimer pour de bon ou tout vider.
+
+# adicionar Ajouter des chansons
+Toutes les façons de mettre une chanson dans l'app.
+## Importer depuis Internet
+- Écrivez le titre (et l'artiste) et touchez [Procurar].
+- Une liste d'accords et de tablatures de plusieurs sites apparaît. Pour ceux de Cifra Club, un seul toucher met la chanson dans la bibliothèque.
+- Vous pouvez aussi coller l'adresse d'une page. Vous voyez le résultat et pouvez le corriger avant de l'ajouter.
+## Paroles seules
+[Só a letra (sem acordes)] est fait pour les chanteurs : écrivez ou collez les paroles, ou utilisez [Procurar letra online].
+## Importer des fichiers
+L'app accepte les PDF, images, textes, ChordPro, OnSong, OpenSong, sauvegardes de SongbookPro et paquets .palco. Si le fichier contient plusieurs setlists, choisissez celles que vous voulez. Quand vous importez plusieurs chansons, l'app demande si vous voulez une setlist avec elles.
+## Coller du texte
+[Colar texto] accepte une grille copiée ailleurs, avec les accords au-dessus des paroles ou entre crochets. Séparez plusieurs chansons par une ligne avec seulement trois tirets (---).
+## Écrire de zéro
+[Nova música em branco] ouvre l'éditeur avec un exemple à modifier.
+## (pc) À partir d'un enregistrement
+Le [Estúdio IA] écoute un MP3, un WAV ou un lien et écrit les paroles et les accords. Il a son propre chapitre.
+## (pc) Déposer des fichiers sur la fenêtre
+Faites glisser des PDF, des images ou des grilles sur la fenêtre de l'app. Vous pouvez aussi ouvrir un fichier d'accords directement avec Palco.
+
+# editor Modifier une chanson
+Changer les paroles, les accords et les informations.
+## Écrire
+- La première ligne est le titre et la deuxième l'artiste.
+- Ensuite vous pouvez mettre Key: G, Tempo: 90, Time: 4/4, Capo: 2 et Duration: 3:30.
+- Le nom de chaque partie finit par deux-points, par exemple « Refrain: ». Les boutons couplet, refrain et pont l'écrivent pour vous.
+- Un * au début de la ligne donne du gras, / de l'italique, &red: change la couleur et >yellow: surligne.
+## Accords
+Choisissez [Acordes por cima] pour les écrire sur la ligne du dessus, comme sur une grille, ou dans les paroles entre crochets. [Converter acordes por cima] passe d'une forme à l'autre.
+## Déplacer les accords sans écrire
+Avec [Mover acordes com o dedo] (sur l'ordinateur, avec la souris), vous faites glisser chaque accord sur la bonne syllabe. Touchez une syllabe pour ajouter un accord ; touchez un accord pour le changer ou l'enlever.
+## Annuler
+Les flèches de l'éditeur annulent et rétablissent. Sur l'ordinateur, aussi Ctrl+Z et Ctrl+Y. Rien ne change dans la chanson avant de toucher [Guardar].
+## Ordre des parties
+[Ordem das secções] permet de jouer les parties dans un autre ordre sans réécrire la chanson : touchez-les dans le bon ordre, ou écrivez par exemple V1 R V2 R P R. Celles qui n'y sont pas restent cachées.
+
+# tocar Jouer : l'écran de la chanson
+Ce qu'il y a autour de la chanson et comment la voir.
+## La barre du haut
+- À gauche, dans cet ordre : mode d'affichage, taille du texte, modifier, annotations, messages, pièces jointes, organiseur (favorite, étoiles et étiquettes), projecteur et pédales.
+- À droite, l'heure et la batterie.
+## Les outils dans le bouton rond
+[Ferramentas para tocar] est le bouton rond dans le coin en bas à droite. Un toucher l'ouvre ; un autre le ferme.
+- Métronome : s'allume et s'éteint, avec le BPM affiché.
+- Défilement automatique : démarre et s'arrête.
+- Pistes d'accompagnement et partage.
+- Fermé, il continue à clignoter avec le métronome et montre ce qu'il reste du défilement.
+## La barre des parties
+Elle apparaît sous la barre du haut quand vous utilisez une setlist, ou toujours, avec [Barra de baixo (secções e posição)] activé dans [Mais] › [Definições].
+- Elle montre à quelle chanson de la setlist vous êtes et quelle est la suivante.
+- Touchez le nom d'une partie (couplet, refrain…) pour y aller. Avec le projecteur allumé, cette partie va aussi au projecteur.
+## Le nom, le BPM et la tonalité
+- Touchez le BPM ou la mesure pour les changer, ou pour battre le tempo du doigt. C'est enregistré dans la chanson.
+- Touchez la tonalité pour la changer. Si la chanson ne la dit pas, l'app la trouve d'après les accords.
+## Mode d'affichage
+- [Rolar] : la chanson sur une page continue.
+- [Páginas] : des parties entières, sur des pages qui se tournent.
+- [Palco] : une partie à la fois, en grand.
+- [Partitura] : le PDF ou l'image de la chanson.
+## Taille du texte
+Rapprochez ou écartez deux doigts sur la chanson, ou utilisez le bouton de la loupe. Chaque chanson garde sa taille ; [Repor 100%] revient à la normale.
+## Tourner les pages
+- Touchez le bas de la page pour avancer et le haut pour reculer, ou utilisez une pédale ou le clavier.
+- Toucher le milieu cache ou montre les barres.
+- Glisser le doigt sur le côté tourne la page dans [Páginas] ; dans [Rolar], cela passe à la chanson suivante ou précédente.
+## La chanson suivante
+Dans une setlist, vous voyez toujours quelle est la prochaine. À la dernière apparaît [Fim].
+
+# estilo Style, tonalité et capo
+Tout ce qui change l'aspect de la page, dans [Estilo].
+## Tonalité
+- [Transpor] : monte ou descend d'un demi-ton à la fois. [Repor] revient à l'original.
+- [Gravar na música] : réécrit les accords dans la nouvelle tonalité.
+- [Capo] : dites à quelle case il est ; [Mostrar acordes para o capo] montre les positions à faire.
+- [Instrumento transpositor] : pour trompette, saxophone et autres en Bb, Eb, F ou G.
+## Accords
+- Au-dessus des paroles ou sur la même ligne.
+- En lettres, chiffres, chiffres romains ou Do Ré Mi.
+- [Sustenidos e bemóis] : comme c'est écrit, seulement des bémols ou seulement des dièses.
+- Décoration, mineurs en minuscules et couleur des accords.
+## Texte
+- Paroles et accords, paroles seules ou accords seuls.
+- Taille, police et espace entre les lignes.
+- Fond coloré pour le refrain et le pont, et montrer ou cacher les tablatures.
+## Écran
+- [Colunas por página] et [Ajustar a música a uma só página].
+- [Modo de pouca luz], pour les scènes sombres.
+- Couleurs de la page et des barres, et place de la barre.
+- Montrer la tonalité, le tempo, les notes adhésives, l'heure et la batterie.
+- Pour les partitions : deux pages côte à côte, tourner une demi-page, couper les marges blanches et inverser les couleurs.
+
+# alinhamentos Setlists et dossiers
+Les listes pour le concert, la messe ou la répétition.
+## La différence
+Un dossier réunit les chansons d'un groupe ou d'un thème. Une setlist est la liste d'un jour, dans l'ordre où l'on joue. Une chanson peut être dans plusieurs.
+## Créer
+Écrivez le nom dans [Nome do novo alinhamento] et touchez [Criar]. Puis, avec [+ Adicionar músicas], touchez les chansons dans l'ordre voulu. Vous pouvez les prendre dans la bibliothèque ou dans un seul dossier.
+## Trier
+Faites glisser par les lignes à droite. Dans [Ordenar…] il y a titre, artiste, tonalité et mélanger, et vous pouvez annuler.
+## Jouer
+Touchez [▶ Usar alinhamento]. À la fin de chaque chanson, on passe à la suivante avec le même geste, la même pédale ou la même touche.
+## Une tonalité seulement pour ce jour
+Pour chaque chanson de la setlist, [Tom neste alinhamento] change la tonalité sans toucher à la chanson d'origine.
+## Une chanson que vous n'avez pas encore
+[+ Por arranjar] garde la place avec seulement le nom, pour s'en occuper plus tard.
+## Notes et partage
+Dans [Notas e partilha], vous mettez la date et des notes, épinglez la setlist en haut, copiez la liste, l'enregistrez en texte, la dupliquez ou utilisez [Enviar pacote (com as músicas)], un fichier qu'un autre Palco ouvre avec tout dedans.
+
+# faixas Métronome, défilement et pistes
+Tout est dans [Faixas].
+## Métronome
+Choisissez le BPM ou utilisez [Marcar o ritmo], la mesure, le son et le volume. [Esquerda / direita] envoie le clic d'un seul côté. [Guardar BPM e compasso na música] évite de recommencer.
+Pour ne pas l'oublier allumé, dans [Mais] › [Ferramentas] vous pouvez choisir au bout de combien de minutes il s'arrête tout seul.
+## Défilement automatique
+La page descend toute seule pendant la durée de la chanson. Réglez la durée, choisissez l'attente avant le départ et enregistrez dans la chanson. [Rolar sempre ao abrir] le fait démarrer tout seul.
+## Piste d'accompagnement
+Ajoutez un fichier audio à la chanson. La barre ronde en bas à gauche joue, revient au début et avance. Elle peut jouer dès l'ouverture.
+## Nappe
+Un accord doux et continu dans la tonalité de la chanson, qui change avec elle.
+## Batterie
+Elle suit le tempo et la mesure de la chanson. [Virada] fait un break à la mesure suivante.
+## Enregistrer la répétition
+[Gravar] utilise le micro. L'enregistrement reste dans les pièces jointes de la chanson.
+
+# partituras Partitions, notes et dessins
+Joindre des fichiers à la chanson et écrire dessus.
+## Pièces jointes
+Dans [Mais] › [Esta música] › [Ficheiros da música], ou avec l'icône du trombone dans la barre du haut, ajoutez la partition (PDF ou image), l'audio et des liens YouTube ou d'autres sites.
+## Repères et reprises
+- [Marcar esta página] permet d'y revenir plus tard.
+- [Ligar dois sítios (repetições)] : touchez le signe de reprise puis la destination. Il reste un cercle qui y saute d'un toucher.
+## Note adhésive
+Un rappel collé à la chanson, par exemple « intro au piano seul ». C'est dans [Anotações].
+## Dessiner
+[Desenhar sobre a página] permet de marquer et de souligner avec le doigt ou le stylet. Le dessin suit la page. Vous pouvez annuler ou tout effacer.
+
+# ferramentas Accordeur et accords
+Dans [Mais] › [Ferramentas].
+## Accordeur
+Choisissez l'instrument et jouez une corde : l'aiguille dit s'il faut tendre ou détendre. Il faut autoriser le micro. [Lá de referência] change les 440 Hz.
+## Générateur de notes
+Joue une note continue, pour s'accorder ou donner le ton au chœur.
+## Diagrammes d'accords
+Montre où mettre les doigts à la guitare, au ukulélé, au cavaquinho ou au piano, pour les accords de la chanson ou tout autre que vous écrivez. Ils peuvent rester en haut de la chanson, et il y a des diagrammes pour gauchers.
+
+# pedais Pédales et MIDI
+Tourner la page avec le pied, dans [Mais] › [Ligações].
+## Relier une pédale
+- Associez la pédale dans les réglages Bluetooth de l'appareil, ou branchez-la par câble.
+- Ouvrez [Pedais]. Si le modèle est connu, son dessin apparaît ; sinon choisissez-en un avec le même nombre de contacteurs.
+- Touchez un contacteur du dessin et choisissez ce qu'il fait.
+- Si rien ne se passe, utilisez [Aprender] et appuyez sur la pédale.
+## Ce qu'un contacteur peut faire
+Avancer ou reculer la page, changer de chanson, aller au début, allumer le métronome, le défilement ou le plein écran.
+## De combien la page avance
+[Deslocamento por toque] choisit quelle part de l'écran défile à chaque fois.
+## MIDI
+Les pédales et claviers MIDI, par USB ou Bluetooth, tournent aussi les pages. À l'ouverture d'une chanson, l'app peut envoyer des messages, par exemple pour changer le son du clavier : écrivez dans la chanson une ligne comme « MIDI: PC5 ».
+
+# banda Groupe, projecteur et messages
+Plusieurs appareils qui jouent ensemble.
+## Relier le groupe
+Tous sur le même réseau WiFi. Un appareil choisit [Ser o líder (os outros seguem este)] et les autres [Seguir um líder]. Tous voient la même chanson et la même page. Avec l'option activée, ils reçoivent aussi les chansons qui leur manquent.
+## Messages
+Dans [Mensagens], l'icône de la bulle dans la barre du haut, écrivez un avis ou utilisez un des messages rapides, comme « Répéter le refrain ». Il s'affiche en grand sur la chanson ; si cet appareil est le meneur, il s'affiche dans tout le groupe.
+## Projecteur
+[Ligar o projetor] montre seulement les paroles sur une télévision ou un autre écran : ouvrez sur cet appareil l'adresse indiquée. Vous pouvez mettre l'écran en noir, montrer seulement le titre et choisir combien de lignes apparaissent à la fois.
+## (pc) Fenêtre de projection
+[Janela de projeção neste computador] ouvre une deuxième fenêtre. Faites-la glisser sur l'autre écran et double-cliquez pour tout occuper.
+
+# sincronizar Ordinateur et tablette
+Les mêmes chansons sur les deux, sans compte et sans cloud.
+## Par WiFi
+- Sur l'ordinateur, laissez [Este aparelho recebe os outros] activé.
+- Sur la tablette, ouvrez [Mais] › [Ligações] › [Computador e tablet], choisissez l'ordinateur et écrivez le code à quatre chiffres.
+- Touchez [Sincronizar]. Ce qui a changé d'un côté passe de l'autre.
+## Par câble USB
+Branchez le câble, touchez [Ligar o cabo USB] sur la tablette et activez le partage de connexion USB sur l'écran qui s'ouvre. Choisissez ensuite l'ordinateur marqué comme câble USB.
+## Ce qui passe
+Chansons, setlists et pièces jointes. Les enregistrements audio restent seulement sur l'ordinateur. Ce qui est supprimé d'un côté va dans la corbeille de l'autre.
+## Contrôler à distance
+Avec [Controlar], un appareil commande et l'autre montre la même chanson, page et position.
+Les deux apps doivent être à la même version.
+
+# estudio Studio IA
+De l'enregistrement à la chanson avec paroles et accords. Il n'existe que sur l'ordinateur ; la chanson créée passe ensuite sur la tablette.
+## (pc) Choisir l'enregistrement
+Déposez un MP3 ou un WAV, collez un lien YouTube ou d'un autre site, ou cherchez sur Spotify. N'utilisez que des enregistrements que vous avez le droit d'utiliser.
+## (pc) La première fois
+Il faut télécharger les modèles, une seule fois. Ensuite l'analyse se fait sur cet ordinateur, sans Internet, et utilise la carte graphique quand il y en a une.
+## (pc) Les paroles
+Choisissez la langue. Si vous avez les bonnes paroles, collez-les ou cherchez-les en ligne : l'app place chaque mot sur l'enregistrement. Sans paroles, elle les écrit à l'oreille, et il vaut mieux vérifier.
+## (pc) Les parties
+L'app demande si elle a bien trouvé le refrain. Faites glisser sur l'onde pour marquer d'autres parties, faites glisser les bords pour les ajuster et utilisez [+ Nova parte] pour leur donner un nom à vous. La molette de la souris rapproche et éloigne.
+## (pc) Les accords
+Écoutez l'enregistrement avec les paroles qui suivent et corrigez : faites glisser un accord, cliquez au-dessus d'une syllabe pour en ajouter un, ou sur le × pour l'enlever.
+## (pc) Terminer
+[Criar a música] l'enregistre dans la bibliothèque. Vous pouvez aussi garder l'enregistrement sans la voix, comme accompagnement.
+
+# partilhar Partager et imprimer
+Envoyer une chanson ou une liste à quelqu'un.
+## Copier
+Avec accords, paroles seules ou en ChordPro, pour coller dans un message.
+## PDF et impression
+Dans [PDF, imprimir e enviar], vous enregistrez en PDF ou en image, imprimez, ou envoyez par WhatsApp et e-mail. [Imprimir o alinhamento] fait la feuille de la liste.
+## Fichiers
+Enregistre en .onsong, .chordpro ou .txt, pour d'autres apps.
+## Cifra Club
+[Enviar para o Cifra Club] copie la grille et ouvre la page où la coller, dans votre compte.
+
+# copias Sauvegardes
+Pour ne jamais perdre vos chansons, dans [Mais] › [Biblioteca].
+## Automatique
+L'app garde une sauvegarde par semaine sur cet appareil. [Fazer cópia de segurança] en fait une tout de suite.
+## Google Drive et Dropbox
+- [Guardar cópia no Google Drive, Dropbox…] : un seul fichier avec tout, à l'endroit choisi.
+- [Cópia automática na nuvem] : choisissez l'endroit une fois ; quand il y a des changements, une copie part chaque jour.
+- Sur l'ordinateur, installez d'abord Google Drive ou Dropbox et choisissez leur dossier.
+- Certains endroits n'acceptent que la copie manuelle ; l'app vous prévient.
+## Restaurer
+[Restaurar e importar] ramène une sauvegarde. La bibliothèque actuelle est gardée avant.
+## Votre propre serveur
+[Nuvem (WebDAV / Nextcloud)] fonctionne avec un serveur à vous. Vous pouvez réunir les deux côtés, seulement envoyer, ou remplacer par celle du cloud.
+
+# definicoes Réglages et historique
+Les préférences de l'app.
+## Réglages
+- [Idioma] : portugais, anglais, français ou espagnol.
+- [Modo de pouca luz], barre des parties et chanson suivante.
+- Barre d'accents pendant l'écriture.
+- [Reabrir o alinhamento ao iniciar].
+## Profils
+Enregistrez les réglages sous un nom, par exemple Voix ou Guitare, et changez d'un toucher. Le compte du cloud, le nom dans le groupe et les pédales MIDI ne changent pas.
+## Historique et licence CCLI
+[Histórico de atuações] montre ce que vous avez joué et quand. [Mais tocadas] compte combien de fois, sur la période choisie, et copie ou enregistre le rapport.
+
+# atalhos Clavier et aide rapide
+Raccourcis, et réponses à ce qui pose souvent problème.
+## Clavier
+- Espace, Page suivante ou flèche vers le bas : avancer. À la fin de la chanson, passe à la suivante.
+- Page précédente ou flèche vers le haut : reculer.
+- Flèches de côté : chanson précédente ou suivante ; dans [Páginas], elles tournent la page.
+- Début et Fin : début et fin de la chanson.
+- M : métronome. A : défilement automatique (sauf dans [Páginas]).
+- F11 : plein écran. Échap : fermer ou sortir.
+## (pc) Souris
+Un clic droit sur une chanson ouvre ses options. Ctrl avec la molette change la taille du texte.
+## Les appareils ne se trouvent pas
+Vérifiez qu'ils sont sur le même réseau WiFi et que l'app est ouverte sur les deux. Si cela ne marche pas, écrivez l'adresse à la main ou utilisez le câble USB.
+## L'accordeur ou l'enregistrement n'entend rien
+Autorisez le micro dans les réglages de l'appareil et rouvrez le panneau.
+## Une recherche sur Internet a échoué
+Réessayez un peu plus tard. Si un site refuse, ouvrez la page dans le navigateur, copiez la grille et utilisez [Colar texto].

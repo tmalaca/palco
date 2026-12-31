@@ -6,6 +6,7 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.ViewGroup;
 import android.net.Uri;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -21,6 +22,9 @@ import java.util.TreeMap;
  */
 public class Web {
     static native void onPage(long token, String json);
+
+    /** Sent instead of a page when the browser engine does not run at all. */
+    static final String DEAD = "!dead";
 
     public static void load(final Activity a, final long token, final String url) {
         a.runOnUiThread(new Runnable() {
@@ -38,6 +42,7 @@ public class Web {
                 w.loadUrl(url);
                 final ValueCallback<String> send = new ValueCallback<String>() {
                     public void onReceiveValue(String html) {
+                        guard.alive = true;
                         onPage(token, html);
                     }
                 };
@@ -46,7 +51,13 @@ public class Web {
                 h.postDelayed(new Runnable() {
                     public void run() {
                         tries[0]++;
-                        if (tries[0] > 35 || done == token) {
+                        // not even an empty answer in 12 s: the engine is not running
+                        boolean dead = guard.gone || (!guard.alive && tries[0] > 12);
+                        if (dead) {
+                            Log.w("Palco", "browser: the engine does not answer");
+                            onPage(token, DEAD);
+                        }
+                        if (dead || tries[0] > 35 || done == token) {
                             w.stopLoading();
                             ViewGroup parent = (ViewGroup) w.getParent();
                             if (parent != null) parent.removeView(w);
@@ -72,6 +83,14 @@ public class Web {
     static class AdBlock extends WebViewClient {
         final String site;
         final TreeMap<String, Integer> blocked = new TreeMap<String, Integer>();
+        /** The page answered at least once; the engine crashed or was closed. */
+        volatile boolean alive = false, gone = false;
+
+        /** Without this, a crash of the browser would close the whole app. */
+        public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+            gone = true;
+            return true;
+        }
 
         AdBlock(String host) {
             String h = host == null ? "" : host;
