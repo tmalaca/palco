@@ -44,28 +44,36 @@ fn the_bottom_bar_follows_the_set() {
 #[test]
 fn turning_the_device_keeps_the_place() {
     let mut h = app();
-    let id = open(&mut h, &long());
+    // every line can be told from the others
+    let verses: String = (1..9).map(|v| format!("Verso {v}:\n[C]linha {v}.1\n{}\n", (2..6).map(|l| format!("linha {v}.{l}\n")).collect::<String>())).collect();
+    let id = open(&mut h, &format!("Longa\nAna\nKey: C\n\n{verses}"));
     h.state_mut().lib.settings.page_mode = true;
     h.set_size(vec2(360., 780.));
     h.run_steps(4);
-    h.state_mut().page = h.state().page_count - 1;
-    h.run_steps(4);
-    let shows = |h: &App, name: &str| find(h, name).is_some();
-    assert!(shows(&h, "Verso 7"));
-    let page = h.state().page;
-    h.set_size(vec2(780., 360.));
-    h.run_steps(4);
-    assert!(shows(&h, "Verso 7"), "page {} of {}", h.state().page, h.state().page_count);
-    h.set_size(vec2(360., 780.));
-    h.run_steps(4);
-    assert_eq!(h.state().page, page, "and back");
+    let first = |h: &App| texts(h).into_iter().filter(|t| t.0.starts_with("linha ")).min_by(|a, b| a.1.top().total_cmp(&b.1.top())).expect("a line of the song").0;
+    let shows = |h: &App, line: &str| texts(h).iter().any(|t| t.0 == line);
+    // from every page, whether it starts with a section or in the middle of one
+    let pages = h.state().page_count;
+    assert!(pages > 2);
+    for page in 1..pages {
+        h.state_mut().page = page;
+        h.run_steps(4);
+        let line = first(&h);
+        h.set_size(vec2(780., 360.));
+        h.run_steps(4);
+        assert!(shows(&h, &line), "{line}: page {} of {}", h.state().page, h.state().page_count);
+        h.set_size(vec2(360., 780.));
+        h.run_steps(4);
+        assert!(shows(&h, &line), "{line}: and back");
+    }
     // another size of text, and the stage
+    let line = first(&h);
     h.state_mut().lib.song_mut(id).unwrap().zoom = Some(1.6);
     h.run_steps(4);
-    assert!(shows(&h, "Verso 7"));
+    assert!(shows(&h, &line));
     h.state_mut().lib.settings.stage_mode = true;
     h.run_steps(8);
-    assert!(shows(&h, "Verso 7"));
+    assert!(shows(&h, &line));
     // the next song starts at its beginning
     let now = time(&h);
     let other = h.state().lib.songs[0].id;

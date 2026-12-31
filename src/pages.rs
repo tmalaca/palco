@@ -3,13 +3,13 @@
 //! `ChoSectionBuilder`, `blocksPerColumn`, `columnsToPage`).
 //!
 //! The song is first laid out as one long column. Its blocks (the header,
-//! then one block per section) fill columns of the screen's height: a block
-//! that doesn't fit in what is left of a column moves whole to the next
-//! column, so a section is not cut in two. Two exceptions, both cut at the
-//! start of a line (a chord line and its lyric line stay together): a section
-//! taller than a whole column, and the first section when it doesn't fit whole
-//! under the song's name (the name is not left alone on a page). Columns are
-//! then grouped into pages.
+//! then one block per section) fill columns of the screen's height. A block
+//! that doesn't fit in what is left of a column moves whole to the next column
+//! only when little is left: where that would leave a large blank, it starts
+//! there and goes on in the next column. It is always cut at the start of a
+//! line (a chord line and its lyric line stay together), with at least two
+//! lines before the cut (one where the blank would be larger still). Columns
+//! are then grouped into pages.
 
 /// A piece of the long layout shown in one column: content y from `y0` to `y1`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +73,11 @@ fn with_headings(blocks: &[(f32, f32)], row_starts: &[f32], col_h: f32) -> Vec<(
     out
 }
 
+/// The most of a column that may stay blank, so that a section is not cut.
+const MAX_BLANK: f32 = 0.15;
+/// Above this, one line under the section's name is enough to start it there.
+const LARGE_BLANK: f32 = 0.2;
+
 /// Fill columns of height `col_h` with the blocks. `row_starts` are the
 /// tops of the lines (where an oversized block may be cut).
 pub fn columns(blocks: &[(f32, f32)], row_starts: &[f32], col_h: f32) -> Vec<Column> {
@@ -85,6 +90,17 @@ pub fn columns(blocks: &[(f32, f32)], row_starts: &[f32], col_h: f32) -> Vec<Col
         let mut below = row_starts.iter().filter(|t| **t >= b0);
         no_lines && below.next().is_some() && below.next().is_some_and(|second| *second <= c.y0 + col_h)
     };
+    // Moving the section `b0..b1` whole would leave a large blank, and at least
+    // two of its lines (one, where the blank is larger still) fit there: it
+    // starts in this column.
+    let flows = |c: &Column, b0: f32, b1: f32| {
+        let end = c.y0 + col_h;
+        let rows: Vec<f32> = row_starts.iter().copied().filter(|t| *t >= b0 && *t < b1).collect();
+        // that many lines end where the next one starts
+        let fit = |lines: usize| rows.len() >= lines && rows.get(lines).copied().unwrap_or(b1) <= end;
+        let blank = end - b0;
+        (blank > col_h * MAX_BLANK && fit(2)) || (blank > col_h * LARGE_BLANK && fit(1))
+    };
     let mut cur: Option<Column> = None;
     for (b0, b1) in with_headings(blocks, row_starts, col_h) {
         let mut a = b0;
@@ -93,7 +109,7 @@ pub fn columns(blocks: &[(f32, f32)], row_starts: &[f32], col_h: f32) -> Vec<Col
                 c.y1 = b1;
                 continue;
             }
-            if name_only(c, b0) {
+            if name_only(c, b0) || flows(c, b0, b1) {
                 a = c.y0;
             } else {
                 out.push(*c);
@@ -103,10 +119,17 @@ pub fn columns(blocks: &[(f32, f32)], row_starts: &[f32], col_h: f32) -> Vec<Col
             cur = Some(Column { y0: a, y1: b1 });
             continue;
         }
-        // Taller than a column: cut at the last line start that still fits.
+        // Taller than what is left: cut at the last line start that still
+        // fits, or one line earlier where a single line would be left over.
         while b1 - a > col_h {
             let limit = a + col_h;
-            let cut = row_starts.iter().copied().filter(|t| *t > a + 1.0 && *t <= limit).fold(None, |m: Option<f32>, t| Some(m.map_or(t, |m| m.max(t)))).unwrap_or(limit);
+            let fit: Vec<f32> = row_starts.iter().copied().filter(|t| *t > a + 1.0 && *t > b0 && *t <= limit).collect();
+            let left_over = row_starts.iter().filter(|t| **t > limit && **t < b1).count();
+            let cut = match fit[..] {
+                [.., before, _] if left_over == 0 && fit.len() >= 4 => before,
+                [.., last] => last,
+                _ => limit,
+            };
             out.push(Column { y0: a, y1: cut });
             a = cut;
         }
@@ -191,10 +214,35 @@ mod tests {
         // no room for even one line under the name: nothing to gain by cutting
         let c = columns(&b, &rows, 235.0 - 70.0);
         assert_eq!(c[0], Column { y0: 0.0, y1: 100.0 });
-        // later sections still move whole
+        // no room for two lines of a later section: it moves whole
         let b = blocks(&[100.0, 180.0], 380.0);
-        let c = columns(&b, &[130.0, 200.0, 240.0, 280.0, 320.0], 250.0);
+        let rows = [130.0, 200.0, 240.0, 280.0, 320.0];
+        let c = columns(&b, &rows, 220.0);
         assert_eq!(c, vec![Column { y0: 0.0, y1: 180.0 }, Column { y0: 180.0, y1: 380.0 }]);
+        // ...but one line is enough where the blank would be larger
+        let c = columns(&b, &rows, 250.0);
+        assert_eq!(c, vec![Column { y0: 0.0, y1: 240.0 }, Column { y0: 240.0, y1: 380.0 }]);
+    }
+
+    #[test]
+    fn no_large_blank_at_the_end_of_a_column() {
+        // two sections of ten lines: the second one starts right after the first
+        let rows: Vec<f32> = (0..20).map(|i| i as f32 * 30.0).collect();
+        let c = columns(&blocks(&[300.0], 600.0), &rows, 480.0);
+        assert_eq!(c, vec![Column { y0: 0.0, y1: 480.0 }, Column { y0: 480.0, y1: 600.0 }]);
+        // little is left under the first one: the second one moves whole
+        let c = columns(&blocks(&[300.0], 600.0), &rows, 340.0);
+        assert_eq!(c, vec![Column { y0: 0.0, y1: 300.0 }, Column { y0: 300.0, y1: 600.0 }]);
+        // a single line is not left over on the next page
+        let c = columns(&blocks(&[300.0], 600.0), &rows, 580.0);
+        assert_eq!(c, vec![Column { y0: 0.0, y1: 540.0 }, Column { y0: 540.0, y1: 600.0 }]);
+        // whatever the sizes, everything is shown once, in order, and fits
+        for col_h in [200.0, 333.0, 410.0, 777.0] {
+            let c = columns(&blocks(&[90.0, 210.0, 420.0], 600.0), &rows, col_h);
+            assert_eq!((c[0].y0, c.last().unwrap().y1), (0.0, 600.0));
+            assert!(c.windows(2).all(|w| w[0].y1 == w[1].y0));
+            assert!(c.iter().all(|c| c.y1 - c.y0 <= col_h && c.y1 > c.y0));
+        }
     }
 
     #[test]
