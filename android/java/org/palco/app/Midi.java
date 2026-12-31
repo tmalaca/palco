@@ -136,6 +136,19 @@ public class Midi {
         }
     }
 
+    /** Names of the keyboards plugged in or paired; a page-turn pedal is one of them. */
+    public static String keyboards() {
+        StringBuilder b = new StringBuilder();
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            android.view.InputDevice d = android.view.InputDevice.getDevice(id);
+            if (d == null || d.isVirtual()) continue;
+            if (!d.supportsSource(android.view.InputDevice.SOURCE_KEYBOARD)) continue;
+            if (android.os.Build.VERSION.SDK_INT >= 29 && !d.isExternal()) continue;
+            b.append(d.getName()).append('\n');
+        }
+        return b.toString();
+    }
+
     public static String devices() {
         StringBuilder b = new StringBuilder();
         synchronized (open) {

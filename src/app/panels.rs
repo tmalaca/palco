@@ -503,6 +503,7 @@ impl PalcoApp {
         if toggle_row(ui, tr("Cópia de segurança automática semanal"), &mut self.lib.settings.auto_backup) {
             self.dirty = true;
         }
+        self.auto_copy_rows(ui);
         self.backup_row(ui, now);
         if menu_row(ui, tr("Fazer cópia de segurança"), "").clicked() {
             let msg = match &self.export_dir {

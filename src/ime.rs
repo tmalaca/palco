@@ -12,6 +12,7 @@ use eframe::egui;
 #[cfg(target_os = "android")]
 mod imp {
     use eframe::egui::{self, Event, Key, Modifiers};
+    use super::NoPage;
     use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
     use jni::sys::{jint, jlong};
     use std::collections::HashMap;
@@ -285,11 +286,11 @@ mod imp {
 
     /// Load `url` in the invisible browser and return the page's HTML: the
     /// first page that `ready` accepts, else the last one seen.
-    pub fn web_get(url: &str, ready: &dyn Fn(&str) -> bool, timeout: std::time::Duration) -> Option<String> {
-        let Some(Some(b)) = BRIDGE.get() else { return None };
+    pub fn web_get(url: &str, ready: &dyn Fn(&str) -> bool, timeout: std::time::Duration) -> Result<String, NoPage> {
+        let Some(Some(b)) = BRIDGE.get() else { return Err(NoPage::NoBrowser) };
         let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = channel();
-        PAGES.lock().ok()?.get_or_insert_with(HashMap::new).insert(token, tx);
+        PAGES.lock().map_err(|_| NoPage::NoBrowser)?.get_or_insert_with(HashMap::new).insert(token, tx);
         let started = (|| -> jni::errors::Result<()> {
             let mut env = b.vm.attach_current_thread_permanently()?;
             let class: &JClass = b.web.as_obj().into();
@@ -300,18 +301,23 @@ mod imp {
             }
             r.map(|_| ())
         })();
-        let mut last = None;
+        let mut last = Err(if started.is_ok() { NoPage::NoAnswer } else { NoPage::Dead });
         if started.is_ok() {
             let end = std::time::Instant::now() + timeout;
             while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
                 match rx.recv_timeout(left) {
                     Ok(html) if html.is_empty() => {}
+                    // (see Web.java)
+                    Ok(html) if html == "!dead" => {
+                        last = Err(NoPage::Dead);
+                        break;
+                    }
                     Ok(html) => {
-                        if ready(&html) {
-                            last = Some(html);
+                        let done = ready(&html);
+                        last = Ok(html);
+                        if done {
                             break;
                         }
-                        last = Some(html);
                     }
                     Err(_) => break,
                 }
@@ -393,6 +399,20 @@ mod imp {
         .is_some()
     }
 
+    pub fn place(token: i64, name: &str, mime: &str) -> bool {
+        call_static(|b| &b.files, "place", "(Landroid/app/Activity;JLjava/lang/String;Ljava/lang/String;)V", &|env, a| {
+            Ok(vec![act(env, a)?, jni::objects::JValueOwned::Long(token), jstr(env, name)?, jstr(env, mime)?])
+        }, &done)
+        .is_some()
+    }
+
+    pub fn rewrite(token: i64, src: &str, uri: &str) -> bool {
+        call_static(|b| &b.files, "rewrite", "(Landroid/app/Activity;JLjava/lang/String;Ljava/lang/String;)V", &|env, a| {
+            Ok(vec![act(env, a)?, jni::objects::JValueOwned::Long(token), jstr(env, src)?, jstr(env, uri)?])
+        }, &done)
+        .is_some()
+    }
+
     pub fn share_text(subject: &str, text: &str) -> bool {
         call_static(|b| &b.files, "shareText", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)V", &|env, a| {
             Ok(vec![act(env, a)?, jstr(env, subject)?, jstr(env, text)?])
@@ -453,7 +473,15 @@ mod imp {
     }
 
     pub fn midi_devices() -> Vec<String> {
-        call_static(|b| &b.midi, "devices", "()Ljava/lang/String;", &|_, _| Ok(vec![]), &|env, v| {
+        midi_names("devices")
+    }
+
+    pub fn midi_keyboards() -> Vec<String> {
+        midi_names("keyboards")
+    }
+
+    fn midi_names(method: &str) -> Vec<String> {
+        call_static(|b| &b.midi, method, "()Ljava/lang/String;", &|_, _| Ok(vec![]), &|env, v| {
             let o = v.l().ok()?;
             let s: String = env.get_string(&JString::from(o)).ok()?.into();
             Some(s.lines().filter(|l| !l.is_empty()).map(String::from).collect())
@@ -486,13 +514,19 @@ mod imp {
     pub fn take_events() -> Vec<egui::Event> {
         Vec::new()
     }
-    pub fn web_get(_url: &str, _ready: &dyn Fn(&str) -> bool, _timeout: std::time::Duration) -> Option<String> {
-        None
+    pub fn web_get(_url: &str, _ready: &dyn Fn(&str) -> bool, _timeout: std::time::Duration) -> Result<String, super::NoPage> {
+        Err(super::NoPage::NoBrowser)
     }
     pub fn pick(_token: i64, _mimes: &str, _many: bool) -> bool {
         false
     }
     pub fn save(_token: i64, _src: &str, _name: &str, _mime: &str) -> bool {
+        false
+    }
+    pub fn place(_token: i64, _name: &str, _mime: &str) -> bool {
+        false
+    }
+    pub fn rewrite(_token: i64, _src: &str, _uri: &str) -> bool {
         false
     }
     pub fn share_text(_subject: &str, _text: &str) -> bool {
@@ -603,9 +637,20 @@ pub fn take_events() -> Vec<egui::Event> {
     imp::take_events()
 }
 
+/// Why the hidden browser brought no page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NoPage {
+    /// this system has none (a computer)
+    NoBrowser,
+    /// it runs, but the page did not come
+    NoAnswer,
+    /// Android did not start it, or it crashed: only opening the app again helps
+    Dead,
+}
+
 /// Android only: load a page in the system's browser engine (for sites that
-/// refuse anything but a browser). None on a computer or if it failed.
-pub fn web_get(url: &str, ready: &dyn Fn(&str) -> bool, timeout: std::time::Duration) -> Option<String> {
+/// refuse anything but a browser).
+pub fn web_get(url: &str, ready: &dyn Fn(&str) -> bool, timeout: std::time::Duration) -> Result<String, NoPage> {
     imp::web_get(url, ready, timeout)
 }
 
@@ -627,6 +672,18 @@ pub fn pick(token: i64, mimes: &str, many: bool) -> bool {
 /// Android: "Guardar como" for a file the app made. False on a computer.
 pub fn save(token: i64, src: &str, name: &str, mime: &str) -> bool {
     imp::save(token, src, name, mime)
+}
+
+/// Android: choose once where a file will be kept, to write it again later without
+/// asking. The answer is a `FileEvent::Picked` with its address, the name of the app
+/// that keeps it ("-" when unknown), and "1" if it may be written again. False on a computer.
+pub fn place(token: i64, name: &str, mime: &str) -> bool {
+    imp::place(token, name, mime)
+}
+
+/// Android: write `src` over the file chosen with `place`; answers with `Saved`. False on a computer.
+pub fn rewrite(token: i64, src: &str, uri: &str) -> bool {
+    imp::rewrite(token, src, uri)
 }
 
 /// Android: share text with another app (WhatsApp, e-mail...). False on a computer.
@@ -684,6 +741,9 @@ pub mod midi {
     }
     pub fn devices() -> Vec<String> {
         super::imp::midi_devices()
+    }
+    pub fn keyboards() -> Vec<String> {
+        super::imp::midi_keyboards()
     }
     pub fn take() -> Vec<Vec<u8>> {
         super::imp::take_midi()

@@ -39,6 +39,8 @@ public class Files {
     public static class Req extends Fragment {
         long token;
         boolean save;
+        /** the file will be written again later, without asking */
+        boolean keep;
         String src;
         Intent intent;
         boolean started;
@@ -62,7 +64,9 @@ public class Files {
         void finish(boolean ok, Intent data) {
             Activity a = getActivity();
             try {
-                if (save) {
+                if (keep) {
+                    onPicked(token, ok && data != null && data.getData() != null && a != null ? keepUri(a, data.getData()) : "");
+                } else if (save) {
                     boolean done = false;
                     if (ok && data != null && data.getData() != null && a != null) {
                         done = copyTo(a, new File(src), data.getData());
@@ -136,7 +140,56 @@ public class Files {
         start(a, r);
     }
 
-    /** Share text with another app. */
+    /**
+     * Choose once where a file goes (Google Drive, Dropbox, the device...) and
+     * keep the right to write it again. Answers with its address, the name of
+     * the app it lives in and "1" if that right was given.
+     */
+    public static void place(Activity a, long token, String name, String mime) {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(mime);
+        i.putExtra(Intent.EXTRA_TITLE, name);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        Req r = new Req();
+        r.token = token;
+        r.keep = true;
+        r.intent = i;
+        start(a, r);
+    }
+
+    static String keepUri(Activity a, Uri u) {
+        String kept = "1";
+        try {
+            a.getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Exception e) {
+            kept = "0";
+        }
+        String app = "";
+        try {
+            android.content.pm.PackageManager pm = a.getPackageManager();
+            app = pm.resolveContentProvider(u.getAuthority(), 0).applicationInfo.loadLabel(pm).toString();
+        } catch (Exception e) {
+        }
+        return u + "\n" + (app.isEmpty() ? "-" : app) + "\n" + kept + "\n";
+    }
+
+    /** Write that file again, from the start, without showing anything. */
+    public static void rewrite(final Activity a, final long token, final String src, final String uri) {
+        new Thread(new Runnable() {
+            public void run() {
+                boolean ok = false;
+                try {
+                    // "wt": what was there is cut first, or a shorter file would keep the old end
+                    pipe(new FileInputStream(src), a.getContentResolver().openOutputStream(Uri.parse(uri), "wt"));
+                    ok = true;
+                } catch (Throwable t) {
+                }
+                onSaved(token, ok);
+            }
+        }).start();
+    }
+
     /** True if the microphone may be used; otherwise asks the person (answer comes later). */
     public static boolean askMic(final Activity a) {
         if (a.checkSelfPermission("android.permission.RECORD_AUDIO") == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;

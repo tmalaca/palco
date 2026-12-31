@@ -208,6 +208,7 @@ impl PalcoApp {
             files_dir: if shot { Some(std::env::temp_dir().join("palco-shot-anexos")) } else { launch.data_dir.clone().map(|d| d.join("anexos")) },
             conn: Default::default(),
             pedal: Default::default(),
+            auto_copy: Default::default(),
             sync: Default::default(),
             pending_restore: None,
             ask_language: false,

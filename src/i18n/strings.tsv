@@ -1164,3 +1164,16 @@ Teclas	Keys	Touches	Teclas
 Pedais Bluetooth e teclados funcionam como teclas. As que não mudou acima fazem isto:	Bluetooth pedals and keyboards work as keys. Those you have not changed above do this:	Les pédales Bluetooth et les claviers fonctionnent comme des touches. Celles que vous n'avez pas modifiées ci-dessus font ceci :	Los pedales Bluetooth y los teclados funcionan como teclas. Las que no ha cambiado arriba hacen esto:
 Tom provável: {k}	Likely key: {k}	Tonalité probable : {k}	Tono probable: {k}
 Definir BPM	Set BPM	Définir le BPM	Definir BPM
+Cópia automática na nuvem	Automatic copy to the cloud	Copie automatique dans le nuage	Copia automática en la nube
+Escolha o sítio uma vez. Depois a cópia vai sozinha, uma vez por dia, quando há mudanças.	Choose the place once. After that the copy goes by itself, once a day, when something has changed.	Choisissez l'endroit une fois. Ensuite la copie part toute seule, une fois par jour, quand quelque chose a changé.	Elija el lugar una vez. Después la copia va sola, una vez al día, cuando hay cambios.
+Cópia automática: {}	Automatic copy: {}	Copie automatique : {}	Copia automática: {}
+Última cópia: {}	Last copy: {}	Dernière copie : {}	Última copia: {}
+Ainda sem nenhuma cópia	No copy yet	Encore aucune copie	Todavía sin ninguna copia
+A guardar…	Saving…	Enregistrement…	Guardando…
+Copiar agora	Copy now	Copier maintenant	Copiar ahora
+A cópia automática falhou: {e}	The automatic copy failed: {e}	La copie automatique a échoué : {e}	La copia automática falló: {e}
+Esse sítio só aceita cópias manuais: escolha outro	That place only takes copies made by hand: choose another	Cet endroit n'accepte que des copies manuelles : choisissez-en un autre	Ese lugar solo acepta copias manuales: elija otro
+Ficheiro escolhido	Chosen file	Fichier choisi	Archivo elegido
+não foi possível escrever nesse sítio	it was not possible to write there	impossible d'écrire à cet endroit	no se pudo escribir en ese lugar
+Escolher pasta…	Choose a folder…	Choisir un dossier…	Elegir carpeta…
+o navegador interno do Android não respondeu; feche a app, volte a abri-la e tente outra vez	Android's built-in browser did not answer; close the app, open it again and try once more	le navigateur interne d'Android n'a pas répondu ; fermez l'application, rouvrez-la et réessayez	el navegador interno de Android no respondió; cierre la app, vuelva a abrirla e inténtelo de nuevo

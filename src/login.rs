@@ -23,6 +23,8 @@ struct Device {
     last: String,
     songs: bool,
     sysex: bool,
+    #[serde(default)]
+    copy: crate::library::DeviceCopy,
     bases: std::collections::BTreeMap<String, crate::lan::Base>,
 }
 
@@ -78,6 +80,7 @@ impl Settings {
         self.lan_code = from.lan_code.clone();
         self.lan_serve = from.lan_serve;
         self.lan_last = from.lan_last.clone();
+        self.copy = from.copy.clone();
     }
 
     /// The password was just typed: it is for the address there is now, if any.
@@ -161,6 +164,7 @@ impl Library {
                 last: s.lan_last.clone(),
                 songs: s.midi_songs,
                 sysex: s.midi_sysex,
+                copy: s.copy.clone(),
                 bases: self.lan_bases.clone(),
             },
         }
@@ -183,6 +187,7 @@ impl Library {
         self.settings.lan_last = d.last;
         self.settings.midi_songs = d.songs;
         self.settings.midi_sysex = d.sysex;
+        self.settings.copy = d.copy;
         if !earlier {
             self.lan_bases = d.bases;
         }

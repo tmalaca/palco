@@ -2,6 +2,7 @@
 //! keys and the frame loop. Each area of the screen has its own file in `app/`.
 
 mod accidentals;
+mod autocopy;
 mod backup;
 mod band;
 mod bars;
@@ -362,6 +363,7 @@ pub struct PalcoApp {
     files_dir: Option<PathBuf>,
     pub(crate) conn: connect::ConnState,
     pub(crate) pedal: pedals::PedalPage,
+    auto_copy: autocopy::AutoCopy,
     pub(crate) sync: pcsync::SyncState,
     pub(crate) present: present::PresentState,
     pub(crate) tools: tools::ToolsState,
@@ -850,6 +852,7 @@ impl eframe::App for PalcoApp {
         self.tuner_tick(ctx, now);
         self.tone_tick(ctx, now);
         self.web_tick(ctx, now);
+        self.auto_copy_tick(ctx, now);
         self.key_popup(ctx);
         self.tempo_popup(ctx, now);
         self.language_question(ctx);

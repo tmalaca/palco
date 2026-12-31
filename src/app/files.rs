@@ -83,6 +83,9 @@ impl PalcoApp {
             }
         }
         for ev in crate::ime::take_file_events() {
+            if self.auto_copy_event(&ev, now) {
+                continue;
+            }
             match ev {
                 crate::ime::FileEvent::Picked(token, paths) => {
                     if let Some(p) = self.picks.remove(&token) {

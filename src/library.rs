@@ -85,6 +85,27 @@ pub enum SortBy {
     Key,
 }
 
+/// Where the automatic copy of this device is kept, and how the last one went.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct DeviceCopy {
+    /// a folder, or on Android the address of the file; empty: turned off
+    pub to: String,
+    /// what the person calls it ("Google Drive")
+    pub name: String,
+    /// in the file's name, so that no other device writes over it
+    pub id: String,
+    /// Unix time of the last one
+    pub last: u64,
+    pub error: String,
+}
+
+impl DeviceCopy {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -194,6 +215,9 @@ pub struct Settings {
     pub midi_prev_song: Option<u8>,
     #[serde(skip_serializing_if = "crate::pedal::Pedal::is_default")]
     pub pedal: crate::pedal::Pedal,
+    /// the copy to the cloud that goes by itself: only of this device (`copy_lan`)
+    #[serde(skip_serializing_if = "DeviceCopy::is_default")]
+    pub copy: DeviceCopy,
     // MIDI channel 1-16 for messages sent when a song opens
     pub midi_channel: u8,
     // send them, and also those of the system: only this device's person decides (`copy_lan`)
@@ -303,6 +327,7 @@ impl Default for Settings {
             midi_next_song: None,
             midi_prev_song: None,
             pedal: Default::default(),
+            copy: Default::default(),
             midi_channel: 1,
             midi_songs: false,
             midi_sysex: false,

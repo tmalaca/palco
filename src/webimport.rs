@@ -9,6 +9,7 @@
 //! are read from that block directly.
 
 use crate::i18n::tr;
+use crate::ime::NoPage;
 use crate::song;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::Duration;
@@ -71,16 +72,34 @@ impl Job {
 pub fn fetch(url: &str) -> Result<String, String> {
     let url = url.trim();
     let url = if url.starts_with("http://") || url.starts_with("https://") { url.to_string() } else { format!("https://{url}") };
-    fetch_direct(&url, 25).or_else(|e| match e {
-        FetchError::Refused => fetch_like_browser(&url).ok_or_else(|| tr("o site recusou o pedido (bloqueia aplicações)").to_string()),
-        FetchError::Other(msg) => Err(msg),
+    fetch_twice(&url, 25).or_else(|e| match e {
+        FetchError::Refused => fetch_like_browser(&url).map_err(|why| match why {
+            NoPage::Dead => tr("o navegador interno do Android não respondeu; feche a app, volte a abri-la e tente outra vez").to_string(),
+            _ => tr("o site recusou o pedido (bloqueia aplicações)").to_string(),
+        }),
+        FetchError::Other(msg) | FetchError::Hiccup(msg) => Err(msg),
     })
+}
+
+/// A hiccup of the network or of the site: ask once more, unless the first time already
+/// took long.
+fn fetch_twice(url: &str, seconds: u64) -> Result<String, FetchError> {
+    let start = std::time::Instant::now();
+    match fetch_direct(url, seconds) {
+        Err(FetchError::Hiccup(_)) if start.elapsed() < Duration::from_secs(8) => {
+            std::thread::sleep(Duration::from_millis(600));
+            fetch_direct(url, seconds)
+        }
+        r => r,
+    }
 }
 
 /// Why a page did not come. `Refused` is decided by the answer's status, never by the
 /// message, which is translated.
 enum FetchError {
     Refused,
+    /// no connection, or an error of the site itself: it may pass
+    Hiccup(String),
     Other(String),
 }
 
@@ -89,7 +108,7 @@ enum FetchError {
 pub fn fetch_quick(url: &str) -> Result<String, String> {
     fetch_direct(url, 9).map_err(|e| match e {
         FetchError::Refused => tr("o site recusou o pedido (bloqueia aplicações)").to_string(),
-        FetchError::Other(msg) => msg,
+        FetchError::Other(msg) | FetchError::Hiccup(msg) => msg,
     })
 }
 
@@ -102,8 +121,9 @@ fn fetch_direct(url: &str, seconds: u64) -> Result<String, FetchError> {
         .map_err(|e| match e {
             ureq::Error::Status(403, _) | ureq::Error::Status(429, _) => FetchError::Refused,
             ureq::Error::Status(404, _) => FetchError::Other(tr("página não encontrada").to_string()),
+            ureq::Error::Status(c @ 500..=599, _) => FetchError::Hiccup(crate::tf!("o site respondeu com o erro {c}")),
             ureq::Error::Status(c, _) => FetchError::Other(crate::tf!("o site respondeu com o erro {c}")),
-            ureq::Error::Transport(t) => FetchError::Other(crate::tf!("sem ligação ({})", t.kind())),
+            ureq::Error::Transport(t) => FetchError::Hiccup(crate::tf!("sem ligação ({})", t.kind())),
         })?;
     let mut body = Vec::new();
     use std::io::Read;
@@ -127,16 +147,17 @@ fn page_text(body: Vec<u8>) -> String {
 /// other computers the system's `curl` program is used (it talks like a
 /// browser: HTTP/2 and compression).
 #[cfg(windows)]
-fn fetch_like_browser(url: &str) -> Option<String> {
-    crate::webwindow::get(url, tr("Palco — a ler a cifra (esta janela fecha sozinha)"))
+fn fetch_like_browser(url: &str) -> Result<String, NoPage> {
+    crate::webwindow::get(url, tr("Palco — a ler a cifra (esta janela fecha sozinha)")).ok_or(NoPage::NoAnswer)
 }
 
 #[cfg(not(windows))]
-fn fetch_like_browser(url: &str) -> Option<String> {
+fn fetch_like_browser(url: &str) -> Result<String, NoPage> {
     // a chord page is ready once its chart block is there
     let looks_ok = |h: &str| h.contains("data-chord-content") && h.contains("</pre>");
-    if let Some(h) = crate::ime::web_get(url, &looks_ok, Duration::from_secs(30)) {
-        return Some(h).filter(|h| !h.contains("<H1>Access Denied</H1>"));
+    match crate::ime::web_get(url, &looks_ok, Duration::from_secs(30)) {
+        Err(NoPage::NoBrowser) => {} // a computer
+        page => return page.and_then(|h| if h.contains("<H1>Access Denied</H1>") { Err(NoPage::NoAnswer) } else { Ok(h) }),
     }
     let mut curl = quiet_command("curl");
     // `--max-filesize` counts what travels, which may be compressed
@@ -145,7 +166,7 @@ fn fetch_like_browser(url: &str) -> Option<String> {
         .args(["-q", "--globoff", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-filesize", &MAX_BYTES.to_string()])
         // (--fail: the page that says "refused" is no page)
         .args(["--fail", "-sSL", "--compressed", "--max-time", "25", "-A", UA, "-H", "Accept-Language: pt-PT,pt;q=0.9,en;q=0.8", "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "--", url]);
-    page_from(curl).filter(|b| !b.contains("<H1>Access Denied</H1>"))
+    page_from(curl).filter(|b| !b.contains("<H1>Access Denied</H1>")).ok_or(NoPage::NoAnswer)
 }
 
 /// The page a helper program writes out; one that is too long is refused.
@@ -698,6 +719,10 @@ pub fn html_to_text(html: &str) -> String {
     let decoded = decode_entities(&out);
     decoded.lines().map(|l| l.trim_end()).collect::<Vec<_>>().join("\n")
 }
+
+#[cfg(test)]
+#[path = "webimport_fetch_tests.rs"]
+mod fetch_tests;
 
 #[cfg(test)]
 mod tests {
